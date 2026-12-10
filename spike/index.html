@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FILM ROOM 試作">
+<title>KEIO FILM ROOM Studio（iPad 試作）</title>
+<style>
+  :root { color-scheme: dark; --bg:#0E1320; --panel:#161D30; --line:#273049; --text:#E8ECF4; --muted:#8B95AE; --navy:#174A86; --gold:#F2C811; --red:#C8102E; --ok:#2FA35A; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 -apple-system, "Hiragino Sans", sans-serif; padding: env(safe-area-inset-top) 16px 40px; }
+  h1 { font-size: 18px; margin: 14px 0 4px; } h1 span { color: var(--gold); }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 16px; background: var(--navy); color: #fff; min-height: 44px; }
+  button.sec { background: #1C2540; border: 1px solid var(--line); }
+  button:disabled { opacity: .4; }
+  input { font: inherit; width: 100%; background: #0B101C; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .ok { color: #7FD69E; } .ng { color: #FF7C8E; } .warn { color: var(--gold); }
+  .list button { display: block; width: 100%; text-align: left; margin: 6px 0; background: #1C2540; border: 1px solid var(--line); font-weight: 600; }
+  .list small { display: block; color: var(--muted); font-weight: 400; }
+  video { width: 100%; max-height: 60vh; background: #000; border-radius: 10px; }
+  pre { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; color: #C9D1E6; max-height: 260px; overflow: auto; margin: 0; }
+  .steps li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<h1>KEIO FILM ROOM <span>Studio</span> ・ iPad 試作</h1>
+<p class="muted">確かめること: ① keio.jp でサインインできるか ② チームのフォルダを読めるか ③ 試合の映像を再生・早送りできるか ④ 1時間たったあとも見られるか</p>
+
+<div class="panel" id="setup">
+  <h2>設定</h2>
+  <p class="muted">Google のログインの設定（クライアント ID）とチームのフォルダの ID。最初の1回だけ入れれば、この iPad に保存されます。</p>
+  <label class="muted">クライアント ID</label><input id="clientId" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off">
+  <label class="muted">チームのフォルダの ID</label><input id="folderId" autocomplete="off">
+  <div class="row" style="margin-top:8px"><button id="save" class="sec">保存</button></div>
+</div>
+
+<div class="panel">
+  <h2>① サインイン</h2>
+  <div class="row"><button id="signin">Google でサインイン</button><button id="refresh" class="sec" disabled>続ける（合言葉を更新）</button></div>
+  <p id="auth" class="muted">まだサインインしていません</p>
+</div>
+
+<div class="panel">
+  <h2>② チームのフォルダ</h2>
+  <div class="row"><button id="load" disabled>フォルダを読む</button></div>
+  <pre id="folder"></pre>
+  <div class="list" id="games"></div>
+</div>
+
+<div class="panel">
+  <h2>③ 再生</h2>
+  <p id="now" class="muted">上の一覧から試合を選んでください</p>
+  <video id="v" controls playsinline preload="metadata"></video>
+  <div class="row" style="margin-top:8px">
+    <button class="sec" data-sk="-10">−10秒</button><button class="sec" data-sk="10">＋10秒</button>
+    <button class="sec" data-jump="0.5">真ん中へ</button><button class="sec" data-jump="0.95">終わり近くへ</button>
+  </div>
+  <p id="stat" class="muted"></p>
+</div>
+
+<div class="panel">
+  <h2>記録（うまくいかないときに見せてください）</h2>
+  <div class="row"><button class="sec" id="showlog">裏の動きを表示</button></div>
+  <pre id="log"></pre>
+</div>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="./spike.js"></script>
+</body>
+</html>
