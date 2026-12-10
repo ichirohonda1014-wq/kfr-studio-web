@@ -1,0 +1,1119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0B2A5B">
+<title>KEIO FILM ROOM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:light;
+  --navy:#0B2A5B; --navy2:#174A86; --red:#C8102E; --bg:#F5F5F7; --card:#FFFFFF;
+  --text:#1D1D1F; --muted:#6E6E73; --line:#E3E3E8; --soft:#EEF0F5; --r:14px;
+  --shadow:0 1px 2px rgba(11,42,91,.06),0 6px 20px rgba(11,42,91,.06);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:"Noto Sans JP","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.hidden{display:none!important}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:21;background:rgba(255,255,255,.86)}
+
+/* header */
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:rgba(255,255,255,.86);backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);border-bottom:1px solid var(--line);margin:0 -16px}
+.hbar{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:16px;padding:12px 16px}
+.brand{font-family:Inter,sans-serif;font-weight:800;letter-spacing:.06em;color:var(--navy);font-size:17px;white-space:nowrap}
+.tabs{display:flex;gap:4px;margin-left:8px}
+.tab{border:0;background:transparent;padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px;color:var(--muted)}
+.tab.on{background:var(--navy);color:#fff}
+.spacer{flex:1}
+.logo{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--navy);color:#fff;font:800 12px Inter,sans-serif;letter-spacing:.02em;overflow:hidden;flex:none}
+.logo img{width:100%;height:100%;object-fit:contain;background:#fff}
+.role{font-size:12px;color:var(--muted);white-space:nowrap}
+
+main{max-width:1240px;margin:0 auto;padding:20px 0 120px}
+
+/* filters */
+.search{display:flex;gap:10px;align-items:center;margin-bottom:14px}
+.search input{flex:1;min-width:0;border:1px solid var(--line);background:#fff;border-radius:12px;padding:12px 14px;font-size:15px;outline:none}
+.search input:focus{border-color:var(--navy)}
+.search select{border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 10px;font-size:14px}
+.frow{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.frow::-webkit-scrollbar{display:none}
+.flabel{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.08em;margin:6px 0 4px}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 13px;font-size:13px;font-weight:500;white-space:nowrap}
+.chip .dot{width:9px;height:9px;border-radius:50%}
+.chip .n{color:var(--muted);font-size:11px}
+.chip.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.chip.on .n{color:#C9D1E6}
+.resbar{display:flex;align-items:center;justify-content:space-between;margin:8px 0 12px;font-size:13px;color:var(--muted)}
+.linkbtn{border:0;background:none;color:var(--navy);font-weight:700;font-size:13px;padding:4px}
+
+/* grid */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px}
+.card{background:var(--card);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow);border:0;padding:0;text-align:left;display:flex;flex-direction:column;transition:transform .15s;min-width:0}
+.card:hover{transform:translateY(-2px)}
+.thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,var(--navy),var(--navy2));display:grid;place-items:center;overflow:hidden}
+.thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;z-index:1}
+.thumb .ph{position:absolute;color:rgba(255,255,255,.5);font:800 13px Inter,sans-serif;letter-spacing:.1em}
+.dur{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.72);color:#fff;font:600 11px Inter,sans-serif;padding:2px 7px;border-radius:6px}
+.seen{position:absolute;left:8px;bottom:8px;background:rgba(255,255,255,.92);color:var(--navy);font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px}
+.stripe{height:4px}
+.cbody{padding:11px 13px 14px;display:flex;flex-direction:column;gap:6px}
+.ctitle{font-weight:700;font-size:14.5px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cmeta{font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tagrow{display:flex;gap:4px;flex-wrap:wrap}
+.tg{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--navy);font-weight:500}
+
+/* series view */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
+.scard{background:#fff;border:0;border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;text-align:left;padding:0}
+.scard .thumb{aspect-ratio:16/8}
+.scard .sb{padding:14px 16px 16px}
+.scard h3{margin:0 0 4px;font-size:16px}
+.scard p{margin:0;color:var(--muted);font-size:12.5px}
+
+/* states */
+.state{text-align:center;padding:70px 16px;color:var(--muted)}
+.state h2{color:var(--text);font-size:19px;margin:0 0 8px}
+.note{background:#FFF7E6;border:1px solid #F5D9A3;color:#7A5200;border-radius:12px;padding:10px 14px;font-size:13px;margin-bottom:14px}
+
+/* FAB */
+.fab{position:fixed;right:max(22px,calc(env(safe-area-inset-right,0px) + 12px));bottom:max(24px,calc(env(safe-area-inset-bottom,0px) + 12px));z-index:30;border:0;background:var(--navy);color:#fff;font-weight:700;font-size:15px;padding:15px 22px;border-radius:999px;box-shadow:0 8px 24px rgba(11,42,91,.35);display:flex;align-items:center;gap:8px}
+.fab b{font:800 20px Inter,sans-serif;line-height:1}
+
+/* modal / sheet */
+.ov{position:fixed;inset:0;z-index:50;background:rgba(10,14,25,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.sheet{background:#fff;border-radius:20px;width:min(640px,100%);max-height:calc(100vh - 40px);overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.shead{position:sticky;top:0;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line);z-index:2}
+.shead h2{margin:0;font-size:17px}
+.x{border:0;background:var(--soft);width:34px;height:34px;border-radius:50%;font-size:18px;line-height:1}
+.sbody{padding:18px 20px 22px;display:flex;flex-direction:column;gap:16px}
+.fld label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:.04em}
+.fld input[type=text],.fld textarea,.fld select{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:15px;background:#fff;outline:none}
+.fld textarea{min-height:84px;resize:vertical}
+.fld input:focus,.fld textarea:focus,.fld select:focus{border-color:var(--navy)}
+.wrapchips{display:flex;flex-wrap:wrap;gap:8px}
+.inl{display:flex;gap:8px;margin-top:8px}
+.inl input{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:14px}
+.btn{border:0;border-radius:12px;padding:12px 18px;font-weight:700;font-size:15px;background:var(--navy);color:#fff}
+.btn.sec{background:var(--soft);color:var(--navy)}
+.btn.danger{background:#FCE8EB;color:var(--red)}
+.btn.sm{padding:8px 12px;font-size:13px;border-radius:10px}
+.btn:disabled{opacity:.45;cursor:default}
+.actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.drop{border:2px dashed #C9CFDC;border-radius:16px;padding:26px 16px;text-align:center;background:#FAFBFD;cursor:pointer}
+.drop.on{border-color:var(--navy);background:#EEF2FA}
+.drop strong{display:block;font-size:16px;margin-bottom:4px;color:var(--navy)}
+.drop span{font-size:12.5px;color:var(--muted)}
+.flist{display:flex;flex-direction:column;gap:10px}
+.fitem{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px}
+.fitem .tn{width:96px;aspect-ratio:16/9;border-radius:8px;background:var(--navy);flex:none;overflow:hidden}
+.fitem .tn img{width:100%;height:100%;object-fit:cover}
+.fitem .fi{flex:1;min-width:0}
+.fitem input{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:14px}
+.fitem .fs{font-size:11.5px;color:var(--muted);margin-top:4px}
+.fitem .fs.err{color:var(--red);font-weight:700}
+.fitem .fs.ok{color:#1A7F37;font-weight:700}
+.rm{border:0;background:none;color:var(--muted);font-size:20px;padding:4px 8px}
+
+/* category group accordion in form */
+.catgroups{display:flex;flex-direction:column;gap:8px}
+.cg{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#FAFBFD}
+.cg summary{cursor:pointer;font-weight:700;font-size:13.5px;color:var(--navy);list-style:none;display:flex;align-items:center;gap:6px}
+.cg summary::before{content:"▸";font-size:11px;color:var(--muted);transition:transform .15s}
+.cg[open] summary::before{transform:rotate(90deg)}
+.cg .wrapchips{margin-top:10px}
+
+/* manage */
+.mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px}
+.panel{background:#fff;border-radius:var(--r);box-shadow:var(--shadow);padding:18px;min-width:0}
+.panel h3{margin:0 0 4px;font-size:16px}
+.panel .sub{font-size:12.5px;color:var(--muted);margin:0 0 14px}
+.cgb-head{font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.08em;margin:16px 0 4px}
+.cgb-head:first-of-type{margin-top:0}
+.mrow{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--soft);flex-wrap:wrap}
+.mrow:first-of-type{border-top:0}
+.mrow input[type=text]{flex:1;min-width:60px;border:1px solid transparent;border-radius:8px;padding:7px 8px;font-size:14px;background:transparent}
+.mrow input[type=text]:hover{border-color:var(--line)}
+.mrow input[type=text]:focus{border-color:var(--navy);outline:none;background:#fff}
+.mrow input[type=color]{width:28px;height:28px;border:0;padding:0;background:none;flex:none}
+.mrow.cat input[data-mname]{flex:1 1 120px}
+.mrow.cat input[data-msub]{flex:0 1 110px;min-width:80px;background:var(--soft)}
+.mrow.cat select[data-mgroup]{flex:0 1 120px;min-width:90px;border:1px solid var(--line);border-radius:8px;padding:6px;font-size:12.5px;background:#fff}
+.mrow .cnt{font-size:11.5px;color:var(--muted);width:42px;text-align:right;flex:none}
+.ib{border:0;background:var(--soft);width:30px;height:30px;border-radius:8px;flex:none;font-size:13px;color:var(--navy)}
+.ib.del{background:#FCE8EB;color:var(--red)}
+.meter{height:10px;background:var(--soft);border-radius:999px;overflow:hidden;margin:10px 0 6px}
+.meter i{display:block;height:100%;background:var(--navy)}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:11px 18px;border-radius:12px;font-size:14px;z-index:90;box-shadow:var(--shadow);max-width:90vw}
+
+/* player (deliberately dark, regardless of host theme) */
+.pov{position:fixed;inset:0;z-index:60;background:#0B0F1A;color:#fff;display:flex;flex-direction:column}
+.ptop{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top,0px)) 16px 12px}
+.ptop .x{background:rgba(255,255,255,.12);color:#fff}
+.ptop .pt{flex:1;min-width:0;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pbody{flex:1;display:flex;gap:0;min-height:0}
+.pvid{flex:1;display:flex;align-items:center;justify-content:center;background:#000;min-width:0}
+.pvid video{width:100%;height:100%;max-height:calc(100vh - 130px);object-fit:contain;background:#000}
+.pside{width:340px;flex:none;overflow:auto;padding:18px;border-left:1px solid rgba(255,255,255,.08)}
+.pside h3{margin:0 0 6px;font-size:18px;line-height:1.4}
+.pside .m{font-size:12.5px;color:#A9B1C7;margin-bottom:12px;line-height:1.6}
+.pside .coach{background:rgba(255,255,255,.06);border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.7;white-space:pre-wrap;margin:12px 0}
+.pside .coach b{display:block;font-size:11px;letter-spacing:.08em;color:#F2C811;margin-bottom:4px}
+.pctl{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px calc(14px + env(safe-area-inset-bottom,0px));align-items:center;justify-content:center;border-top:1px solid rgba(255,255,255,.08)}
+.pb{border:0;background:rgba(255,255,255,.1);color:#fff;border-radius:10px;padding:9px 13px;font-weight:700;font-size:13px}
+.pb.on{background:#fff;color:var(--navy)}
+.pside .tg{background:rgba(255,255,255,.1);color:#fff}
+.pside .acts{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+
+@media (max-width:820px){
+  .pbody{flex-direction:column}
+  .pside{width:auto;border-left:0;border-top:1px solid rgba(255,255,255,.08)}
+  .pvid video{max-height:48vh}
+}
+@media (max-width:640px){
+  .hbar{flex-wrap:wrap;padding:10px 16px;gap:10px}
+  .tabs{order:3;width:100%;margin-left:0;overflow-x:auto}
+  .tab{flex:1}
+  .role{display:none}
+  .grid{grid-template-columns:repeat(2,1fr);gap:12px}
+  .ctitle{font-size:13px}
+  .cbody{padding:9px 10px 11px}
+  .ov{padding:0;align-items:flex-end}
+  .sheet{border-radius:20px 20px 0 0;max-height:92vh}
+}
+
+/* ---- 起動画面・メンバー（アプリ版で追加） ---- */
+.gate{display:grid;place-items:center;padding:40px 0}
+.gcard{background:#fff;border-radius:20px;box-shadow:var(--shadow);padding:26px 24px;width:min(420px,100%);display:flex;flex-direction:column;gap:12px}
+.gcard h2{margin:0;font-size:19px}
+.gcard p{margin:0;line-height:1.7;font-size:14px}
+.gcard .sub{color:var(--muted);font-size:13px}
+.gcard form{display:flex;flex-direction:column;gap:12px}
+.gcard .fld input{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:15px;outline:none}
+.gcard .fld input:focus{border-color:var(--navy)}
+.gbtn{width:100%;background:#fff;color:var(--text);border:1px solid var(--line)}
+.gor{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+.gor::before,.gor::after{content:"";flex:1;height:1px;background:var(--line)}
+.glinks{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.gmsg{font-size:13px;color:var(--red);min-height:0}
+.gmsg.ok{color:#1A7F37}
+.gmsg:empty{display:none}
+#who{font-size:12px;white-space:nowrap}
+.mem{flex:1;min-width:0;display:flex;flex-direction:column}
+.mem b{font-size:14px}
+.mem small{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rolesel{border:1px solid var(--line);border-radius:8px;padding:6px;font-size:12.5px;background:#fff}
+@media (max-width:640px){ #who{display:none} }
+</style>
+</head>
+<body>
+<header>
+  <div class="hbar">
+    <div class="brand">KEIO FILM ROOM</div>
+    <nav class="tabs" id="tabs">
+      <button class="tab on" data-tab="clips">クリップ</button>
+      <button class="tab" data-tab="series">シリーズ</button>
+      <button class="tab hidden" data-tab="manage" id="tabManage">管理</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="role" id="role"></div>
+    <div class="logo" id="logo">慶應</div>
+  </div>
+</header>
+
+<main id="main">
+  <div class="state" id="loading"><h2>読み込み中…</h2><p>クリップを準備しています</p></div>
+</main>
+
+<button class="fab hidden" id="fab"><b>＋</b>クリップを追加</button>
+<input type="file" id="fileIn" accept="video/mp4,video/quicktime,video/webm,video/*" multiple class="hidden">
+<input type="file" id="logoIn" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden">
+<div id="layer"></div>
+<script>
+(() => {
+"use strict";
+/* 元の FILM ROOM（claude.ai のアーティファクト）と同じ書き方で、保存先をアプリのチームのフォルダ（Google ドライブ）に置き換える */
+const EMBED = true;
+const H = (() => { try { return window.parent !== window && window.parent.KFRHost ? window.parent.KFRHost : null; } catch (_) { return null; } })();
+const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const hostErr = (e) => Object.assign(new Error((e && e.message) || 'error'), { code: (e && e.code) || 'invalid_argument' });
+/** Firestore 風の書き方（元の FILM ROOM のコードのまま動くように） */
+function frDb(){
+  const coll = (name) => ({
+    orderBy: (f, dir) => { const c = coll(name); c._order = [f, dir]; return c; },
+    _order: null,
+    onSnapshot(cb){
+      const order = this._order;
+      const fire = () => {
+        let list = H.list(name).map(clone);
+        if (order) list.sort((a, b) => { const x = a[order[0]] ?? 0, y = b[order[0]] ?? 0; return (x < y ? -1 : x > y ? 1 : 0) * (order[1] === 'desc' ? -1 : 1); });
+        cb({ docs: list.map(o => { const { id, ...d } = o; return { id, data: () => d }; }), metadata: { fromCache: false } });
+      };
+      return H.subscribe(name, fire);
+    },
+    async add(data){ try { return { id: H.add(name, clone(data)) }; } catch (e) { throw hostErr(e); } },
+  });
+  return {
+    collection: coll,
+    doc(p){
+      const [name, id] = p.split('/');
+      const w = (fn) => async (d) => { try { return fn(clone(d)); } catch (e) { throw hostErr(e); } };
+      return {
+        update: w((d) => H.update(name, id, d)),
+        set: w((d) => H.update(name, id, d)),
+        delete: w(() => H.remove(name, id)),
+        onSnapshot(cb){ const fire = () => { const o = H.get(name, id); cb({ exists: !!o, data: () => { if (!o) return undefined; const { id: _, ...d } = clone(o); return d; } }); }; return H.subscribe(name, fire); },
+      };
+    },
+  };
+}
+function frAssets(){
+  return {
+    async upload(blob, opt = {}){
+      const type = opt.type || blob.type || 'application/octet-stream';
+      if (/^video\//.test(type) && blob.size > MAX) throw Object.assign(new Error('too large'), { code: 'too_large' });
+      try { return await H.saveAsset(new Uint8Array(await blob.arrayBuffer()), type); } catch (e) { throw hostErr(e); }
+    },
+    async delete(id){ if (id) await H.deleteAsset(id); },
+    async list(){
+      let bytes = 0, files = 0;
+      for (const c of H.list('clips')) { bytes += c.sizeBytes || 0; files += c.thumbId ? 2 : 1; }
+      const cfg = H.get('config', 'app') || {};
+      return { usage: { bytes, maxBytes: (cfg.quotaGB || 30) * 1024 * 1024 * 1024, files, maxFiles: null } };
+    },
+  };
+}
+function frUser(){
+  return { canEdit: async () => H.canEdit(), id: async () => H.me(), profiles: async (ids) => H.profiles(ids) };
+}
+const claude = { use: async (n) => !H ? null : n === 'db' ? frDb() : n === 'user' ? frUser() : n === 'assets' ? frAssets() : null };
+const MAX = Infinity; // アプリ版は容量の上限なし（チームのフォルダに保存）
+const S = {
+  db:null, user:null, assets:null, me:null, coach:false,
+  series:[], categories:[], teams:[], groups:[], clips:[], config:{},
+  got:{series:false,categories:false,teams:false,clips:false,groups:false},
+  tab:'clips',
+  f:{team:'', series:'', group:'', cats:new Set(), q:'', sort:'new'},
+  names:{}, list:[], timer:null, slow:false, err:''
+};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDur = d => { d = Math.round(d||0); return d ? `${Math.floor(d/60)}:${String(d%60).padStart(2,'0')}` : ''; };
+const fmtDate = t => { if(!t) return ''; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`; };
+const fmtMB = b => (b/1024/1024).toFixed(1) + 'MB';
+const blob = id => (H && id ? H.fileUrl(id) : ''); // チームのフォルダのファイル → アプリ内で読めるURL
+const byOrder = (a,b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name),'ja');
+const find = (arr,id) => arr.find(x => x.id === id);
+
+/* ---------- local conveniences (per browser only) ---------- */
+let seen = new Set();
+try { seen = new Set(JSON.parse(localStorage.getItem('keiofr_seen') || '[]')); } catch(e) {}
+function markSeen(id){ if(seen.has(id)) return; seen.add(id); try{ localStorage.setItem('keiofr_seen', JSON.stringify([...seen].slice(-3000))); }catch(e){} }
+
+function toast(msg, ms=2600){
+  const t = document.createElement('div'); t.className='toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(()=>t.remove(), ms);
+}
+function dbErrMsg(e){
+  const c = e && e.code;
+  if(c==='quota_exceeded') return '保存できる上限に達しました。不要なクリップを削除してください。';
+  if(c==='invalid_argument') return '保存する権限がありません（閲覧のみのアカウントです）。';
+  if(c==='resource_exhausted') return '操作が集中しています。少し待ってからもう一度お試しください。';
+  return '保存できませんでした。通信状況を確認して、もう一度お試しください。';
+}
+
+/* ---------- confirm dialog (built-in, no window.confirm) ---------- */
+function ask(title, body, okLabel='削除する'){
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className='ov';
+    ov.innerHTML = `<div class="sheet" style="width:min(420px,100%)"><div class="sbody">
+      <h2 style="margin:0;font-size:17px">${esc(title)}</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;line-height:1.7">${esc(body)}</p>
+      <div class="actions"><button class="btn sec" data-a="no">キャンセル</button><button class="btn danger" data-a="ok">${esc(okLabel)}</button></div>
+    </div></div>`;
+    ov.addEventListener('click', ev => {
+      const a = ev.target.dataset.a;
+      if(ev.target===ov || a==='no'){ ov.remove(); res(false); }
+      if(a==='ok'){ ov.remove(); res(true); }
+    });
+    $('#layer').appendChild(ov);
+  });
+}
+
+/* ---------- names ---------- */
+async function resolveNames(ids){
+  ids = [...new Set(ids.filter(Boolean))].filter(id => !(id in S.names));
+  if(!ids.length || !S.user || !S.user.profiles) return;
+  try {
+    const ps = await S.user.profiles(ids);
+    ids.forEach(id => { S.names[id] = (ps && ps[id] && ps[id].name) || 'コーチ'; });
+    render();
+  } catch(e) {}
+}
+
+/* ---------- filtering ---------- */
+function filtered(){
+  const f = S.f, q = f.q.trim().toLowerCase();
+  let L = S.clips.filter(c => {
+    if(f.team && c.teamId !== f.team) return false;
+    if(f.series && c.seriesId !== f.series) return false;
+    if(f.group){ const cs = (c.categoryIds||[]).map(k=>find(S.categories,k)).filter(Boolean); if(!cs.some(k=>k.groupId===f.group)) return false; }
+    if(f.cats.size){ const cs = c.categoryIds || []; for(const k of f.cats) if(!cs.includes(k)) return false; }
+    if(q){
+      const hay = [c.title, c.note, ...(c.tags||[]), (find(S.series,c.seriesId)||{}).name, (find(S.teams,c.teamId)||{}).name,
+        ...(c.categoryIds||[]).map(k => (find(S.categories,k)||{}).name)].join(' ').toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  L.sort((a,b) => f.sort==='old' ? (a.createdAt||0)-(b.createdAt||0) : f.sort==='title' ? String(a.title).localeCompare(String(b.title),'ja') : (b.createdAt||0)-(a.createdAt||0));
+  return L;
+}
+const countBy = (key, id) => S.clips.filter(c => key==='cat' ? (c.categoryIds||[]).includes(id) : c[key]===id).length;
+const countByGroup = gid => S.clips.filter(c => (c.categoryIds||[]).some(k => { const cat=find(S.categories,k); return cat && cat.groupId===gid; })).length;
+
+/* ---------- render ---------- */
+function render(){
+  const main = $('#main');
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === S.tab));
+  $('#fab').classList.toggle('hidden', !(S.coach && S.assets) || S.tab==='manage');
+  const ready = Object.values(S.got).every(Boolean);
+  if(S.err){ main.innerHTML = `<div class="state"><h2>表示できません</h2><p>${esc(S.err)}</p></div>`; return; }
+  if(!ready){ main.innerHTML = `<div class="state"><h2>読み込み中…</h2><p>${S.slow ? 'データにまだ接続できません。通信状況を確認してください。' : 'クリップを準備しています'}</p></div>`; return; }
+  const ae = document.activeElement;
+  if(S.tab==='manage' && ae && main.contains(ae) && ae.tagName==='INPUT') return; // don't wipe a field being typed
+  const wasQ = ae && ae.id==='q', pos = wasQ ? ae.selectionStart : 0;
+  const scroll = window.scrollY;
+  if(S.tab==='clips') renderClips(main);
+  else if(S.tab==='series') renderSeries(main);
+  else renderManage(main);
+  window.scrollTo(0, scroll);
+  if(wasQ){ const q=$('#q'); if(q){ q.focus(); try{q.setSelectionRange(pos,pos);}catch(_){} } }
+}
+
+function chip(label, on, attrs, color, n){
+  return `<button class="chip${on?' on':''}" ${attrs}>${color?`<i class="dot" style="background:${esc(color)}"></i>`:''}${esc(label)}${n!=null?` <span class="n">${n}</span>`:''}</button>`;
+}
+
+function renderClips(main){
+  const f = S.f, L = filtered(); S.list = L;
+  const teams = [...S.teams].sort(byOrder), sers = [...S.series].sort(byOrder), groups = [...S.groups].sort(byOrder);
+  const anyF = f.team || f.series || f.group || f.cats.size || f.q;
+  let h = '';
+  if(S.slow) h += `<div class="note">表示中の内容が最新でない可能性があります。</div>`;
+  h += `<div class="search">
+    <input type="search" id="q" placeholder="タイトル・タグ・コーチコメントで検索" value="${esc(f.q)}">
+    <select id="sort"><option value="new"${f.sort==='new'?' selected':''}>新しい順</option><option value="old"${f.sort==='old'?' selected':''}>古い順</option><option value="title"${f.sort==='title'?' selected':''}>タイトル順</option></select>
+  </div>`;
+  h += `<div class="flabel">対象</div><div class="frow">${chip('すべて', !f.team, 'data-team=""')}${teams.map(t => chip(t.name, f.team===t.id, `data-team="${esc(t.id)}"`, t.color, countBy('teamId',t.id))).join('')}</div>`;
+  h += `<div class="flabel">シリーズ</div><div class="frow">${chip('すべて', !f.series, 'data-series=""')}${sers.map(s => chip(s.name, f.series===s.id, `data-series="${esc(s.id)}"`, null, countBy('seriesId',s.id))).join('')}</div>`;
+  h += `<div class="flabel">大分類</div><div class="frow">${chip('すべて', !f.group, 'data-group=""')}${groups.map(g => chip(g.name, f.group===g.id, `data-group="${esc(g.id)}"`, g.color, countByGroup(g.id))).join('')}</div>`;
+  if(f.group){
+    const cats = S.categories.filter(c => c.groupId===f.group).sort(byOrder);
+    const subs = [...new Set(cats.map(c => c.sub || ''))];
+    subs.forEach(sub => {
+      const inSub = cats.filter(c => (c.sub||'')===sub);
+      h += `<div class="flabel">${sub ? esc(sub) : '（分類なし）'}</div><div class="frow">${inSub.map(c => chip(c.name, f.cats.has(c.id), `data-cat="${esc(c.id)}"`, c.color, countBy('cat',c.id))).join('')}</div>`;
+    });
+  }
+  h += `<div class="resbar"><span>${L.length}本のクリップ</span>${anyF?'<button class="linkbtn" id="clr">絞り込みをクリア</button>':''}</div>`;
+  if(!S.clips.length){
+    h += `<div class="state"><h2>まだクリップがありません</h2><p>${S.coach ? '右下の「＋ クリップを追加」から、最初のクリップを入れてください。' : 'コーチがクリップを追加すると、ここに表示されます。'}</p></div>`;
+  } else if(!L.length){
+    h += `<div class="state"><h2>該当するクリップがありません</h2><p>条件を減らしてみてください。</p></div>`;
+  } else {
+    h += `<div class="grid">${L.map(cardHTML).join('')}</div>`;
+  }
+  main.innerHTML = h;
+  resolveNames(L.map(c => c.createdBy));
+}
+
+function cardHTML(c){
+  const t = find(S.teams, c.teamId), s = find(S.series, c.seriesId);
+  const cats = (c.categoryIds||[]).map(k => find(S.categories,k)).filter(Boolean);
+  return `<button class="card" data-open="${esc(c.id)}">
+    <div class="thumb">${c.thumbId ? `<img loading="lazy" src="${blob(c.thumbId)}" alt="" onerror="this.remove()">` : ''}<span class="ph">KEIO</span>
+      ${c.duration ? `<span class="dur">${fmtDur(c.duration)}</span>` : ''}
+      ${seen.has(c.id) ? '<span class="seen">✓ 視聴済み</span>' : ''}
+    </div>
+    <div class="stripe" style="background:${esc(t ? t.color : '#C9CFDC')}"></div>
+    <div class="cbody">
+      <div class="ctitle">${esc(c.title || '無題のクリップ')}</div>
+      <div class="cmeta">${t ? esc(t.name) : ''}${t && s ? ' ・ ' : ''}${s ? esc(s.name) : ''}</div>
+      ${cats.length ? `<div class="tagrow">${cats.slice(0,3).map(k => `<span class="tg">${esc(k.name)}</span>`).join('')}${cats.length>3?`<span class="tg">+${cats.length-3}</span>`:''}</div>` : ''}
+    </div>
+  </button>`;
+}
+// thumbnails: the placeholder text sits under the image; hide it when image exists
+document.addEventListener('load', e => { if(e.target.tagName==='IMG' && e.target.parentElement.classList.contains('thumb')){ const p=e.target.parentElement.querySelector('.ph'); if(p) p.remove(); } }, true);
+
+function renderSeries(main){
+  const sers = [...S.series].sort(byOrder);
+  const none = S.clips.filter(c => !c.seriesId || !find(S.series,c.seriesId));
+  let h = `<div class="sgrid">`;
+  const card = (id, name, list) => {
+    const latest = [...list].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
+    return `<button class="scard" data-goseries="${esc(id)}"><div class="thumb">${latest && latest.thumbId ? `<img loading="lazy" src="${blob(latest.thumbId)}" alt="">` : ''}<span class="ph">KEIO</span></div>
+      <div class="sb"><h3>${esc(name)}</h3><p>${list.length}本${latest ? ' ・ 最終更新 ' + fmtDate(latest.createdAt) : ''}</p></div></button>`;
+  };
+  sers.forEach(s => { h += card(s.id, s.name, S.clips.filter(c => c.seriesId === s.id)); });
+  if(none.length) h += card('__none', 'シリーズ未設定', none);
+  h += `</div>`;
+  if(!sers.length) h = `<div class="state"><h2>シリーズがまだありません</h2><p>${S.coach ? '「管理」タブから追加できます。' : ''}</p></div>`;
+  main.innerHTML = h;
+}
+
+/* ---------- manage ---------- */
+function renderManage(main){
+  if(!S.coach){ S.tab='clips'; return render(); }
+  const sec = (key, title, sub, items, hasColor, countFn) => `<div class="panel"><h3>${title}</h3><p class="sub">${sub}</p>
+    ${[...items].sort(byOrder).map((it,i,arr) => `<div class="mrow" data-coll="${key}" data-id="${esc(it.id)}">
+      ${hasColor ? `<input type="color" value="${esc(it.color||'#0B2A5B')}" data-mcolor>` : ''}
+      <input type="text" value="${esc(it.name)}" data-mname>
+      <span class="cnt">${countFn(it.id)}本</span>
+      <button class="ib" data-mup ${i===0?'disabled':''} title="上へ">↑</button>
+      <button class="ib" data-mdown ${i===arr.length-1?'disabled':''} title="下へ">↓</button>
+      <button class="ib del" data-mdel title="削除">✕</button>
+    </div>`).join('') || '<p class="sub">まだありません</p>'}
+    <div class="inl"><input type="text" placeholder="新しい${title}を追加" data-newin="${key}"><button class="btn sm" data-newbtn="${key}">追加</button></div>
+  </div>`;
+  main.innerHTML = `<div class="mgrid">
+    ${sec('teams','対象','チーム・クラスの区分。色はカードの帯に使われます。', S.teams, true, id=>countBy('teamId',id))}
+    ${sec('series','シリーズ','大会・試合・期間などのまとまり。', S.series, false, id=>countBy('seriesId',id))}
+    ${sec('groups','大分類','OFFの考え方・DFなど、カテゴリーの上位区分。', S.groups, true, id=>countByGroup(id))}
+    ${categoriesPanelHTML()}
+    <div class="panel"><h3>保存容量</h3><p class="sub">動画の大きさに上限はありません。チームのフォルダ（追加した人の Google ドライブ）の容量を使います。</p><div id="usage">確認中…</div>
+      <h3 style="margin-top:22px">ロゴ</h3><p class="sub">右上に表示するロゴ画像（正方形のPNG推奨）。</p>
+      <div class="actions" style="justify-content:flex-start"><button class="btn sm" id="logoBtn">ロゴを設定</button>${S.config.logoId?'<button class="btn sm sec" id="logoDel">元に戻す</button>':''}</div>
+      ${quotaHTML()}
+    </div>
+    <div class="panel" id="members">${membersHTML()}</div>
+  </div>`;
+  loadUsage();
+  watchMembers();
+}
+function categoriesPanelHTML(){
+  const groups = [...S.groups].sort(byOrder);
+  const groupOptions = (curId) => `<option value=""${!curId?' selected':''}>未分類</option>${groups.map(g=>`<option value="${esc(g.id)}"${curId===g.id?' selected':''}>${esc(g.name)}</option>`).join('')}`;
+  const block = (gid, gname) => {
+    const items = S.categories.filter(c => gid==='' ? (!c.groupId || !find(S.groups,c.groupId)) : c.groupId===gid).sort(byOrder);
+    return `<div class="cgb-head">${esc(gname)}</div>
+      ${items.map((it,i,arr) => `<div class="mrow cat" data-coll="categories" data-id="${esc(it.id)}">
+        <input type="color" value="${esc(it.color||'#0B2A5B')}" data-mcolor>
+        <input type="text" value="${esc(it.name)}" data-mname>
+        <input type="text" value="${esc(it.sub||'')}" data-msub placeholder="中分類（空欄可）">
+        <select data-mgroup>${groupOptions(it.groupId)}</select>
+        <span class="cnt">${countBy('cat', it.id)}本</span>
+        <button class="ib" data-mup ${i===0?'disabled':''} title="上へ">↑</button>
+        <button class="ib" data-mdown ${i===arr.length-1?'disabled':''} title="下へ">↓</button>
+        <button class="ib del" data-mdel title="削除">✕</button>
+      </div>`).join('') || '<p class="sub">まだありません</p>'}
+      <div class="inl"><input type="text" placeholder="新しいカテゴリー名" data-newcatin="${esc(gid)}"><button class="btn sm" data-newcatbtn="${esc(gid)}">追加</button></div>`;
+  };
+  let h = `<div class="panel"><h3>カテゴリー</h3><p class="sub">プレーの種類。1本のクリップに複数つけられます。大分類ごとにまとめて表示しています。</p>`;
+  groups.forEach(g => { h += block(g.id, g.name); });
+  const ungrouped = S.categories.filter(c=>!c.groupId || !find(S.groups,c.groupId));
+  if(ungrouped.length || !groups.length) h += block('', '未分類');
+  h += `</div>`;
+  return h;
+}
+async function loadUsage(){
+  const el = $('#usage'); if(!el) return;
+  if(!S.assets){ el.textContent = '確認できません'; return; }
+  try {
+    const r = await S.assets.list(); const u = r.usage || {};
+    const pct = u.maxBytes ? Math.min(100, u.bytes/u.maxBytes*100) : 0;
+    el.innerHTML = `<div class="meter"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <p class="sub" style="margin:0">${fmtMB(u.bytes||0)} / ${u.maxBytes?fmtMB(u.maxBytes):'不明'} 使用中 ・ ${u.files||0} / ${u.maxFiles||'不明'} ファイル</p>`;
+  } catch(e){ el.textContent = '確認できませんでした'; }
+}
+
+async function addTax(key, name){
+  name = name.trim(); if(!name) return null;
+  const items = S[key];
+  const exists = items.find(x => x.name === name); if(exists) return exists.id;
+  const palette = ['#0B2A5B','#C8102E','#F2C811','#2A7DE1','#0E9AA7','#7B4FD6','#1A7F37','#F08A24','#E0457B','#6E6E73'];
+  const doc = { name, order: (Math.max(0, ...items.map(x => x.order||0)) + 1) };
+  if(key !== 'series') doc.color = palette[items.length % palette.length];
+  try { const ref = await S.db.collection(key).add(doc); toast(`「${name}」を追加しました`); return ref.id; }
+  catch(e){ toast(dbErrMsg(e)); return null; }
+}
+async function addCategory(groupId, name, sub=''){
+  name = name.trim(); if(!name) return null;
+  const inGroup = S.categories.filter(x => (x.groupId||'')===(groupId||''));
+  const exists = inGroup.find(x => x.name === name); if(exists) return exists.id;
+  const g = find(S.groups, groupId);
+  const doc = { name, groupId: groupId||'', sub: (sub||'').trim(), color: g ? g.color : '#0B2A5B', order: (Math.max(0, ...inGroup.map(x=>x.order||0)) + 1) };
+  try { const ref = await S.db.collection('categories').add(doc); toast(`「${name}」を追加しました`); return ref.id; }
+  catch(e){ toast(dbErrMsg(e)); return null; }
+}
+async function delTeamOrSeries(key, id){
+  const it = find(S[key], id); if(!it) return;
+  const field = key==='series' ? 'seriesId' : 'teamId';
+  const used = S.clips.filter(c => c[field]===id);
+  const ok = await ask(`「${it.name}」を削除しますか？`, used.length ? `${used.length}本のクリップからこの区分が外れます（クリップ自体は消えません）。` : '使っているクリップはありません。');
+  if(!ok) return;
+  try {
+    for(const c of used) await S.db.doc('clips/'+c.id).update({[field]:''});
+    await S.db.doc(key+'/'+id).delete();
+    if(key==='teams' && S.f.team===id) S.f.team='';
+    if(key==='series' && S.f.series===id) S.f.series='';
+    toast('削除しました');
+  } catch(e){ toast(dbErrMsg(e)); }
+}
+async function delGroup(id){
+  const g = find(S.groups, id); if(!g) return;
+  const cats = S.categories.filter(c => c.groupId===id);
+  const ok = await ask(`「${g.name}」を削除しますか？`, cats.length ? `${cats.length}件のカテゴリーが「未分類」に移ります（カテゴリー・クリップは消えません）。` : '使っているカテゴリーはありません。');
+  if(!ok) return;
+  try {
+    for(const c of cats) await S.db.doc('categories/'+c.id).update({groupId:''});
+    await S.db.doc('groups/'+id).delete();
+    if(S.f.group===id) S.f.group='';
+    toast('削除しました');
+  } catch(e){ toast(dbErrMsg(e)); }
+}
+async function delCategory(id){
+  const it = find(S.categories, id); if(!it) return;
+  const used = S.clips.filter(c => (c.categoryIds||[]).includes(id));
+  const ok = await ask(`「${it.name}」を削除しますか？`, used.length ? `${used.length}本のクリップからこの区分が外れます（クリップは消えません）。` : '使っているクリップはありません。');
+  if(!ok) return;
+  try {
+    for(const c of used) await S.db.doc('clips/'+c.id).update({categoryIds:(c.categoryIds||[]).filter(k=>k!==id)});
+    await S.db.doc('categories/'+id).delete();
+    S.f.cats.delete(id);
+    toast('削除しました');
+  } catch(e){ toast(dbErrMsg(e)); }
+}
+async function moveTax(key, id, dir, scopeArr){
+  const arr = scopeArr ? [...scopeArr].sort(byOrder) : [...S[key]].sort(byOrder);
+  const i = arr.findIndex(x=>x.id===id), j = i+dir;
+  if(i<0||j<0||j>=arr.length) return;
+  try {
+    const want = arr.map((x,k)=>({id:x.id, order:k}));
+    [want[i].order, want[j].order] = [want[j].order, want[i].order];
+    for(const w of want){ const cur = find(S[key], w.id); if(cur.order !== w.order) await S.db.doc(key+'/'+w.id).update({order:w.order}); }
+  } catch(e){ toast(dbErrMsg(e)); }
+}
+
+/* ---------- clip form (upload + edit) ---------- */
+function formHTML(v){
+  const teams=[...S.teams].sort(byOrder), sers=[...S.series].sort(byOrder), groups=[...S.groups].sort(byOrder);
+  const catsByGroup = gid => S.categories.filter(c=>c.groupId===gid).sort(byOrder);
+  const ungrouped = S.categories.filter(c=>!c.groupId || !find(S.groups,c.groupId)).sort(byOrder);
+  const detailsOpen = cats => cats.some(c => (v.categoryIds||[]).includes(c.id));
+  return `
+  <div class="fld"><label>対象</label><div class="wrapchips" id="fTeam">${teams.map(t => chip(t.name, v.teamId===t.id, `data-pick-team="${esc(t.id)}"`, t.color)).join('')}</div></div>
+  <div class="fld"><label>シリーズ</label>
+    <select id="fSeries"><option value="">（未設定）</option>${sers.map(s=>`<option value="${esc(s.id)}"${v.seriesId===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    <div class="inl"><input type="text" id="fNewSeries" placeholder="新しいシリーズ名"><button class="btn sm sec" id="fAddSeries" type="button">＋ 作成</button></div>
+  </div>
+  <div class="fld"><label>カテゴリー（複数OK・大分類ごとに開閉できます）</label>
+    <div class="catgroups">
+      ${groups.map(g => { const list = catsByGroup(g.id); return `<details class="cg"${detailsOpen(list)?' open':''}>
+        <summary>${esc(g.name)}</summary>
+        <div class="wrapchips">${list.map(c => chip(c.name, (v.categoryIds||[]).includes(c.id), `data-pick-cat="${esc(c.id)}"`, c.color)).join('') || '<span style="font-size:12.5px;color:var(--muted)">まだありません</span>'}</div>
+        <div class="inl"><input type="text" data-newcat-group="${esc(g.id)}" placeholder="新しいカテゴリー名"><button class="btn sm sec" data-addcat-group="${esc(g.id)}" type="button">＋ 作成</button></div>
+      </details>`; }).join('')}
+      ${ungrouped.length ? `<details class="cg" open><summary>未分類</summary><div class="wrapchips">${ungrouped.map(c=>chip(c.name,(v.categoryIds||[]).includes(c.id),`data-pick-cat="${esc(c.id)}"`,c.color)).join('')}</div></details>` : ''}
+    </div>
+  </div>
+  <div class="fld"><label>タグ（選手名・相手チームなど／スペース区切り）</label><input type="text" id="fTags" value="${esc((v.tags||[]).join(' '))}" placeholder="例：#4 vs明治 第2Q"></div>
+  <div class="fld"><label>コーチのポイント（選手に見てほしいこと）</label><textarea id="fNote" placeholder="例：2線目のヘルプのタイミング。ボールマンが中を向いた瞬間に一歩。">${esc(v.note||'')}</textarea></div>`;
+}
+function bindForm(root, v){
+  root.addEventListener('click', async ev => {
+    const b = ev.target.closest('button'); if(!b) return;
+    if(b.dataset.pickTeam !== undefined){ v.teamId = v.teamId===b.dataset.pickTeam ? '' : b.dataset.pickTeam; root.querySelectorAll('[data-pick-team]').forEach(x=>x.classList.toggle('on', x.dataset.pickTeam===v.teamId)); }
+    if(b.dataset.pickCat !== undefined){ const k=b.dataset.pickCat; const s=new Set(v.categoryIds||[]); s.has(k)?s.delete(k):s.add(k); v.categoryIds=[...s]; b.classList.toggle('on', s.has(k)); }
+    if(b.id==='fAddSeries'){ const inp=root.querySelector('#fNewSeries'); readForm(root,v); const id=await addTax('series', inp.value); if(id){ v.seriesId=id; setTimeout(()=>redrawForm(root,v),500);} }
+    if(b.dataset.addcatGroup !== undefined){
+      const gid=b.dataset.addcatGroup; const inp=root.querySelector(`[data-newcat-group="${gid}"]`); readForm(root,v);
+      const id = await addCategory(gid, inp.value);
+      if(id){ v.categoryIds=[...new Set([...(v.categoryIds||[]),id])]; setTimeout(()=>redrawForm(root,v),500); }
+    }
+  });
+}
+function readForm(root, v){
+  v.seriesId = root.querySelector('#fSeries').value;
+  v.tags = root.querySelector('#fTags').value.split(/[\s,、　]+/).map(s=>s.trim()).filter(Boolean).slice(0,20);
+  v.note = root.querySelector('#fNote').value.trim().slice(0,2000);
+  return v;
+}
+function redrawForm(root, v){
+  const box = root.querySelector('#formBox'); if(box) box.innerHTML = formHTML(v);
+}
+
+/* ---------- upload ---------- */
+function probe(file){
+  return new Promise(res => {
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+    const url = URL.createObjectURL(file); let done = false;
+    const fin = r => { if(done) return; done = true; try{ v.removeAttribute('src'); v.load(); }catch(e){} URL.revokeObjectURL(url); res(r); };
+    setTimeout(() => fin({duration: isFinite(v.duration)? v.duration : 0, thumb:null}), 7000);
+    v.addEventListener('loadedmetadata', () => { const d = isFinite(v.duration) ? v.duration : 1; try { v.currentTime = Math.min(0.6, d/2); } catch(e){ fin({duration:d, thumb:null}); } });
+    v.addEventListener('seeked', () => {
+      try {
+        const w = 640, h = Math.round(w * (v.videoHeight||360) / (v.videoWidth||640));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(v, 0, 0, w, h);
+        c.toBlob(b => fin({duration: v.duration, thumb: b}), 'image/jpeg', 0.78);
+      } catch(e){ fin({duration: v.duration, thumb:null}); }
+    });
+    v.addEventListener('error', () => fin({duration:0, thumb:null}));
+    v.src = url;
+  });
+}
+function videoType(file){
+  const t = (file.type||'').toLowerCase(), n = file.name.toLowerCase();
+  if(t==='video/webm' || n.endsWith('.webm')) return 'video/webm';
+  return 'video/mp4'; // mp4 / iPhone .mov (H.264) are served as mp4
+}
+
+function openUpload(files, preset){
+  const v = Object.assign({ teamId: S.f.team || '', seriesId: S.f.series || '', categoryIds: [...S.f.cats], tags: [], note: '' }, (preset && preset.v) || {});
+  let okTotal = 0, resolveDone;
+  const done = new Promise(r => { resolveDone = r; });
+  const finish = () => { ov.remove(); resolveDone(okTotal); };
+  const items = [];
+  const ov = document.createElement('div'); ov.className = 'ov';
+  ov.innerHTML = `<div class="sheet"><div class="shead"><h2>クリップを追加</h2><button class="x" data-close>×</button></div>
+    <div class="sbody">
+      <div class="drop" id="drop"><strong>動画を選ぶ</strong><span>スマホはカメラロールから／PCはドラッグ＆ドロップも可<br>1分以内が目安・複数まとめてOK<br>動画の大きさに上限はありません</span></div>
+      <div class="flist" id="flist"></div>
+      <div id="formBox">${formHTML(v)}</div>
+      <p class="sub" style="margin:0;font-size:12px;color:var(--muted)">上の対象・シリーズ・カテゴリー・タグ・ポイントは、今回選んだ全クリップに付きます。タイトルは1本ずつ変えられます。</p>
+      <div class="actions"><button class="btn sec" data-close>キャンセル</button><button class="btn" id="go" disabled>アップロード</button></div>
+    </div></div>`;
+  $('#layer').appendChild(ov);
+  const root = ov.querySelector('.sheet');
+  bindForm(root, v);
+  let busy = false;
+  const close = () => { if(busy){ toast('アップロード中です。終わるまでお待ちください。'); return; } finish(); };
+  ov.addEventListener('click', ev => { if(ev.target===ov || ev.target.closest('[data-close]')) close(); });
+  const drop = root.querySelector('#drop');
+  drop.addEventListener('click', () => { const fi=$('#fileIn'); fi.value=''; fi.onchange = () => addFiles([...fi.files]); fi.click(); });
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('on'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('on'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('on'); addFiles([...e.dataTransfer.files]); });
+
+  function drawList(){
+    const fl = root.querySelector('#flist');
+    fl.innerHTML = items.map((it,i) => `<div class="fitem">
+      <div class="tn">${it.thumbUrl?`<img src="${it.thumbUrl}" alt="">`:''}</div>
+      <div class="fi"><input type="text" data-ti="${i}" value="${esc(it.title)}" ${it.state==='done'||busy?'disabled':''}>
+        <div class="fs ${it.cls||''}">${esc(it.msg)}</div></div>
+      ${busy||it.state==='done' ? '' : `<button class="rm" data-rm="${i}" title="外す">×</button>`}
+    </div>`).join('');
+    fl.querySelectorAll('[data-ti]').forEach(inp => inp.addEventListener('input', () => { items[+inp.dataset.ti].title = inp.value; }));
+    fl.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { items.splice(+b.dataset.rm,1); drawList(); }));
+    root.querySelector('#go').disabled = busy || !items.some(it => it.state==='ready');
+  }
+  async function addFiles(fs){
+    for(const file of fs){
+      if(!/^video\//.test(file.type) && !/\.(mp4|mov|m4v|webm)$/i.test(file.name)){ toast(`${file.name} は動画ではありません`); continue; }
+      const it = { file, title: file.name.replace(/\.[^.]+$/,'').replace(/_/g,' ').slice(0,80), state:'probing', msg:'確認中…' };
+      items.push(it); drawList();
+      if(file.size > MAX){
+        if(!pickRecMime()){ it.state='bad'; it.cls='err'; it.msg=`${fmtMB(file.size)}：20MBを超えています。この端末では自動で軽くできないため、写真アプリで短く切るか、スマホから追加してください。`; drawList(); continue; }
+        it.big = true;
+      }
+      const p = await probe(file);
+      it.duration = p.duration || 0; it.thumb = p.thumb;
+      if(p.thumb) it.thumbUrl = URL.createObjectURL(p.thumb);
+      it.state = 'ready';
+      it.msg = `${fmtMB(file.size)}${it.duration?' ・ '+fmtDur(it.duration):''}${it.big?` ・ 20MB超のため、アップロード時に自動で軽くします（約${Math.max(1,Math.ceil(it.duration||60))}秒）`:''}${it.duration>65?' ・ 1分を超えています':''}`;
+      it.cls = it.duration>65 ? 'err' : '';
+      drawList();
+    }
+  }
+  root.querySelector('#go').addEventListener('click', async () => {
+    readForm(root, v);
+    if(items.some(it => it.big && it.state==='ready' && !it.small)){ try { S.actx = S.actx || new (window.AudioContext || window.webkitAudioContext)(); S.actx.resume(); } catch(e){} }
+    busy = true; drawList();
+    let ok = 0;
+    for(const it of items){
+      if(it.state !== 'ready') continue;
+      try {
+        let src = it.file, type = videoType(it.file);
+        if(it.big){
+          if(!it.small){
+            it.msg = '軽量化中… 0%（終わるまでこの画面を開いたままにしてください）'; it.cls=''; drawList();
+            it.small = await compressVideo(it.file, it.duration, pr => {
+              const pct = Math.round(pr*100);
+              if(pct !== it._pct){ it._pct = pct; it.msg = `軽量化中… ${pct}%（終わるまでこの画面を開いたままにしてください）`; drawList(); }
+            });
+          }
+          if(it.small.size > MAX){ it.small = null; throw {code:'too_large'}; }
+          src = it.small; type = it.small.type;
+        }
+        it.msg = 'アップロード中…'; it.cls=''; drawList();
+        const up = await uploadWithRetry(src, {type});
+        let thumbId = '';
+        if(it.thumb){ try { thumbId = (await S.assets.upload(it.thumb, {type:'image/jpeg'})).id; } catch(e){} }
+        await S.db.collection('clips').add({
+          title: (it.title||'').trim().slice(0,120) || '無題のクリップ',
+          videoId: up.id, thumbId, duration: Math.round(it.duration||0), sizeBytes: up.sizeBytes || src.size,
+          teamId: v.teamId||'', seriesId: v.seriesId||'', categoryIds: v.categoryIds||[], tags: v.tags||[], note: v.note||'',
+          createdBy: S.me || '', createdAt: Date.now(), updatedAt: Date.now()
+        });
+        it.state='done'; it.cls='ok'; it.msg='✓ 追加しました'; ok++;
+      } catch(e){
+        it.state='ready'; it.cls='err';
+        const c = e && e.code;
+        it.msg = c==='too_large' ? '軽くしても20MBを超えました。写真アプリで短く切ってから追加してください。' : c==='interrupted' ? '軽量化が途中で止まりました。画面を開いたまま、もう一度「アップロード」を押してください。' : c==='no_compress' || c==='decode' ? 'この端末では自動で軽くできませんでした。スマホ（iPhoneのSafariなど）から追加するか、短く切ってください。' : c==='unsupported_type' ? 'この形式は使えません（mp4 か mov にしてください）' : c==='quota_or_state' ? '保存容量の上限です。古いクリップを整理してください。' : c==='rate_limited' ? '混み合っています。少し待って再度お試しください。' : (e && e.code ? dbErrMsg(e) : '失敗しました。もう一度お試しください。');
+      }
+      drawList();
+    }
+    busy = false; drawList();
+    okTotal += ok;
+    if(ok){ toast(`${ok}本のクリップを追加しました`); if(items.every(it => it.state==='done' || it.state==='bad')) setTimeout(finish, 700); }
+  });
+  if(preset && preset.newSeries && !v.seriesId){ const ns = root.querySelector('#fNewSeries'); if(ns) ns.value = preset.newSeries; }
+  if(files && files.length) addFiles(files);
+  return done;
+}
+/* ---------- compression: re-encode >20MB clips to 720p in the browser ---------- */
+function pickRecMime(){
+  if(!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return '';
+  const cands = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  for(const t of cands){ try { if(MediaRecorder.isTypeSupported(t)) return t; } catch(e){} }
+  return '';
+}
+function loadFixWebm(){
+  if(window.ysFixWebmDuration) return Promise.resolve(window.ysFixWebmDuration);
+  return new Promise(res => {
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/fix-webm-duration/fix-webm-duration.js';
+    sc.onload = () => res(window.ysFixWebmDuration || null); sc.onerror = () => res(null);
+    document.head.appendChild(sc);
+  });
+}
+async function compressVideo(file, dur, onProg){
+  const mime = pickRecMime(); if(!mime) throw {code:'no_compress'};
+  const d0 = dur && isFinite(dur) && dur > 0 ? dur : 60;
+  const vbps = Math.max(500000, Math.min(2500000, Math.floor(17.5*1024*1024*8/d0) - 128000));
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.playsInline = true; v.preload = 'auto'; v.setAttribute('playsinline','');
+  v.style.cssText = 'position:fixed;left:-10000px;top:0;width:4px;height:4px;opacity:0;pointer-events:none';
+  document.body.appendChild(v);
+  let stream = null;
+  try {
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej({code:'decode'}); setTimeout(() => rej({code:'decode'}), 12000); v.src = url; });
+    const W0 = v.videoWidth || 1280, H0 = v.videoHeight || 720, k = Math.min(1, 1280 / Math.max(W0, H0));
+    const W = Math.round(W0*k/2)*2, H = Math.round(H0*k/2)*2;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'); g.drawImage(v, 0, 0, W, H);
+    stream = cv.captureStream(30);
+    let audio = false;
+    try {
+      if(S.actx){ const srcN = S.actx.createMediaElementSource(v), dst = S.actx.createMediaStreamDestination(); srcN.connect(dst); dst.stream.getAudioTracks().forEach(t => stream.addTrack(t)); audio = true; }
+    } catch(e){}
+    v.muted = !audio;
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: vbps, audioBitsPerSecond: 96000 });
+    const chunks = []; rec.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => { rec.onstop = r; });
+    try { await v.play(); } catch(e){ v.muted = true; await v.play(); }
+    rec.start(1000);
+    let running = true;
+    const draw = () => {
+      if(!running) return;
+      try { g.drawImage(v, 0, 0, W, H); } catch(e){}
+      if(onProg) onProg(Math.min(1, v.currentTime / (v.duration || d0)));
+      if(v.requestVideoFrameCallback) v.requestVideoFrameCallback(draw); else requestAnimationFrame(draw);
+    };
+    draw();
+    const onVis = () => { if(!document.hidden && running && v.paused && !v.ended) v.play().catch(()=>{}); };
+    document.addEventListener('visibilitychange', onVis);
+    await new Promise(res => { v.onended = res; setTimeout(res, (d0*1000)*4 + 20000); });
+    document.removeEventListener('visibilitychange', onVis);
+    running = false;
+    rec.stop(); await stopped;
+    if(!v.ended) throw {code:'interrupted'};
+    let out = new Blob(chunks, { type: mime.split(';')[0] });
+    if(out.type === 'video/webm'){
+      const fix = await loadFixWebm();
+      if(fix){ try { out = await new Promise(r => { const pr = fix(out, Math.round((v.duration||d0)*1000), b => r(b)); if(pr && pr.then) pr.then(r); }); } catch(e){} }
+    }
+    if(!out.size) throw {code:'decode'};
+    return out;
+  } finally {
+    try { v.pause(); } catch(e){}
+    if(stream) stream.getTracks().forEach(t => t.stop());
+    v.removeAttribute('src'); try { v.load(); } catch(e){}
+    v.remove(); URL.revokeObjectURL(url);
+  }
+}
+
+async function uploadWithRetry(file, opt){
+  try { return await S.assets.upload(file, opt); }
+  catch(e){
+    if(e && e.code==='store_unavailable'){ await new Promise(r=>setTimeout(r, 1200)); return await S.assets.upload(file, opt); }
+    throw e;
+  }
+}
+
+/* ---------- edit ---------- */
+function openEdit(c){
+  const v = { teamId:c.teamId||'', seriesId:c.seriesId||'', categoryIds:[...(c.categoryIds||[])], tags:[...(c.tags||[])], note:c.note||'' };
+  const ov = document.createElement('div'); ov.className='ov';
+  ov.innerHTML = `<div class="sheet"><div class="shead"><h2>クリップを編集</h2><button class="x" data-close>×</button></div>
+    <div class="sbody">
+      <div class="fld"><label>タイトル</label><input type="text" id="eTitle" value="${esc(c.title)}"></div>
+      <div id="formBox">${formHTML(v)}</div>
+      <div class="actions"><button class="btn sec" data-close>キャンセル</button><button class="btn" id="save">保存</button></div>
+    </div></div>`;
+  $('#layer').appendChild(ov);
+  const root = ov.querySelector('.sheet'); bindForm(root, v);
+  ov.addEventListener('click', ev => { if(ev.target===ov || ev.target.closest('[data-close]')) ov.remove(); });
+  root.querySelector('#save').addEventListener('click', async ev => {
+    ev.target.disabled = true; readForm(root, v);
+    try {
+      await S.db.doc('clips/'+c.id).update({ title: root.querySelector('#eTitle').value.trim().slice(0,120) || '無題のクリップ',
+        teamId:v.teamId, seriesId:v.seriesId, categoryIds:v.categoryIds, tags:v.tags, note:v.note, updatedAt:Date.now() });
+      toast('保存しました'); ov.remove(); refreshPlayer();
+    } catch(e){ toast(dbErrMsg(e)); ev.target.disabled=false; }
+  });
+}
+async function deleteClip(c){
+  const ok = await ask('このクリップを削除しますか？', `「${c.title}」を完全に削除します。元に戻せません。`);
+  if(!ok) return false;
+  try {
+    await S.db.doc('clips/'+c.id).delete();
+    if(S.assets){ for(const id of [c.videoId, c.thumbId]) if(id){ try{ await S.assets.delete(id); }catch(e){} } }
+    toast('削除しました'); return true;
+  } catch(e){ toast(dbErrMsg(e)); return false; }
+}
+
+/* ---------- player ---------- */
+let P = null; // {id, list, rate, loop}
+function openPlayer(id){
+  const list = S.list.length && S.list.some(c=>c.id===id) ? S.list.map(c=>c.id) : filtered().map(c=>c.id);
+  P = { id, list, rate: P ? P.rate : 1, loop: P ? P.loop : false };
+  drawPlayer();
+}
+function refreshPlayer(){ if(!P || !$('.pov')) return; const c=find(S.clips,P.id); const sig=c?JSON.stringify(c)+S.names[c.createdBy]:''; if(sig!==P.sig) drawPlayer(true); }
+function drawPlayer(keepTime){
+  const c = find(S.clips, P.id);
+  let ov = $('.pov');
+  if(!c){ if(ov) ov.remove(); P=null; return; }
+  markSeen(c.id);
+  P.sig = JSON.stringify(c)+S.names[c.createdBy];
+  const t = find(S.teams,c.teamId), s = find(S.series,c.seriesId);
+  const cats = (c.categoryIds||[]).map(k=>find(S.categories,k)).filter(Boolean);
+  const idx = P.list.indexOf(c.id);
+  const prevT = keepTime && ov ? ov.querySelector('video').currentTime : 0;
+  if(!ov){ ov = document.createElement('div'); ov.className='pov'; document.body.appendChild(ov); document.body.style.overflow='hidden'; }
+  const by = S.names[c.createdBy] || (c.createdBy ? 'コーチ' : '');
+  ov.innerHTML = `
+    <div class="ptop"><button class="x" data-pclose>×</button><div class="pt">${esc(c.title)}</div><span style="font-size:12px;color:#A9B1C7">${idx>=0?`${idx+1} / ${P.list.length}`:''}</span></div>
+    <div class="pbody">
+      <div class="pvid"><video src="${blob(c.videoId)}" controls playsinline autoplay ${P.loop?'loop':''} preload="auto"></video></div>
+      <aside class="pside">
+        <h3>${esc(c.title)}</h3>
+        <div class="m">${t?`<span style="color:${esc(t.color)}">●</span> ${esc(t.name)}`:''}${s?`　${esc(s.name)}`:''}<br>${fmtDate(c.createdAt)}${by?` ・ ${esc(by)}`:''}${c.duration?` ・ ${fmtDur(c.duration)}`:''}</div>
+        ${cats.length||(c.tags||[]).length ? `<div class="tagrow">${cats.map(k=>`<span class="tg">${esc(k.name)}</span>`).join('')}${(c.tags||[]).map(x=>`<span class="tg">#${esc(x)}</span>`).join('')}</div>` : ''}
+        ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
+        ${S.coach ? `<div class="acts"><button class="btn sm sec" data-pedit>編集</button><button class="btn sm danger" data-pdel>削除</button></div>` : ''}
+      </aside>
+    </div>
+    <div class="pctl">
+      <button class="pb" data-pprev ${idx<=0?'disabled style="opacity:.35"':''}>◀ 前</button>
+      ${[0.25,0.5,1].map(r=>`<button class="pb${P.rate===r?' on':''}" data-rate="${r}">${r===1?'通常':r+'x'}</button>`).join('')}
+      <button class="pb" data-back>↺ 3秒戻る</button>
+      <button class="pb${P.loop?' on':''}" data-loop>ループ</button>
+      <button class="pb" data-pnext ${idx<0||idx>=P.list.length-1?'disabled style="opacity:.35"':''}>次 ▶</button>
+    </div>`;
+  const vid = ov.querySelector('video');
+  vid.playbackRate = P.rate;
+  vid.addEventListener('loadedmetadata', () => { vid.playbackRate = P.rate; if(prevT) vid.currentTime = prevT; }, {once:true});
+  vid.addEventListener('error', () => { const pv = ov.querySelector('.pvid'); if(pv) pv.innerHTML = '<p style="color:#A9B1C7;padding:30px;text-align:center">この動画を再生できません。<br>（iPhoneのHEVC形式の可能性があります。コーチに「互換性優先」での再アップロードを依頼してください）</p>'; });
+  ov.onclick = async ev => {
+    const b = ev.target.closest('button'); if(!b) return;
+    if(b.hasAttribute('data-pclose')) return closePlayer();
+    if(b.hasAttribute('data-pprev') && idx>0){ P.id = P.list[idx-1]; drawPlayer(); }
+    if(b.hasAttribute('data-pnext') && idx>=0 && idx<P.list.length-1){ P.id = P.list[idx+1]; drawPlayer(); }
+    if(b.dataset.rate){ P.rate = +b.dataset.rate; vid.playbackRate = P.rate; ov.querySelectorAll('[data-rate]').forEach(x=>x.classList.toggle('on', +x.dataset.rate===P.rate)); }
+    if(b.hasAttribute('data-back')) vid.currentTime = Math.max(0, vid.currentTime-3);
+    if(b.hasAttribute('data-loop')){ P.loop=!P.loop; vid.loop=P.loop; b.classList.toggle('on',P.loop); }
+    if(b.hasAttribute('data-pedit')) openEdit(c);
+    if(b.hasAttribute('data-pdel')){ if(await deleteClip(c)) closePlayer(); }
+  };
+  resolveNames([c.createdBy]);
+}
+function closePlayer(){ const ov=$('.pov'); if(ov){ const v=ov.querySelector('video'); if(v) v.pause(); ov.remove(); } document.body.style.overflow=''; P=null; render(); }
+document.addEventListener('keydown', e => {
+  if(!P || !$('.pov') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  const idx = P.list.indexOf(P.id), vid = $('.pov video');
+  if(e.key==='Escape') closePlayer();
+  if(e.key==='ArrowRight' && e.shiftKey && idx<P.list.length-1){ P.id=P.list[idx+1]; drawPlayer(); }
+  if(e.key==='ArrowLeft' && e.shiftKey && idx>0){ P.id=P.list[idx-1]; drawPlayer(); }
+  if(vid && e.key===' '){ e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+});
+
+/* ---------- global events ---------- */
+$('#tabs').addEventListener('click', e => { const b=e.target.closest('.tab'); if(!b) return; S.tab=b.dataset.tab; window.scrollTo(0,0); render(); });
+$('#fab').addEventListener('click', () => openUpload());
+let qTimer=null;
+$('#main').addEventListener('input', e => {
+  if(e.target.id==='q'){ clearTimeout(qTimer); const val=e.target.value; qTimer=setTimeout(()=>{ S.f.q=val; render(); }, 220); }
+});
+$('#main').addEventListener('change', async e => {
+  const t = e.target;
+  if(t.id==='sort'){ S.f.sort=t.value; render(); return; }
+  const row = t.closest('.mrow'); if(!row) return;
+  const key=row.dataset.coll, id=row.dataset.id;
+  try {
+    if(t.hasAttribute('data-mname')){ const n=t.value.trim(); const cur=find(S[key],id); if(n && cur && n!==cur.name) await S.db.doc(key+'/'+id).update({name:n}); else if(cur) t.value=cur.name; }
+    if(t.hasAttribute('data-mcolor')) await S.db.doc(key+'/'+id).update({color:t.value});
+    if(t.hasAttribute('data-msub')) await S.db.doc('categories/'+id).update({sub:t.value.trim()});
+    if(t.hasAttribute('data-mgroup')) await S.db.doc('categories/'+id).update({groupId:t.value});
+  } catch(err){ toast(dbErrMsg(err)); }
+});
+$('#main').addEventListener('keydown', e => {
+  if(e.key==='Enter' && e.target.dataset.newin){ e.preventDefault(); const k=e.target.dataset.newin, v=e.target.value; e.target.value=''; addTax(k, v); }
+  if(e.key==='Enter' && e.target.dataset.newcatin !== undefined){ e.preventDefault(); const gid=e.target.dataset.newcatin, v=e.target.value; e.target.value=''; addCategory(gid, v); }
+  if(e.key==='Enter' && (e.target.hasAttribute('data-mname') || e.target.hasAttribute('data-msub'))) e.target.blur();
+});
+$('#main').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if(!b) return;
+  if(b.dataset.open){ openPlayer(b.dataset.open); return; }
+  if(b.dataset.team !== undefined){ S.f.team = b.dataset.team; render(); return; }
+  if(b.dataset.series !== undefined){ S.f.series = S.f.series===b.dataset.series ? '' : b.dataset.series; render(); return; }
+  if(b.dataset.group !== undefined){ S.f.group = b.dataset.group; S.f.cats = new Set(); render(); return; }
+  if(b.dataset.cat){ const k=b.dataset.cat; S.f.cats.has(k)?S.f.cats.delete(k):S.f.cats.add(k); render(); return; }
+  if(b.id==='clr'){ S.f={team:'',series:'',group:'',cats:new Set(),q:'',sort:S.f.sort}; render(); return; }
+  if(b.dataset.goseries !== undefined){
+    S.f = {team:'', series: b.dataset.goseries==='__none' ? '' : b.dataset.goseries, group:'', cats:new Set(), q:'', sort:'new'};
+    S.tab='clips'; window.scrollTo(0,0); render(); return;
+  }
+  if(b.dataset.newbtn){ const inp=$(`[data-newin="${b.dataset.newbtn}"]`); const v=inp.value; inp.value=''; addTax(b.dataset.newbtn, v); return; }
+  if(b.dataset.newcatbtn !== undefined){ const gid=b.dataset.newcatbtn; const inp=$(`[data-newcatin="${gid}"]`); const v=inp.value; inp.value=''; addCategory(gid, v); return; }
+  const row = b.closest('.mrow');
+  if(row){
+    const key=row.dataset.coll, id=row.dataset.id;
+    if(b.hasAttribute('data-mup') || b.hasAttribute('data-mdown')){
+      const dir = b.hasAttribute('data-mup') ? -1 : 1;
+      if(key==='categories'){ const it=find(S.categories,id); const scope=S.categories.filter(c=>(c.groupId||'')===(it?it.groupId||'':'')); await moveTax('categories', id, dir, scope); }
+      else await moveTax(key, id, dir);
+      return;
+    }
+    if(b.hasAttribute('data-mdel')){
+      if(key==='categories') delCategory(id);
+      else if(key==='groups') delGroup(id);
+      else delTeamOrSeries(key,id);
+    }
+    return;
+  }
+  if(b.id==='logoBtn'){ const li=$('#logoIn'); li.value=''; li.onchange=uploadLogo; li.click(); }
+  if(b.id==='logoDel'){ try{ await S.db.doc('config/app').set({...S.config, logoId:''}); }catch(err){ toast(dbErrMsg(err)); } }
+});
+async function uploadLogo(){
+  const f = $('#logoIn').files[0]; if(!f || !S.assets) return;
+  try { const r = await S.assets.upload(f); await S.db.doc('config/app').set({...S.config, logoId:r.id}); toast('ロゴを設定しました'); }
+  catch(e){ toast(e && e.code==='too_large' ? '画像が大きすぎます' : 'ロゴを設定できませんでした'); }
+}
+function drawLogo(){
+  const el=$('#logo');
+  el.innerHTML = S.config.logoId ? `<img src="${blob(S.config.logoId)}" alt="慶應" onerror="this.parentElement.textContent='慶應'">` : '慶應';
+}
+// drag & drop anywhere opens upload for coaches
+document.addEventListener('dragover', e => { if(S.coach && S.assets && !$('.ov')) e.preventDefault(); });
+document.addEventListener('drop', e => { if(S.coach && S.assets && !$('.ov') && e.dataTransfer.files.length){ e.preventDefault(); openUpload([...e.dataTransfer.files]); } });
+
+/* ---------- boot ---------- */
+async function boot(){
+  S.timer = setTimeout(() => { S.slow = true; render(); }, 10000);
+  const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+  S.db = db; S.user = user;
+  if(!db){ clearTimeout(S.timer); S.err='アプリの FILM ROOM タブから開いてください。'; render(); return; }
+  try { S.coach = user ? !!(await user.canEdit()) : false; } catch(e){ S.coach = false; }
+  try { S.me = user ? await user.id() : null; } catch(e){ S.me = null; }
+  if(S.coach){ S.assets = await claude.use('assets'); $('#tabManage').classList.remove('hidden'); }
+  const myRole = H.role();
+  $('#role').textContent = myRole === 'admin' ? '管理者（編集可）' : S.coach ? 'コーチ（編集可）' : '閲覧モード';
+  const sub = (key, q) => q.onSnapshot(snap => {
+    S[key] = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    S.got[key] = true;
+    if(!snap.metadata.fromCache && Object.values(S.got).every(Boolean)){ clearTimeout(S.timer); S.slow=false; }
+    render(); refreshPlayer();
+  }, err => { S.got[key] = true; clearTimeout(S.timer); if(err && err.code!=='revoked') toast('データの更新が止まりました。ページを開き直してください。'); render(); });
+  sub('teams', db.collection('teams'));
+  sub('series', db.collection('series'));
+  sub('groups', db.collection('groups'));
+  sub('categories', db.collection('categories'));
+  sub('clips', db.collection('clips').orderBy('createdAt','desc'));
+  db.doc('config/app').onSnapshot(d => { S.config = d.exists ? d.data() : {}; drawLogo(); }, () => {});
+}
+/* ---------- メンバー（アプリの「設定」タブで管理） ---------- */
+function membersHTML(){
+  return `<h3>メンバー</h3><p class="sub" style="line-height:1.7">メンバーと権限（コーチ・選手）は、アプリの<b>「設定」タブ →「メンバー」</b>で管理します。<br>コーチ＝クリップの追加・編集・削除／選手＝見るだけ。</p>`;
+}
+function watchMembers(){}
+function quotaHTML(){
+  const gb = S.config.quotaGB || 30;
+  return `<h3 style="margin-top:22px">保存容量の目安</h3><p class="sub">FILM ROOM のクリップに使う容量の上限（目安）。クリップはチームのフォルダ（Google ドライブ）の「FILM ROOM」フォルダに保存され、追加した人の Google ドライブの容量を使います。</p>
+    <select id="quotaSel" class="rolesel">${[10,30,50,100,200].map(n => `<option value="${n}"${n===gb?' selected':''}>${n}GB</option>`).join('')}</select>`;
+}
+$('#main').addEventListener('change', async e => {
+  const t = e.target;
+  if(t.id === 'quotaSel'){ try { await S.db.doc('config/app').set({ ...S.config, quotaGB: +t.value }); loadUsage(); } catch(err){ toast(dbErrMsg(err)); } }
+});
+
+/* ---------- 試合分析アプリから「クリップを追加」画面を開く ---------- */
+const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+window.KFR_FR = {
+  ready: () => !!S.db && Object.values(S.got).every(Boolean),
+  coach: () => !!(S.coach && S.assets),
+  /** items: [{name, bytes, type}]、meta: {names, tags, note, series} */
+  async openUpload(items, meta){
+    if(!this.ready()) throw new Error('FILM ROOM の読み込み中です。少し待ってからもう一度お試しください。');
+    if(!this.coach()) throw new Error('FILM ROOM への投稿はコーチ（または管理者）のアカウントだけができます。');
+    if($('.ov')) throw new Error('FILM ROOM で別の画面が開いています。閉じてからもう一度お試しください。');
+    S.tab = 'clips'; render();
+    const files = items.map(it => new File([it.bytes], it.name, { type: it.type || 'video/mp4' }));
+    const v = { categoryIds: [], teamId: '', tags: [], note: meta.note || '', seriesId: '' };
+    const matched = [], rest = [];
+    for(const n of meta.names || []){
+      const c = S.categories.find(x => norm(x.name) === norm(n));
+      const t = S.teams.find(x => norm(x.name) === norm(n));
+      if(c){ v.categoryIds.push(c.id); matched.push(c.name); }
+      else if(t && !v.teamId){ v.teamId = t.id; matched.push(t.name); }
+      else rest.push(n);
+    }
+    v.categoryIds = [...new Set(v.categoryIds)];
+    v.tags = [...new Set([...(meta.tags || []), ...rest])].slice(0, 20);
+    let newSeries = '';
+    for(const s of meta.series || []){ const hit = S.series.find(x => norm(x.name) === norm(s)); if(hit){ v.seriesId = hit.id; break; } }
+    if(!v.seriesId && meta.series && meta.series[0]) newSeries = meta.series[0];
+    const seriesName = v.seriesId ? (find(S.series, v.seriesId) || {}).name : '';
+    const done = openUpload(files, { v, newSeries });
+    return { matched, series: seriesName, newSeries, done };
+  },
+};
+
+/* ---------- 起動（アプリの中だけで動く） ---------- */
+function gate(html){
+  $('#fab').classList.add('hidden');
+  document.querySelectorAll('.tab').forEach(t => t.classList.add('hidden'));
+  $('#main').innerHTML = `<div class="gate"><div class="gcard">${html}</div></div>`;
+}
+function startGate(){
+  if(!H){ gate(`<h2>アプリから開いてください</h2><p class="sub">FILM ROOM は KEIO FILM ROOM Studio アプリの「FILM ROOM」タブで使います。</p>`); return; }
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('hidden'));
+  if(!H.canEdit()) $('#tabManage').classList.add('hidden');
+  $('#main').innerHTML = '<div class="state" id="loading"><h2>読み込み中…</h2><p>クリップを準備しています</p></div>';
+  boot();
+}
+startGate();
+
+})();
+</script>
+</body>
+</html>

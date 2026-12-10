@@ -1,0 +1,440 @@
+'use strict';
+/**
+ * 試合映像タブ: 取り込み・一覧・情報編集
+ * 取り込んだ試合映像はチームのフォルダ（Google ドライブ）に置き（大きさの上限なし。再生できない形式だけ mp4 に変換）、
+ * メンバー全員が同じ試合を再生・タグ付けできるようにする。複数の映像を1つの試合につなげて追加することもできる。
+ */
+
+S.views.library = (() => {
+  const el = $('#tab-library');
+  const live = {};      // gameId → { phase, ratio }（このPCで変換・コピー中の進み具合）
+  const pendingThumb = {};
+
+  /** 実際に読み込んでみて、このアプリで再生できるか判定 */
+  function checkPlayable(file) {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.muted = true; v.preload = 'auto';
+      let settled = false;
+      const fin = (ok) => { if (settled) return; settled = true; v.removeAttribute('src'); v.load(); resolve(ok); };
+      v.addEventListener('loadeddata', () => fin(v.videoWidth > 0));
+      v.addEventListener('error', () => fin(false));
+      setTimeout(() => fin(true), 30000); // クラウドからの取得待ちなどで遅いときは再生可能扱い
+      v.src = fileUrl(file);
+    });
+  }
+
+  async function importFiles(files) {
+    files = files.filter(Boolean);
+    if (!files.length) return;
+    let r;
+    try { r = await api.probeGames(files); } catch (e) { return toast(e.message, 'err'); }
+    for (const e of r.errors) toast(`${e.file}: ${e.error}`, 'err', 6000);
+    // 2本以上を一緒に選んだときは、1つの試合につなげるか聞く
+    if (r.added.length > 1) {
+      const ch = await joinDialog(r.added);
+      if (!ch) return;
+      if (ch.join) { await addJoined(ch.items, ch.title); render(); return; }
+    }
+    let n = 0;
+    for (const it of r.added) {
+      if (it.duplicateOf && game(it.duplicateOf)) { toast(`${it.title} はすでに追加されています`); continue; }
+      // 同じ映像がすでにチームにある（他の人が追加した）なら、このPCの元ファイルとして結び付けるだけ
+      const same = realGames().find((g) => g.originalSize === it.info.size && Math.abs((g.duration || 0) - it.info.duration) < 1);
+      if (same) {
+        setLocal(same.id, await api.linkGameFile(same.id, it.file));
+        toast(`「${same.title}」はすでにチームにあります。このPCの元ファイルで再生するようにしました。`, '', 6000);
+        continue;
+      }
+      await addGame(it);
+      n++;
+    }
+    if (n) toast(`${n}本の試合映像を追加しました。チームのフォルダに置かれ、Google ドライブの同期が終わるとメンバー全員が見られます。`, '', 7000);
+    if (r.added.some((g) => g.cloudOnly)) toast('OneDrive などでクラウド上のみのファイルがあります。コピーに時間がかかることがあります。', '', 8000);
+    render();
+  }
+
+  async function addGame(it) {
+    const id = rid();
+    setLocal(id, await api.linkGameFile(id, it.file));
+    const playable = await checkPlayable(it.file);
+    setLocal(id, { ...S.local.games[id], playable });
+    if (it.thumb) pendingThumb[id] = it.thumb;
+    put('games', {
+      id, title: it.title, date: it.date, opponent: '', series: '', memo: '',
+      duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps,
+      vcodec: it.info.vcodec, hasAudio: it.info.hasAudio, originalSize: it.info.size,
+      uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
+      video: { state: 'copying', transcoded: !it.asIsPossible || !playable },
+    });
+    if (it.thumb) {
+      api.gameThumb({ gameId: id, thumb: it.thumb })
+        .then((t) => { pendingThumb[id] = t.local; put('games', { id, thumbRel: t.rel }, { silent: true }); })
+        .catch((e) => console.warn('thumb', e));
+    }
+    startCopy(id, it.file, it.info, playable);
+  }
+
+  // ---------------------------------------------------------------- 複数の映像を1つの試合につなげる
+  const natural = (a, b) => a.localeCompare(b, 'ja', { numeric: true });
+  /** そろっていれば変換せずにつなげられる（main 側と同じ判定） */
+  function joinableInfos(infos) {
+    const a = infos[0];
+    return infos.every((i) => ['h264', 'hevc'].includes(i.vcodec) && i.vcodec === a.vcodec && i.width === a.width && i.height === a.height &&
+      Math.abs((i.fps || 0) - (a.fps || 0)) < 0.02 && (i.acodec || '') === (a.acodec || '') && ['aac', 'mp3', ''].includes(i.acodec || '') && /mp4|mov|mpegts/.test(i.format || ''));
+  }
+  /** 前半・後半・1Q〜4Q・延長 などの言葉から、試合の中での順番を決める */
+  function partRank(t) {
+    t = String(t || '');
+    if (/延長|OT|オーバータイム/i.test(t)) return 90;
+    if (/前半|first\s*half|1st\s*half/i.test(t)) return 10;
+    if (/後半|second\s*half|2nd\s*half/i.test(t)) return 30;
+    const q = /(?:第\s*)?([1-4１-４])\s*(?:Q|ｑ|クォーター|ピリオド|P\b)/i.exec(t);
+    if (q) return 10 + ('１２３４'.includes(q[1]) ? '１２３４'.indexOf(q[1]) + 1 : +q[1]) * 5;
+    return 50;
+  }
+  function commonTitle(items) {
+    const ts = items.map((it) => it.title);
+    let p = ts[0] || '';
+    for (const t of ts) while (p && !t.startsWith(p)) p = p.slice(0, -1);
+    p = p.replace(/[\s_\-（(]+$/, '').trim();
+    return p.length >= 2 ? p : ts[0];
+  }
+  /** 複数の映像を選んだとき: つなげるか・順番・試合名を決める */
+  async function joinDialog(added) {
+    let order = added.map((_, i) => i).sort((a, b) => partRank(added[a].title) - partRank(added[b].title) || natural(added[a].title, added[b].title));
+    const rows = () => order.map((i, k) => {
+      const it = added[i];
+      return `<div class="jrow" data-k="${k}"><span class="jn">${k + 1}</span><div class="jt"><b>${esc(it.title)}</b><small>${fmtTime(it.info.duration)} ・ ${it.info.width}×${it.info.height} ・ ${esc(it.info.vcodec || '')} ・ ${fmtSize(it.info.size || 0)}</small></div>
+        <button class="ib" data-mv="-1" ${k === 0 ? 'disabled' : ''}>↑</button><button class="ib" data-mv="1" ${k === order.length - 1 ? 'disabled' : ''}>↓</button></div>`;
+    }).join('');
+    const total = added.reduce((t, it) => t + (it.info.duration || 0), 0);
+    const ok = joinableInfos(added.map((it) => it.info));
+    const r = await modal(`${added.length}本の映像を選びました`, `
+      <label class="ck"><input type="radio" name="how" value="join" checked> <b>1つの試合につなげる</b>（前半・後半やクォーターごとに分かれた映像など）</label>
+      <label class="ck"><input type="radio" name="how" value="sep"> 別々の試合として追加する</label>
+      <div class="jbox">
+        <label class="fld"><span>試合の名前</span><input type="text" name="title" value="${esc(commonTitle(added))}"></label>
+        <div class="fld"><span>つなげる順番（↑↓で並べ替え。ファイル名の順に並べています）</span><div class="jlist">${rows()}</div></div>
+        <p class="muted small">合計 ${fmtTime(total)} ・ ${ok ? '形式がそろっているので、画質を落とさずにすぐつなげます。' : '形式・解像度が違うので、1本目にそろえて変換しながらつなげます（少し時間がかかります）。'}元のファイルはそのまま残ります。</p>
+      </div>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '追加する', '']], {
+      width: 620,
+      onOpen: (ov) => {
+        const list = ov.querySelector('.jlist');
+        ov.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-mv]'); if (!b) return;
+          e.stopPropagation();
+          const k = +b.closest('[data-k]').dataset.k, j = k + +b.dataset.mv;
+          if (j < 0 || j >= order.length) return;
+          [order[k], order[j]] = [order[j], order[k]];
+          list.innerHTML = rows();
+        }, true);
+        ov.addEventListener('change', (e) => { if (e.target.name === 'how') ov.querySelector('.jbox').classList.toggle('dim', e.target.value !== 'join'); });
+      },
+    });
+    if (r.act !== 'ok') return null;
+    if (r.vals.how === 'sep') return { join: false };
+    return { join: true, items: order.map((i) => added[i]), title: String(r.vals.title || '').trim() || commonTitle(added) };
+  }
+
+  /** つなげた1本を1つの試合として追加 */
+  async function addJoined(items, title) {
+    const id = rid();
+    const infos = items.map((it) => it.info);
+    const total = infos.reduce((t, i) => t + (i.duration || 0), 0);
+    if (items[0].thumb) pendingThumb[id] = items[0].thumb;
+    put('games', {
+      id, title, date: items[0].date, opponent: '', series: '', memo: '',
+      duration: total, width: infos[0].width, height: infos[0].height, fps: infos[0].fps, vcodec: joinableInfos(infos) ? infos[0].vcodec : 'h264',
+      hasAudio: infos.some((i) => i.hasAudio), originalSize: infos.reduce((t, i) => t + (i.size || 0), 0),
+      parts: items.map((it) => ({ name: it.title, duration: it.info.duration })),
+      uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
+      video: { state: 'copying', transcoded: !joinableInfos(infos) },
+    });
+    if (items[0].thumb) {
+      api.gameThumb({ gameId: id, thumb: items[0].thumb })
+        .then((t) => { pendingThumb[id] = t.local; put('games', { id, thumbRel: t.rel }, { silent: true }); })
+        .catch((e) => console.warn('thumb', e));
+    }
+    live[id] = { phase: 'join', ratio: 0 };
+    render();
+    try {
+      const r = await api.joinGames({ gameId: id, title, items: items.map((it) => ({ file: it.file, info: it.info })), jobId: startJob('映像をつなげる') });
+      put('games', { id, duration: r.duration, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
+      S.present[r.rel] = true;
+      toast(`${items.length}本をつなげて「${title}」を追加しました。Google ドライブの同期が終わると全員が見られます。`, '', 7000);
+    } catch (e) {
+      if (game(id)) put('games', { id, video: { ...(game(id).video || {}), state: 'failed', error: e.cancelled ? '中断されました' : e.message.split('\n')[0] } });
+      jobError(e);
+    }
+    delete live[id];
+    if (S.tab === 'library') render();
+  }
+
+  /** チームのフォルダに置く（再生できない形式なら mp4 に変換してから） */
+  async function startCopy(id, file, info, playable) {
+    const g = game(id);
+    if (!g) return;
+    live[id] = { phase: 'waiting', ratio: 0 };
+    try {
+      const r = await api.addGame({ gameId: id, title: g.title, file, info, playable, jobId: startJob('チームのフォルダへ') });
+      put('games', { id, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
+      S.present[r.rel] = true;
+      delete live[id];
+      toast(`「${g.title}」をチームのフォルダに置きました。Google ドライブの同期が終わると全員が見られます。`, '', 6000);
+    } catch (e) {
+      delete live[id];
+      if (!game(id)) return;
+      put('games', { id, video: { ...(game(id).video || {}), state: 'failed', error: e.cancelled ? '中断されました' : e.message.split('\n')[0] } });
+      jobError(e);
+    }
+    if (S.tab === 'library') render();
+  }
+
+  const infoOf = (g) => ({ duration: g.duration, width: g.width, height: g.height, fps: g.fps, vcodec: g.vcodec, hasAudio: g.hasAudio, size: g.originalSize, format: (g.video || {}).transcoded ? '' : 'mp4', acodec: '' });
+
+  /** 前回途中で止まった自分のコピーをやり直す */
+  function resumeUploads() {
+    for (const g of S.db.games) {
+      const v = g.video || {};
+      const L = S.local.games[g.id] || {};
+      if (g.uploadedBy !== S.me || v.state !== 'copying' || live[g.id] || !L.fileOk) continue;
+      toast(`「${g.title}」のチームのフォルダへのコピーをやり直します`);
+      startCopy(g.id, L.file, infoOf(g), L.playable);
+    }
+  }
+
+  api.on('gameadd', ({ gameId, phase, ratio }) => {
+    live[gameId] = { phase, ratio };
+    const bar = el.querySelector(`[data-gid="${gameId}"] .upbar i`);
+    if (bar) bar.style.width = Math.round(ratio * 100) + '%';
+    const lab = el.querySelector(`[data-gid="${gameId}"] .uplab`);
+    if (lab) lab.textContent = statusText(game(gameId));
+  });
+
+  /** チームのフォルダの映像の同期状態を確かめ、自分の状態をメンバーにも知らせる */
+  async function refreshPresent() {
+    const games = S.db.games.filter((g) => gameRel(g));
+    const rels = games.map(gameRel);
+    if (!rels.length) return;
+    try {
+      const r = await api.teamSyncState(rels);
+      let diff = false;
+      for (const [k, v] of Object.entries(r)) {
+        if (S.present[k] !== v.exists || JSON.stringify(S.sync[k]) !== JSON.stringify(v)) diff = true;
+        S.present[k] = v.exists; S.sync[k] = v;
+      }
+      // メンバーに知らせる状態（自分の記録ファイルの sync 欄）
+      const mine = {};
+      const old = ((TEAM.files[TEAM.mine] || {}).sync) || {};
+      for (const g of games) {
+        const st = r[gameRel(g)] || {};
+        const s = !st.exists ? 'missing' : g.uploadedBy === S.me && !st.uploaded ? 'uploading' : st.local ? 'local' : 'cloud';
+        mine[g.id] = old[g.id] && old[g.id].s === s ? old[g.id] : { s, t: Date.now() };
+      }
+      if (TEAM.files[TEAM.mine]) TEAM.files[TEAM.mine].sync = mine;
+      api.teamMeta('sync', mine).catch(() => {});
+      if (diff && S.tab === 'library') render();
+    } catch (_) {}
+  }
+
+  function statusText(g) {
+    if (!g) return '';
+    const v = g.video || {};
+    const lv = live[g.id];
+    const pct = (r) => Math.round((r || 0) * 100) + '%';
+    if (lv) return lv.phase === 'convert' ? `mp4に変換中 ${pct(lv.ratio)}` : lv.phase === 'copy' ? `チームのフォルダにコピー中 ${pct(lv.ratio)}` : lv.phase === 'join' ? `映像をつなげています ${pct(lv.ratio)}` : '待機中';
+    const who = g.uploadedBy === S.me ? '' : `（${g.uploaderName || userName(g.uploadedBy) || '追加した人'}のPC）`;
+    if (v.state === 'copying') return `チームのフォルダに準備中${who}`;
+    if (v.state === 'failed') return `チームのフォルダに置けませんでした${who}: ${v.error || ''}`;
+    if (v.state === 'ready' && S.present[v.rel] === false && !(S.local.games[g.id] || {}).fileOk) return 'Google ドライブの同期を待っています（届くと再生できます）';
+    return '';
+  }
+
+  function render() {
+    const games = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0));
+    const counts = {};
+    for (const c of S.db.clips) counts[c.gameId] = (counts[c.gameId] || 0) + 1;
+    el.innerHTML = `
+      <div class="pagebar">
+        <h2>試合映像</h2>
+        <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。${window.KFR_WEB ? '試合映像の追加は Mac 版で行います' : '複数のファイルを一緒に選ぶと1つの試合につなげられます'}</span>
+        <div class="hspacer"></div>
+        ${games.length ? viewToggle('library') : ''}
+        <button class="btn" id="libAdd">＋ 試合映像を追加</button>
+      </div>
+      ${games.length ? (viewMode('library') === 'list' ? table(games, counts) : `<div class="ggrid">${games.map((g) => card(g, counts[g.id] || 0)).join('')}</div>`) : `
+        <div class="empty big" id="libDrop">
+          ${window.KFR_WEB ? '<h3>まだ試合映像がありません</h3><p>試合映像は Mac 版の KEIO FILM ROOM Studio で追加します。追加されると、ここに表示されます。</p>' : `<h3>試合のフル映像をここにドラッグ＆ドロップ</h3>
+          <p>mp4 / mov / mts / mkv など。追加するとチームのフォルダ（Google ドライブ）にコピーされ、メンバー全員がクリップ作りやタグ付けをできるようになります。<br>大きさの上限はありません。前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。元のファイルはそのまま残ります。</p>
+          <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
+        </div>`}`;
+  }
+
+  function card(g, n) {
+    const v = g.video || {};
+    const L = S.local.games[g.id] || {};
+    const src = gameSource(g);
+    const st = statusText(g);
+    const busy = !!live[g.id] || v.state === 'copying';
+    const badges = [
+      `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
+      memberSyncText(g).short ? `<span class="bdg ${memberSyncText(g).all ? 'ok' : 'sub'}" title="${esc(memberSyncText(g).title)}">${esc(memberSyncText(g).short)}</span>` : '',
+      L.fileOk ? '<span class="bdg">このPCに元ファイル</span>' : '',
+      L.file && !L.fileOk ? '<span class="bdg warn">元ファイルが見つかりません</span>' : '',
+      !src.url && v.state !== 'ready' ? '<span class="bdg warn">まだ再生できません</span>' : '',
+    ].join('');
+    const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
+    return `<div class="gcard" data-gid="${g.id}">
+      <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}<span class="dur">${fmtTime(g.duration)}</span></div>
+      <div class="gbody">
+        <div class="gtitle">${esc(g.title)}</div>
+        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''} ・ ${g.width}×${g.height} ・ ${fmtSize(g.originalSize || 0)}${v.size && v.transcoded ? `（共有 ${fmtSize(v.size)}・${v.height || ''}p）` : ''}</div>
+        <div class="muted small">${esc(modeText(g))} ・ 追加: ${esc(g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '')}${(g.parts || []).length ? ` ・ ${g.parts.length}本をつなげた映像` : ''}</div>
+        <div class="badges">${badges}<span class="bdg sub">クリップ ${n}本</span></div>
+        ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
+        <div class="gacts">
+          <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
+          <button class="btn sm sec" data-act="edit">情報を編集</button>
+          <button class="btn sm sec" data-act="more">…</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /** リスト表示 */
+  function table(games, counts) {
+    return `<div class="gtable">
+      <div class="gtr head"><span></span><span>試合</span><span>日付</span><span>モード</span><span>長さ</span><span>サイズ</span><span>追加</span><span>クリップ</span><span>状態</span><span></span></div>
+      ${games.map((g) => {
+        const v = g.video || {};
+        const L = S.local.games[g.id] || {};
+        const src = gameSource(g);
+        const st = statusText(g);
+        const busy = !!live[g.id] || v.state === 'copying';
+        const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
+        const ms = memberSyncText(g);
+        const badges = [
+          `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
+          ms.short ? `<span class="bdg ${ms.all ? 'ok' : 'sub'}" title="${esc(ms.title)}">${esc(ms.short)}</span>` : '',
+          L.fileOk ? '<span class="bdg">元ファイル</span>' : '',
+        ].join('');
+        return `<div class="gtr" data-gid="${g.id}">
+          <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}</div>
+          <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) + ' ・ ' : ''}${g.width}×${g.height}</small></div>
+          <span>${esc(g.date || '')}</span>
+          <span class="small">${esc(modeText(g))}</span>
+          <span>${fmtTime(g.duration)}</span>
+          <span>${fmtSize(g.originalSize || 0)}</span>
+          <span class="small">${esc(g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '')}</span>
+          <span>${counts[g.id] || 0}本</span>
+          <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
+          <div class="gacts">
+            <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
+            <button class="btn sm sec" data-act="edit">編集</button>
+            <button class="btn sm sec" data-act="more">…</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+
+  async function editGame(g) {
+    const L = S.local.games[g.id] || {};
+    const r = await modal('試合の情報', `
+      <label class="fld"><span>タイトル</span><input type="text" name="title" value="${esc(g.title)}"></label>
+      <div class="row2">
+        <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(g.date || '')}"></label>
+        <label class="fld"><span>対戦相手</span><input type="text" name="opponent" value="${esc(g.opponent || '')}" placeholder="例：明治大学"></label>
+      </div>
+      <label class="fld"><span>FILM ROOM のシリーズ名（共有時に自動で選択）</span><input type="text" name="series" value="${esc(g.series || '')}" placeholder="例：2026 春季リーグ"></label>
+      <label class="fld"><span>メモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
+      <p class="muted small">${L.file ? `このPCの元ファイル: ${esc(L.file)}` : 'このPCには元ファイルがありません（チームのフォルダから再生します）'}</p>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
+    if (r.act !== 'ok') return;
+    put('games', { id: g.id, title: r.vals.title.trim() || g.title, date: r.vals.date, opponent: r.vals.opponent.trim(), series: r.vals.series.trim(), memo: r.vals.memo });
+  }
+
+  const canRemove = (g) => isCoach() || g.uploadedBy === S.me;
+
+  async function more(g, anchor) {
+    const n = S.db.clips.filter((c) => c.gameId === g.id).length;
+    const L = S.local.games[g.id] || {};
+    const v = g.video || {};
+    const items = [];
+    if (v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
+    if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
+    if (L.fileOk) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
+    items.push({ label: L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
+    if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
+    if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
+    const a = await popMenu(anchor, items);
+    if (a === 'revealTeam') api.reveal(teamPath(v.rel));
+    if (a === 'syncInfo') {
+      const st = S.sync[v.rel] || {};
+      const ms = memberSync(g);
+      const r = await modal(`同期状態: ${g.title}`, `
+        <p><b>このMac:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
+        <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(m.email)}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : 'warn'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
+        <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
+      [['close', '閉じる', 'sec'], ['reveal', 'Finder で表示', '']], { width: 560 });
+      if (r.act === 'reveal') api.reveal(teamPath(v.rel));
+    }
+    if (a === 'reveal') api.reveal(L.file);
+    if (a === 'relink') {
+      try { const nv = await api.relinkGame(g.id, g.title, g.duration); if (nv) { setLocal(g.id, nv); render(); toast('このPCの元ファイルで再生するようにしました'); } } catch (e) { toast(e.message, 'err'); }
+    }
+    if (a === 'retry') {
+      put('games', { id: g.id, video: { ...v, state: 'copying', error: '' } });
+      startCopy(g.id, L.file, infoOf(g), L.playable);
+    }
+    if (a === 'remove') {
+      const ok = await confirmBox(`「${g.title}」をチームから削除しますか？`,
+        `チームのフォルダの映像と、この試合のクリップ ${n}本 が全員から削除されます（プレイリストからも外れます）。映像ファイルは Google ドライブのゴミ箱に入り、30日間は戻せます。各自のPCにある元ファイルは削除しません。`, '削除する');
+      if (!ok) return;
+      await api.teamRemove([v.rel, g.thumbRel].filter(Boolean)).catch(() => {});
+      del('games', [g.id]);
+      setLocal(g.id, null);
+      api.dropLocal(g.id, 'all').catch(() => {});
+      toast('削除しました');
+    }
+  }
+
+  el.addEventListener('click', async (e) => {
+    if (e.target.closest('#libAdd, #libAdd2')) {
+      try { return importFiles(await api.pickVideos()); } catch (err) { return toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000); }
+    }
+    const card = e.target.closest('[data-gid]');
+    const act = e.target.closest('[data-act]');
+    if (!card || !act) return;
+    const g = game(card.dataset.gid);
+    if (!g) return;
+    if (act.dataset.act === 'open') { if (!gameUrl(g)) return toast('チームのフォルダに届くと再生できます'); return openAnalyze(g.id); }
+    if (act.dataset.act === 'edit') return editGame(g);
+    if (act.dataset.act === 'more') return more(g, act);
+  });
+
+  // ウィンドウのどこにドロップしても取り込めるように
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    if (S.tab === 'filmroom') return;
+    const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+    if (files.length) { setTab('library'); importFiles(files); }
+  });
+
+  async function refreshLocal() {
+    try { const r = await api.localGet(); S.local.games = r.games; } catch (_) {}
+    if (S.tab === 'library') render();
+  }
+
+  onChange((w) => {
+    if (w === 'games') refreshPresent();
+    if (['games', 'clips', 'role', 'sync'].includes(w) && S.tab === 'library') render();
+  });
+  setInterval(() => { if (S.tab === 'library' || S.tab === 'analyze') refreshPresent(); }, 15000);
+  api.on('menu', (m) => { if (m === 'import') api.pickVideos().then(importFiles, (err) => toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000)); });
+
+  return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent };
+})();

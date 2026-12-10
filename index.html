@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja" class="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FILM ROOM">
+<meta name="theme-color" content="#0A0E19">
+<title>KEIO FILM ROOM Studio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="src/styles.css">
+<link rel="stylesheet" href="webapp/web.css">
+<script>window.KFR_WEB_VERSION = '1.1.1-web-20261211-0145';</script>
+</head>
+<body>
+<header class="hdr">
+  <div class="brand">KEIO FILM ROOM <span>Studio</span></div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="library">試合映像</button>
+    <button data-tab="analyze">分析</button>
+    <button data-tab="clips">クリップ</button>
+    <button data-tab="playlists">プレイリスト</button>
+    <button data-tab="filmroom">FILM ROOM</button>
+    <button data-tab="settings">設定</button>
+  </nav>
+  <div class="hspacer"></div>
+  <div class="jobs" id="jobs"></div>
+  <button class="account" id="account"></button>
+</header>
+
+<div id="updateBanner" class="hidden"></div>
+
+<main>
+  <section class="tab" id="tab-library"></section>
+  <section class="tab" id="tab-analyze"></section>
+  <section class="tab" id="tab-clips"></section>
+  <section class="tab" id="tab-playlists"></section>
+  <section class="tab" id="tab-filmroom"></section>
+  <section class="tab" id="tab-settings"></section>
+</main>
+
+<div id="auth" class="auth hidden"></div>
+<div id="layer"></div>
+<div id="toasts"></div>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="webapp/host.js"></script>
+<script src="src/core.js"></script>
+<script src="src/defaults.js"></script>
+<script src="src/player.js"></script>
+<script src="src/library.js"></script>
+<script src="src/analyze.js"></script>
+<script src="src/clips.js"></script>
+<script src="src/playlists.js"></script>
+<script src="src/filmroom.js"></script>
+<script src="src/update.js"></script>
+<script src="src/settings.js"></script>
+<script src="webapp/start.js"></script>
+<script src="webapp/touch.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>

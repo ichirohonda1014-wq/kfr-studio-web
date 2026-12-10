@@ -1,0 +1,71 @@
+/* Web 版（iPad の Safari）だけの見た目。src/styles.css の上に重ねる */
+
+/* Mac の信号機ボタンの余白はいらない。iPad の画面の端（ホームバー・時計）をよける */
+html.web .hdr { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top); height: calc(50px + env(safe-area-inset-top)); }
+html.web body { -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+html.web input, html.web textarea { -webkit-user-select: text; }
+html.web .auth { padding-top: max(20px, env(safe-area-inset-top)); }
+
+/* Mac 版だけの操作は出さない */
+html.web #libAdd, html.web #libAdd2, html.web #clUpload,
+html.web [data-a="export"], html.web [data-a="share"], html.web [data-s="share"], html.web [data-s="sharemany"],
+html.web [data-acct="finder"], html.web [data-acct="change"],
+html.web .st > section:has(#stFree), html.web .st > section:has([data-set="shareHeight"]),
+html.web #updateBanner { display: none !important; }
+
+/* 指で押しやすく（44px 前後） */
+@media (pointer: coarse) {
+  html.web .btn { min-height: 40px; }
+  html.web .btn.sm { min-height: 36px; padding: 7px 12px; font-size: 13px; }
+  html.web .tabs button { padding: 10px 14px; }
+  html.web .transport > button { min-height: 40px; min-width: 44px; }
+  html.web .seg button { min-height: 34px; }
+  html.web .code { min-height: 52px; }
+  html.web .code.team { min-height: 44px; }
+  html.web .lbl { padding: 6px 12px; font-size: 13px; }
+  html.web .crow { padding: 9px 6px; }
+  html.web .fchip { padding: 6px 11px; font-size: 12.5px; }
+  html.web .pop button { padding: 10px 12px; }
+  html.web .ops button, html.web .ib { width: 34px; height: 32px; }
+  html.web .x { width: 30px; height: 30px; }
+  html.web .gear { width: 38px; height: 38px; }
+  html.web .tl-split { height: 14px; margin: -6px 0; }
+}
+
+/* 映像・タイムラインは指でなぞって操作するので、ページのスクロールにしない（縦のスクロールは残す） */
+html.web .vwrap, html.web .tl-scroll { touch-action: pan-y; }
+html.web .vwrap video { pointer-events: auto; }
+
+/* 縦向き・小さめの iPad: 右側の欄を下へ回す */
+@media (max-width: 1000px) {
+  html.web .an { flex-direction: column; overflow-y: auto; height: auto; min-height: 100%; }
+  html.web .an-main { min-height: 62vh; }
+  html.web .an-side { width: auto; overflow: visible; }
+  html.web .cl { flex-direction: column; height: auto; }
+  html.web .cl-filter { width: auto; border-right: 0; border-bottom: 1px solid var(--line); max-height: 30vh; }
+  html.web .cl-prev { width: auto; border-left: 0; border-top: 1px solid var(--line); order: -1; }
+  html.web .tab { -webkit-overflow-scrolling: touch; }
+  html.web .tabs button { padding: 8px 9px; font-size: 12.5px; }
+  html.web .brand { display: none; }
+  html.web .st { grid-template-columns: minmax(0, 1fr); }
+  html.web .zoomv { flex-direction: column; }
+  html.web .zv-info { width: auto; }
+}
+
+/* 合言葉の期限切れの知らせ・保存の状態 */
+.webbar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(58px + env(safe-area-inset-top)); z-index: 120; display: flex; align-items: center; gap: 12px; background: var(--popbg); border: 1px solid var(--gold); border-radius: 12px; padding: 8px 10px 8px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.4); font-weight: 700; }
+.websave { white-space: nowrap; margin-right: 6px; }
+
+/* iPad の横向き（〜1366px）: 一覧の列を減らし、両側の欄を細くする */
+@media (max-width: 1400px) {
+  html.web .cl-filter { width: 200px; }
+  html.web .cl-prev { width: 340px; }
+  html.web .cgrid.list .lhead, html.web .ccard.lrow { grid-template-columns: 72px 10px minmax(120px, 2fr) 34px 50px minmax(70px, 1.2fr); }
+  html.web .cgrid.list .lhead > :nth-child(4), html.web .ccard.lrow > :nth-child(4),
+  html.web .cgrid.list .lhead > :nth-child(7), html.web .ccard.lrow > :nth-child(7),
+  html.web .cgrid.list .lhead > :nth-child(9), html.web .ccard.lrow > :nth-child(9) { display: none; }
+  html.web .gtr { grid-template-columns: 80px minmax(150px, 2fr) 90px minmax(100px, 1.2fr) 56px 50px minmax(130px, 1.3fr) 250px; }
+  html.web .gtr .gthumb.sm { width: 80px; }
+  html.web .gtr > :nth-child(6), html.web .gtr > :nth-child(7) { display: none; }
+  html.web .an-side { width: 340px; }
+}

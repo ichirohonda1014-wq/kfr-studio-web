@@ -1,0 +1,198 @@
+'use strict';
+/* アプリの更新: バナーと設定タブの「アプリの更新」欄。自動更新はしない（押したときだけ更新する） */
+
+S.update = {
+  state: 'unknown',   // unknown / checking / uptodate / available / tooOld / downloading / installing / error
+  current: '',
+  latest: '',
+  notes: '',
+  manifest: null,
+  checkedAt: '',
+  ratio: null,        // ダウンロードの進み具合（0〜1）
+  received: 0,
+  total: null,
+  message: '',
+  error: '',
+};
+
+function updateState(patch) {
+  Object.assign(S.update, patch);
+  refreshUpdateDOM();
+}
+
+/** バナーの中身を作る（新しい版があるときだけ表示する） */
+function updateBannerHTML() {
+  const u = S.update;
+  if (u.state !== 'available' && u.state !== 'downloading' && u.state !== 'installing') return '';
+  const bar = (u.state === 'downloading' || u.state === 'installing')
+    ? `<div class="upd-bar"><div class="job-bar"><i id="updBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updBarText" class="small">${esc(updateProgressText())}</span></div>`
+    : '';
+  const btns = u.state === 'available'
+    ? `<button class="btn sm" data-upd="install">今すぐインストール</button><button class="btn sm sec" data-upd="dismiss">あとで</button>`
+    : '';
+  return `<div class="upd-banner">
+    <div class="upd-b-t"><b>新しいバージョンがあります（v${esc(u.latest)}）</b><span class="muted small">現在のバージョン: v${esc(u.current || S.version || '')}</span></div>
+    ${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}
+    ${bar}${btns}
+  </div>`;
+}
+
+function updateProgressText() {
+  const u = S.update;
+  if (u.state === 'installing') return 'アプリを終了して更新します…';
+  if (u.ratio != null) return `ダウンロード中 ${Math.round(u.ratio * 100)}%${u.total ? `（${fmtSize(u.received)} / ${fmtSize(u.total)}）` : `（${fmtSize(u.received)}）`}`;
+  return `ダウンロード中…（${fmtSize(u.received)}）`;
+}
+
+/** バナーと設定タブの欄を今の状態に合わせる（フォーカスを奪わないよう、あるものだけ書き換える） */
+function refreshUpdateDOM() {
+  const b = $('#updateBanner');
+  if (b) {
+    const html = updateBannerHTML();
+    if (b.innerHTML !== html) b.innerHTML = html;
+    b.classList.toggle('hidden', !html);
+  }
+  const f = $('#updBarFill'); if (f) f.style.width = `${Math.round((S.update.ratio || 0) * 100)}%`;
+  const t = $('#updBarText'); if (t) t.textContent = updateProgressText();
+  const m = $('#updMsg'); if (m) m.textContent = updateStatusText();
+  const st = $('#updState'); if (st) st.innerHTML = updateStateHTML();
+  const ib = $('#updInstallBtn'); if (ib) ib.disabled = !S.update.manifest || !['available', 'error'].includes(S.update.state);
+}
+
+/** 設定タブの「アプリの更新」欄の状態文 */
+function updateStatusText() {
+  const u = S.update;
+  switch (u.state) {
+    case 'checking': return '更新を確認しています…';
+    case 'uptodate': return `最新の状態です${u.checkedAt ? `（確認: ${new Date(u.checkedAt).toLocaleString('ja-JP')}）` : ''}`;
+    case 'available': return `新しいバージョン v${u.latest} があります${u.checkedAt ? `（確認: ${new Date(u.checkedAt).toLocaleString('ja-JP')}）` : ''}`;
+    case 'tooOld': return `このバージョン（v${u.current}）からは直接更新できません。管理者に連絡してください。`;
+    case 'downloading': return updateProgressText();
+    case 'installing': return 'アプリを終了して更新します…終わったら自動で開き直します。';
+    case 'error': return u.error || '更新の確認に失敗しました';
+    default: return 'まだ確認していません。';
+  }
+}
+
+function updateStateHTML() {
+  const u = S.update;
+  if (u.state === 'available' || u.state === 'downloading' || u.state === 'installing') {
+    return `<p class="small" style="margin:4px 0 0"><b>v${esc(u.latest)}</b> の更新があります</p>
+      ${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}
+      ${(u.state === 'downloading' || u.state === 'installing') ? `<div class="upd-bar"><div class="job-bar"><i id="updSetBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updSetBarText" class="small">${esc(updateProgressText())}</span></div>` : ''}`;
+  }
+  if (u.state === 'tooOld') return `<p class="small" style="margin:4px 0 0">このバージョンからは直接更新できません。</p>${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}`;
+  return '';
+}
+
+/** 設定タブに置く「アプリの更新」欄（settings.js の render() が使う） */
+function updatePanelHTML() {
+  const u = S.update;
+  return `<section class="panel">
+    <div class="ph">アプリの更新 <small>このPCのアプリ</small></div>
+    <p class="small">現在のバージョン: <b>v${esc(S.version || u.current || '')}</b></p>
+    <div id="updState">${updateStateHTML()}</div>
+    <div class="addrow">
+      <button class="btn sm sec" data-upd="check" ${u.state === 'checking' || u.state === 'downloading' || u.state === 'installing' ? 'disabled' : ''}>更新を確認</button>
+      <button class="btn sm" id="updInstallBtn" data-upd="install" ${u.manifest && ['available', 'error'].includes(u.state) ? '' : 'disabled'}>今すぐインストール</button>
+    </div>
+    <p class="muted small" id="updMsg">${esc(updateStatusText())}</p>
+    <p class="muted small">更新があると起動時にお知らせします。インストールはここか、表示されたお知らせから行います（勝手に更新されることはありません）。試合やクリップのデータはチームのフォルダにあるので、更新で消えることはありません。</p>
+  </section>`;
+}
+
+/** main プロセスからの更新チェック結果を状態に反映する。反映したら true */
+function applyUpdateCheck(r) {
+  if (!r) return false;
+  if (r.skipped && !r.manifest) return false; // 前回の確認から24時間以内で、前回の結果が残っていない
+  updateState({
+    state: r.tooOld ? 'tooOld' : r.available ? 'available' : 'uptodate',
+    current: r.current || S.update.current,
+    latest: r.latest || '',
+    notes: r.notes || '',
+    manifest: r.manifest || null,
+    checkedAt: r.checkedAt || S.update.checkedAt,
+    error: '',
+  });
+  return true;
+}
+
+/** 更新を確認する（起動時と「更新を確認」ボタンで使う） */
+async function checkUpdateNow(force) {
+  if (['checking', 'downloading', 'installing'].includes(S.update.state)) return;
+  const before = S.update.state;
+  updateState({ state: 'checking', message: '', error: '' });
+  try {
+    const r = await api.checkUpdate(force);
+    if (!applyUpdateCheck(r)) updateState({ state: before === 'checking' ? 'unknown' : before });
+    else if (r && r.available && !r.dismissed) toast(`新しいバージョン v${r.latest} があります`);
+    else if (r && !r.skipped && !r.available && !r.tooOld) toast('アプリは最新の状態です');
+    else if (r && r.tooOld) toast('このバージョンからは直接更新できません', 'err', 6000);
+  } catch (e) {
+    updateState({ state: 'error', error: (e && e.message) || '更新の確認に失敗しました' });
+  }
+  if (S.tab === 'settings' && S.views.settings) S.views.settings.show();
+}
+
+/** 「今すぐインストール」: 確認してからダウンロード＋差し替え（アプリは終了して開き直す） */
+async function installUpdateNow() {
+  const u = S.update;
+  if (!u.manifest) { toast('先に「更新を確認」してください', 'err'); return; }
+  if (['downloading', 'installing'].includes(u.state)) return;
+  if (!(await confirmBox(`アプリを v${u.latest} に更新しますか？`, '新しい版をダウンロードして、アプリを終了して入れ替えます。終わったら自動で開き直します。試合やクリップのデータは消えません。', '更新する', ''))) return;
+  updateState({ state: 'downloading', ratio: 0, received: 0, total: u.manifest.mac.size || null, error: '' });
+  try {
+    const r = await api.installUpdate(u.manifest);
+    if (r && r.packaged === false) {
+      updateState({ state: 'available', ratio: null, message: '' });
+      toast('更新用の zip をダウンロードしました。Finder で開いてアプリを差し替えてください', '', 8000);
+    }
+    // パッケージ化されたアプリのときは、main 側がアプリを終了する（この先の画面は出ない）
+  } catch (e) {
+    updateState({ state: 'error', ratio: null, error: (e && e.message) || '更新に失敗しました' });
+    toast(S.update.error, 'err', 6000);
+    if (S.tab === 'settings' && S.views.settings) S.views.settings.show();
+  }
+}
+
+/** バナーの「あとで」: その版では起動時のお知らせを出さない */
+async function dismissUpdateNow() {
+  const v = S.update.latest;
+  if (v) { try { await api.dismissUpdate(v); } catch (_) {} }
+  updateState({ state: 'uptodate', latest: '', notes: '', manifest: null });
+  if (S.tab === 'settings' && S.views.settings) S.views.settings.show();
+}
+
+/** main プロセスからの更新イベント（起動時の確認・ダウンロードの進み具合） */
+function onUpdateEvent(p) {
+  if (!p) return;
+  if (p.type === 'available') {
+    updateState({ state: 'available', current: p.current, latest: p.latest, notes: p.notes || '', manifest: p.manifest || null, error: '' });
+  } else if (p.type === 'tooOld') {
+    updateState({ state: 'tooOld', current: p.current, latest: p.latest, notes: p.notes || '', manifest: p.manifest || null, error: '' });
+  } else if (p.type === 'progress') {
+    updateState({ state: 'downloading', ratio: p.ratio, received: p.received || 0, total: p.total || null });
+    const f2 = $('#updSetBarFill'); if (f2) f2.style.width = `${Math.round((p.ratio || 0) * 100)}%`;
+    const t2 = $('#updSetBarText'); if (t2) t2.textContent = updateProgressText();
+  } else if (p.type === 'installing') {
+    updateState({ state: 'installing', ratio: 1 });
+  }
+}
+
+/** 起動時に呼ぶ: 更新イベントを受け取り、前回の確認結果があれば表示する */
+function initUpdateUI() {
+  api.on('update', onUpdateEvent);
+  // 起動時の確認は main 側でも行う。ここではその結果（前回の結果を含む）をもらって表示する
+  api.checkUpdate(false).then(applyUpdateCheck).catch((e) => {
+    updateState({ state: 'error', error: (e && e.message) || '更新の確認に失敗しました' });
+  });
+  // バナーと設定タブのボタン（どちらも同じ data-upd）
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-upd]');
+    if (!b || b.disabled) return;
+    const a = b.dataset.upd;
+    if (a === 'check') checkUpdateNow(true);
+    if (a === 'install') installUpdateNow();
+    if (a === 'dismiss') dismissUpdateNow();
+  });
+}

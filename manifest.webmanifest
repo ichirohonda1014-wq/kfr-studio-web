@@ -1,0 +1,11 @@
+{
+  "name": "KEIO FILM ROOM Studio",
+  "short_name": "FILM ROOM",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0E1320",
+  "theme_color": "#0A0E19",
+  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }]
+}

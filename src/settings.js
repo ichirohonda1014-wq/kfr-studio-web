@@ -1,0 +1,599 @@
+'use strict';
+/* 設定タブ: 自分・チームのフォルダ・メンバー、コードリスト・ラベルの編集、表示（テーマ）、FILM ROOM 共有設定、保存場所 */
+
+S.views.settings = (() => {
+  const el = $('#tab-settings');
+  const RESERVED = { ' ': 'Space', i: 'IN点', o: 'OUT点', j: '減速', k: '停止', l: '加速', p: 'クリップ再生' };
+
+  const ST = { list: null, lset: null };   // 表示中のコードリスト・ラベルセット
+  const curLSet = () => { const ls = labelSets(); if (!ST.lset || !ls.some((l) => l.id === ST.lset)) ST.lset = (ls[0] || {}).id || DEFAULT_LSET; return ST.lset; };
+  const curList = () => { const ls = codeLists(); if (!ST.list || !ls.some((l) => l.id === ST.list)) ST.list = (ls[0] || {}).id || DEFAULT_LIST; return ST.list; };
+
+  function keyUse(k, self) {
+    k = (k || '').toLowerCase();
+    if (!k) return '';
+    const me = get('codes', self);
+    const lid = me ? listOf(me) : curList();
+    const c = S.db.codes.find((x) => x.id !== self && listOf(x) === lid && (x.key || '').toLowerCase() === k);
+    if (c) return `コード「${c.name}」と重複`;
+    const meL = get('labels', self);
+    const sid = meL ? setOfLabel(meL) : null;
+    const l = S.db.labels.find((x) => x.id !== self && (x.key || '').toLowerCase() === k && (!sid || setOfLabel(x) === sid));
+    if (l) return `ラベル「${l.name}」と重複`;
+    const pk = playerKeyUse(k); if (pk) return `プレイヤーの「${pk}」と重複（プレイヤーが優先）`;
+    if (RESERVED[k]) return `標準の「${RESERVED[k]}」より優先されます`;
+    return '';
+  }
+
+  function render() {
+    const s = S.db.settings;
+    const lid = curList();
+    const lists = codeLists();
+    const codes = listCodes(lid);
+    const lsid = curLSet();
+    const groups = setGroups(lsid);
+    const loose = lsid === DEFAULT_LSET ? S.db.labels.filter((l) => !get('labelGroups', l.groupId)) : [];
+    const acfg = get('fr_config', 'analysis') || {};
+    const coach = isCoach();
+    const roleName = { admin: '管理者', coach: 'コーチ', player: '選手' }[S.role] || S.role;
+    const used = (id) => S.db.games.filter((g) => gameList(g) === id && gameMode(g) !== 'study').length;
+    el.innerHTML = `
+      <div class="st${coach ? '' : ' ro'}">
+        <section class="panel">
+          <div class="ph">あなた・チームのフォルダ</div>
+          <div class="addrow"><input type="text" class="inp" id="stName" value="${esc(S.myName)}" placeholder="名前"><button class="btn sm sec" data-acct="name">名前を変更</button></div>
+          <p class="small">${esc(S.me)} ・ ${esc(roleName)}</p>
+          <p class="small">チームのフォルダ: <code>${esc(shortPath(S.team.dir))}</code></p>
+          <div class="addrow">
+            <button class="btn sm sec" data-acct="finder">Finder で開く</button>
+            <button class="btn sm sec" data-acct="web">Google ドライブで共有設定を開く</button>
+            <button class="btn sm sec" data-acct="change">フォルダを変更…</button>
+          </div>
+          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、Google ドライブ（パソコン版）の同期でメンバーのPCに届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定と FILM ROOM の編集はコーチ・管理者ができます。</p>
+        </section>
+        <section class="panel">
+          <div class="ph">メンバー <small>${isAdmin() ? '権限を決められます（管理者）' : '権限の変更は管理者が行います'}</small></div>
+          ${membersHTML()}
+        </section>
+        ${coach ? '' : '<div class="note-ro">コードリスト・ラベルの設定はコーチ・管理者だけが変更できます（ここでは確認のみ）。</div>'}
+        <section class="panel wide">
+          <div class="ph">コードリスト <small>分析タブで押すとクリップを作るボタンのまとまり。試合ごとに使うリストを選べます（自チーム映像・スカウティング）</small></div>
+          <div class="cltabs">
+            ${lists.map((l) => `<button class="fchip${l.id === lid ? ' on' : ''}" data-list="${l.id}">${esc(l.name)}<small>${listCodes(l.id).length}</small></button>`).join('')}
+            <button class="fchip add" data-lact="new">＋ 新しいリスト</button>
+          </div>
+          <div class="clbar">
+            <b>${esc(listName(lid))}</b><span class="muted small">${codes.length}個のコード・${used(lid)}試合で使用中</span>
+            <div class="hspacer"></div>
+            <button class="btn sm" data-lact="bulk">まとめて編集（コピー＆貼り付け）</button>
+            <button class="btn sm sec" data-lact="copy">表としてコピー</button>
+            <button class="btn sm sec" data-lact="rename">名前を変更</button>
+            <button class="btn sm sec" data-lact="dup">複製</button>
+            <button class="btn sm danger" data-lact="del" ${lists.length > 1 ? '' : 'disabled title="最後の1つは削除できません"'}>削除</button>
+          </div>
+          <table class="tbl">
+            <thead><tr><th></th><th>名前</th><th>キー</th><th>作り方</th><th>前</th><th>後</th><th></th></tr></thead>
+            <tbody>${codes.map((c, i) => `<tr data-coll="codes" data-id="${c.id}">
+              <td><input type="color" data-k="color" value="${esc(c.color)}"></td>
+              <td><input type="text" class="inp" data-k="name" value="${esc(c.name)}"></td>
+              <td><input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(c.key || '')}" title="${esc(keyUse(c.key, c.id))}">${keyUse(c.key, c.id) ? `<i class="warn" title="${esc(keyUse(c.key, c.id))}">!</i>` : ''}</td>
+              <td><select class="sel sm" data-k="mode"><option value="window"${c.mode === 'window' ? ' selected' : ''}>押した位置の前後</option><option value="toggle"${c.mode === 'toggle' ? ' selected' : ''}>開始/終了を押す</option></select></td>
+              <td><input type="number" class="inp num" data-k="pre" min="0" max="120" step="0.5" value="${c.pre ?? 5}" ${c.mode === 'toggle' ? 'disabled' : ''}>秒</td>
+              <td><input type="number" class="inp num" data-k="post" min="0" max="120" step="0.5" value="${c.post ?? 3}" ${c.mode === 'toggle' ? 'disabled' : ''}>秒</td>
+              <td class="ops"><button data-mv="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${i === codes.length - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></td>
+            </tr>`).join('') || '<tr><td colspan="7" class="muted small pad">まだコードがありません。下で追加するか、「まとめて編集」で貼り付けてください。</td></tr>'}</tbody>
+          </table>
+          <div class="addrow"><input type="text" class="inp" id="newCode" placeholder="新しいコード名（例：ピック&ポップ）"><button class="btn sm" data-add="codes">追加</button></div>
+          <p class="muted small">キーはリストの中で重ならないようにしてください（別のリストとは同じキーでも大丈夫です）。フィルムスタディの試合では、コードの代わりにチームのボタン（キー 1・2）を使います。</p>
+        </section>
+
+        <section class="panel wide">
+          <div class="ph">チーム <small>フィルムスタディ・スカウティングで選ぶチーム。名前を変えると、そのチームのクリップにも反映されます（メンバー全員が登録できます）</small><div class="hspacer"></div><button class="btn sm sec" data-tact="bulk">まとめて登録</button></div>
+          <div class="tgrid">${teamsSorted().map((t) => `<div class="trow" data-team-id="${t.id}">
+              <input type="color" data-tk="color" value="${esc(t.color || '#2A7DE1')}">
+              <input type="text" class="inp" data-tk="name" value="${esc(t.name)}">
+              <span class="muted small">${teamUse(t.id)}試合</span>
+              <button class="ib del" data-tact="del" title="削除">×</button>
+            </div>`).join('') || '<p class="muted small">まだ登録されていません。</p>'}</div>
+          <div class="addrow"><input type="text" class="inp" id="newTeam" placeholder="チーム名（例：明治大学）"><button class="btn sm" data-tact="add">登録</button></div>
+        </section>
+
+        <section class="panel wide">
+          <div class="ph">ラベル <small>クリップに付ける説明。ラベルセットごとに作り、モードや試合で切り替えます。「どれか1つ」のグループは自動で入れ替わります</small></div>
+          <div class="cltabs">
+            ${labelSets().map((l) => `<button class="fchip${l.id === lsid ? ' on' : ''}" data-lset="${l.id}">${esc(l.name)}<small>${setLabels(l.id).length}</small></button>`).join('')}
+            <button class="fchip add" data-lsact="new">＋ 新しいラベルセット</button>
+          </div>
+          <div class="clbar">
+            <b>${esc(labelSetName(lsid))}</b>
+            <span class="muted small">既定にするモード:</span>
+            ${Object.entries(MODES).map(([m, n]) => `<label class="ck sm"><input type="checkbox" data-lsdef="${m}" ${modeLabelSet(m) === lsid ? 'checked' : ''}> ${n}</label>`).join('')}
+            <div class="hspacer"></div>
+            <button class="btn sm sec" data-add="labelGroups">＋ グループ</button>
+            <button class="btn sm sec" data-lsact="rename">名前を変更</button>
+            <button class="btn sm sec" data-lsact="dup">複製</button>
+            <button class="btn sm danger" data-lsact="del" ${labelSets().length > 1 ? '' : 'disabled title="最後の1つは削除できません"'}>削除</button>
+          </div>
+          <div class="lgrid">
+          ${groups.map((g, gi) => groupBox(g, gi, groups.length)).join('')}
+          ${loose.length ? groupBox({ id: '', name: 'グループなし', color: '#6E7891' }, -1, 0) : ''}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="ph">表示 <small>このPCの設定</small></div>
+          <div class="fld"><span>テーマ</span>
+            <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}">${n}</button>`).join('')}</div>
+          </div>
+          <p class="muted small">「デバイスに合わせる」は、Mac の「システム設定 → 外観」に合わせて自動で切り替わります。</p>
+          <label class="fld" style="margin-top:10px"><span>新しく作るクリップ・プレイリストの公開範囲</span>
+            <select class="sel" data-set="defaultVisibility">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(s.defaultVisibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
+          <p class="muted small">「自分だけ」のクリップ・プレイリストは他のメンバーの画面に表示されません（チームのフォルダの記録には残るので、完全な秘密にはなりません）。あとから1本ずつ変えられます。</p>
+          <div class="fld" style="margin-top:10px"><span>トラックパッドの2本指ドラッグ（映像・タイムライン）</span>
+            <label class="ck"><input type="checkbox" data-set="gestureInvert" ${s.gestureInvert ? 'checked' : ''}> 向きを反対にする（右へ動かすと戻る）</label>
+          </div>
+          <p class="muted small">映像やタイムラインの上で2本指を右へ動かすと進み、左へ動かすと戻ります。速く動かすほど大きく動きます。</p>
+        </section>
+
+        <section class="panel">
+          <div class="ph">FILM ROOM 共有 <small>このPCの設定</small></div>
+          <div class="row2">
+            <label class="fld"><span>FILM ROOM に送るクリップの解像度（容量の上限はありません）</span><select class="sel" data-set="shareHeight">${[[720, '720p（推奨・軽い）'], [1080, '1080p'], [0, '元の映像のまま']].map(([h, n]) => `<option value="${h}"${+(s.shareHeight ?? 720) === h ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+          </div>
+          <p class="muted small">FILM ROOM の「カテゴリー」「対象」と同じ名前のコード・ラベル・チーム名は、送るときに自動で選択されます。一致しないものはタグとして入ります。</p>
+        </section>
+
+        <section class="panel">
+          <div class="ph">このPCの保存場所</div>
+          <p class="small">バージョン: <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
+          <p class="small">ライブラリ: <code>${esc(S.paths.root)}</code> <button class="link" data-open="root">開く</button></p>
+          <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。このPCには、元の映像ファイルの場所・サムネイル・書き出した動画だけが残ります。内蔵ディスクの空き: <b id="stFree">確認中…</b></p>
+        </section>
+
+        ${updatePanelHTML()}
+
+        <section class="panel wide">
+          <div class="ph">キーボード操作 <small>PlayCut と同じ割り当て。キーの欄を押してから新しいキーを押すと変えられます（このPCの設定）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
+          <div class="kgrid">
+            <div>
+              <h4>映像プレイヤー</h4>
+              <table class="tbl ktbl">
+                <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td>再生・一時停止</td></tr>
+                <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td>微小シーク（ほぼコマ送り）</td></tr>
+                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td><td>${esc(k.label)}</td></tr>`).join('')}
+              </table>
+              <p class="muted small">「押し続けで早送り」は、短く押すと数秒（3・6・10秒）とび、押し続けるとその速さで進み（戻り）ます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
+            </div>
+            <div>
+              <h4>タイムライン（分析タブ）</h4>
+              <table class="tbl ktbl">
+                <tr><td><span class="kfix">⌘E</span></td><td>選択中クリップのラベル編集を開く</td></tr>
+                <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ</td></tr>
+                <tr><td><span class="kfix">⌘A</span></td><td>全クリップを選択</td></tr>
+                <tr><td><span class="kfix">⌘⌥V</span></td><td>選択クリップをプレイリストへ送る</td></tr>
+                <tr><td><span class="kfix">Return</span></td><td>選択中レーンのレーン編集を開く（IN・OUT を決めているときはクリップを作る）</td></tr>
+                <tr><td><span class="kfix">Delete</span> / <span class="kfix">Backspace</span></td><td>選択中のクリップを削除</td></tr>
+                <tr><td><span class="kfix">⌘⇧,</span> / <span class="kfix">⌘⇧.</span></td><td>映像とタイムラインの分割比率を調整</td></tr>
+                <tr><td><span class="kfix">⇧クリック</span></td><td>クリップを複数選択</td></tr>
+                <tr><td><span class="kfix">I</span> / <span class="kfix">O</span> ・ <span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>IN点 / OUT点 ・ 選択中クリップの開始 / 終了を現在位置に</td></tr>
+                <tr><td><span class="kfix">⌘Z</span> ・ <span class="kfix">Esc</span></td><td>元に戻す ・ 選択解除</td></tr>
+                <tr><td><span class="kfix">1</span> / <span class="kfix">2</span></td><td>フィルムスタディのチームA / B</td></tr>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>`;
+    if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
+    api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- キー操作の割り当て
+  /** プレイヤーのキーが、コード・ラベルのキーと重なっていないか */
+  function keyClash(k) {
+    const hits = [];
+    for (const c of [k.back, k.fwd]) {
+      if (!c || c.includes('+')) continue;
+      const l = S.db.labels.find((x) => (x.key || '').toLowerCase() === c);
+      const cd = S.db.codes.find((x) => (x.key || '').toLowerCase() === c);
+      if (l) hits.push(`ラベル「${l.name}」`);
+      if (cd) hits.push(`コード「${cd.name}」`);
+    }
+    return hits.length ? `<i class="warn" title="${esc(hits.join('・'))}のキーと重なっています。プレイヤーの操作が優先されます">!</i>` : '';
+  }
+  function saveKeymap(id, side, combo) {
+    const km = { ...(S.db.settings.keymap || {}) };
+    km[id] = { ...(km[id] || {}), [side]: combo };
+    setSetting({ keymap: km });
+  }
+  function recordKey(btn) {
+    const [id, side] = btn.dataset.krec.split(':');
+    btn.classList.add('rec'); btn.textContent = 'キーを押す…';
+    const onKey = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape') return done();
+      const c = comboOf(e);
+      if (!c) return; // 修飾キーだけ
+      if ([' ', 'ArrowUp', 'ArrowDown', ',', '.', 'Tab', 'Enter'].includes(c)) { toast('このキーは固定の操作に使われています', 'err'); return; }
+      const other = keymap().find((k) => (k.back === c || k.fwd === c) && !(k.id === id && k[side] === c));
+      if (other) { toast(`「${other.label}」と重なっていたので、そちらを外しました`, '', 4000); saveKeymap(other.id, other.back === c ? 'back' : 'fwd', ''); }
+      saveKeymap(id, side, c);
+      done();
+    };
+    const done = () => { document.removeEventListener('keydown', onKey, true); render(); };
+    document.addEventListener('keydown', onKey, true);
+  }
+
+  // ---------------------------------------------------------------- チーム
+  const teamUse = (id) => S.db.games.filter((g) => g.teamAId === id || g.teamBId === id || g.scoutTeamId === id).length;
+  function addTeams(names) {
+    const have = new Set(S.db.teams.map((t) => t.name));
+    const add = [...new Set(names.map((n) => n.trim()).filter((n) => n && !have.has(n)))];
+    if (!add.length) return toast('新しく登録するチームはありません');
+    put('teams', add.map((name, i) => ({ name, color: TEAM_PALETTE[(S.db.teams.length + i) % TEAM_PALETTE.length], order: S.db.teams.length + i })));
+    toast(`${add.length}チームを登録しました`);
+    render();
+  }
+  async function teamAction(a, row) {
+    if (a === 'add') { const inp = $('#newTeam'); if (!inp.value.trim()) return inp.focus(); return addTeams([inp.value]); }
+    if (a === 'bulk') {
+      const r = await modal('チームをまとめて登録', '<p class="muted small" style="margin:0 0 8px">1行に1チーム。リーグの一覧などをそのまま貼り付けられます（登録済みの名前は飛ばします）。</p><textarea class="inp" name="names" rows="12" placeholder="明治大学&#10;早稲田大学&#10;白鷗大学"></textarea>', [['cancel', 'キャンセル', 'sec'], ['ok', '登録', '']], { width: 480 });
+      if (r.act === 'ok') addTeams(String(r.vals.names || '').split(/\r?\n|[,，、\t]/));
+      return;
+    }
+    if (a === 'del' && row) {
+      const t = get('teams', row.dataset.teamId); if (!t) return;
+      const n = teamUse(t.id);
+      if (!(await confirmBox(`「${t.name}」を削除しますか？`, n ? `${n}試合で使われています。その試合ではチーム名「${t.name}」が文字として残ります。` : ''))) return;
+      del('teams', [t.id]);
+      render();
+    }
+  }
+
+  // ---------------------------------------------------------------- ラベルセット
+  async function labelSetAction(a) {
+    const sid = curLSet();
+    const sets = labelSets();
+    const nextOrder = () => Math.max(0, ...sets.map((x) => x.order || 0)) + 1;
+    if (!get('labelSets', sid) && a !== 'new') put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    if (a === 'new') {
+      const name = await promptBox('新しいラベルセット', '名前（例：スカウティング用）');
+      if (!name) return;
+      const [l] = put('labelSets', { name, order: nextOrder() });
+      if (l) { ST.lset = l.id; render(); }
+      return;
+    }
+    if (a === 'rename') {
+      const name = await promptBox('ラベルセットの名前', '名前', labelSetName(sid));
+      if (name) { put('labelSets', { id: sid, name }); render(); }
+      return;
+    }
+    if (a === 'dup') {
+      const name = await promptBox('ラベルセットを複製', '新しいラベルセットの名前', `${labelSetName(sid)} のコピー`);
+      if (!name) return;
+      const [l] = put('labelSets', { name, order: nextOrder() });
+      if (!l) return;
+      for (const g of setGroups(sid)) {
+        const [ng] = put('labelGroups', { name: g.name, setId: l.id, color: g.color, exclusive: !!g.exclusive, order: g.order }, { silent: true });
+        const ls = S.db.labels.filter((x) => x.groupId === g.id);
+        if (ls.length) put('labels', ls.map((x) => ({ name: x.name, groupId: ng.id, key: x.key || '', order: x.order })), { silent: true });
+      }
+      changed('labels');
+      ST.lset = l.id;
+      toast(`「${name}」を作りました`);
+      return render();
+    }
+    if (a === 'del') {
+      if (sets.length <= 1) return;
+      const gs = setGroups(sid), ls = setLabels(sid);
+      const n = S.db.clips.filter((c) => (c.labels || []).some((id) => ls.some((x) => x.id === id))).length;
+      if (!(await confirmBox(`ラベルセット「${labelSetName(sid)}」を削除しますか？`, `中の${gs.length}グループ・${ls.length}個のラベルも削除されます。${n ? `${n}本のクリップからこれらのラベルが外れます。` : ''}`))) return;
+      if (ls.length) del('labels', ls.map((x) => x.id));
+      if (gs.length) del('labelGroups', gs.map((x) => x.id));
+      if (get('labelSets', sid)) del('labelSets', [sid]);
+      ST.lset = null;
+      return render();
+    }
+  }
+
+  // ---------------------------------------------------------------- コードリスト
+  const MODE_IN = { window: 'window', '前後': 'window', '押した位置の前後': 'window', toggle: 'toggle', '開始終了': 'toggle', '開始/終了': 'toggle', '開始/終了を押す': 'toggle' };
+  const MODE_OUT = { window: '前後', toggle: '開始/終了' };
+  const HEADER = ['名前', 'キー', '作り方', '前(秒)', '後(秒)', '色'];
+
+  function listTSV(lid) {
+    return [HEADER, ...listCodes(lid).map((c) => [c.name, (c.key || '').toUpperCase(), MODE_OUT[c.mode] || '前後', c.mode === 'toggle' ? '' : c.pre ?? 5, c.mode === 'toggle' ? '' : c.post ?? 3, c.color])]
+      .map((r) => r.join('\t')).join('\n');
+  }
+
+  /** 貼り付けた表（タブ区切り・カンマ区切り・名前だけでも可）を読む */
+  function parseTSV(text) {
+    const rows = [];
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      if (!raw.trim()) continue;
+      const cells = (raw.includes('\t') ? raw.split('\t') : raw.split(/[,，]/)).map((x) => x.trim());
+      if (cells[0] === '名前') continue;
+      const [name, key = '', how = '', pre = '', post = '', color = ''] = cells;
+      if (!name) continue;
+      const k = String(key).toLowerCase().slice(0, 1);
+      const mode = MODE_IN[how] || 'window';
+      rows.push({
+        name: name.slice(0, 40), key: /^[a-z0-9]$/.test(k) ? k : '', mode,
+        pre: pre === '' || isNaN(+pre) ? 5 : clamp(+pre, 0, 120), post: post === '' || isNaN(+post) ? 3 : clamp(+post, 0, 120),
+        color: /^#[0-9a-f]{6}$/i.test(color) ? color : '',
+      });
+    }
+    return rows;
+  }
+
+  async function bulkEdit(lid, text) {
+    const r = await modal(`「${listName(lid)}」をまとめて編集`, `
+      <p class="muted small" style="margin:0 0 8px;line-height:1.7">1行に1つのコード。Excel・スプレッドシートからそのまま貼り付けられます（タブ区切り。カンマ区切りや「名前だけ」でもOK）。<br>
+      列: <b>名前</b> ・ キー（英数字1文字）・ 作り方（前後 / 開始/終了）・ 前(秒) ・ 後(秒) ・ 色（#RRGGBB）。行の順番がボタンの並びになります。<br>
+      同じ名前のコードは今のコードを書き換えるので、作ったクリップとのつながりは残ります。表から消したコードは削除されます。</p>
+      <textarea class="inp mono" name="tsv" rows="16" spellcheck="false">${esc(text ?? listTSV(lid))}</textarea>`,
+    [['cancel', 'キャンセル', 'sec'], ['copy', '表をコピー', 'sec'], ['ok', '保存', '']], { width: 760 });
+    if (r.act === 'copy') {
+      try { await navigator.clipboard.writeText(r.vals.tsv); toast('コピーしました。スプレッドシートに貼り付けられます'); } catch (_) {}
+      return bulkEdit(lid, r.vals.tsv);
+    }
+    if (r.act === 'ok') return applyBulk(lid, r.vals.tsv);
+  }
+
+  async function applyBulk(lid, text) {
+    const rows = parseTSV(text);
+    const cur = listCodes(lid);
+    const left = [...cur];
+    const updates = rows.map((row, i) => {
+      const j = left.findIndex((c) => c.name === row.name);
+      const base = j >= 0 ? left.splice(j, 1)[0] : null;
+      return { ...(base ? { id: base.id } : {}), listId: lid, name: row.name, key: row.key, mode: row.mode, pre: row.pre, post: row.post,
+        color: row.color || (base && base.color) || PALETTE[(cur.length + i) % PALETTE.length], order: i };
+    });
+    const keys = updates.map((u) => u.key).filter(Boolean);
+    const dup = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))];
+    if (left.length) {
+      const hit = S.db.clips.filter((c) => left.some((x) => x.id === c.codeId));
+      if (!(await confirmBox(`${left.length}個のコードを削除しますか？`, `${left.map((x) => x.name).join('、')}\n${hit.length ? `${hit.length}本のクリップは「コードなし」になります（クリップは消えません）。` : ''}`, '保存して削除'))) return;
+      if (hit.length) put('clips', hit.map((c) => ({ id: c.id, codeId: '' })), { silent: true });
+      del('codes', left.map((x) => x.id));
+    }
+    if (updates.length) put('codes', updates);
+    toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています）` : ''}`, dup.length ? 'err' : '', 5000);
+    render();
+  }
+
+  async function listAction(a) {
+    const lid = curList();
+    const lists = codeLists();
+    const nextOrder = () => Math.max(0, ...lists.map((x) => x.order || 0)) + 1;
+    const ensure = () => { if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true }); };
+    if (a === 'new') {
+      const name = await promptBox('新しいコードリスト', 'リストの名前（例：スカウティング用）');
+      if (!name) return;
+      const [l] = put('codeLists', { name, order: nextOrder() });
+      if (l) { ST.list = l.id; render(); bulkEdit(l.id); }
+      return;
+    }
+    if (a === 'bulk') { ensure(); return bulkEdit(lid); }
+    if (a === 'copy') {
+      try { await navigator.clipboard.writeText(listTSV(lid)); toast('コピーしました。スプレッドシートや別のリストの「まとめて編集」に貼り付けられます'); } catch (_) { toast('コピーできませんでした', 'err'); }
+      return;
+    }
+    if (a === 'rename') {
+      const name = await promptBox('コードリストの名前', '名前', listName(lid));
+      if (!name) return;
+      put('codeLists', { id: lid, name, order: (get('codeLists', lid) || {}).order ?? 0 });
+      return render();
+    }
+    if (a === 'dup') {
+      const name = await promptBox('コードリストを複製', '新しいリストの名前', `${listName(lid)} のコピー`);
+      if (!name) return;
+      const [l] = put('codeLists', { name, order: nextOrder() });
+      if (!l) return;
+      const cs = listCodes(lid);
+      if (cs.length) put('codes', cs.map((c) => ({ listId: l.id, name: c.name, key: c.key || '', mode: c.mode, pre: c.pre, post: c.post, color: c.color, order: c.order })));
+      ST.list = l.id;
+      toast(`「${name}」を作りました`);
+      return render();
+    }
+    if (a === 'del') {
+      if (lists.length <= 1) return;
+      const cs = listCodes(lid);
+      const hit = S.db.clips.filter((c) => cs.some((x) => x.id === c.codeId));
+      const g = S.db.games.filter((x) => gameList(x) === lid).length;
+      if (!(await confirmBox(`コードリスト「${listName(lid)}」を削除しますか？`, `中の${cs.length}個のコードも削除されます。${hit.length ? `${hit.length}本のクリップは「コードなし」になります（クリップは消えません）。` : ''}${g ? `このリストを使っていた${g}試合は、別のリストを使うようになります。` : ''}`))) return;
+      if (hit.length) put('clips', hit.map((c) => ({ id: c.id, codeId: '' })), { silent: true });
+      if (cs.length) del('codes', cs.map((x) => x.id));
+      if (get('codeLists', lid)) del('codeLists', [lid]);
+      ST.list = null;
+      return render();
+    }
+  }
+
+  const ROLE = { admin: '管理者', coach: 'コーチ', player: '選手' };
+  /** メンバー = チームのフォルダに記録を書いたことがある人 ＋ 管理者が権限を決めた人 */
+  function membersHTML() {
+    const people = new Map();
+    for (const [email, name] of Object.entries(S.users)) people.set(email, { email, name, joined: true });
+    for (const m of S.db.members) if (!people.has(m.id)) people.set(m.id, { email: m.id, name: m.name || '', joined: false });
+    const roleOf = (e) => (e === S.owner ? 'admin' : (get('members', e) || {}).role || 'player');
+    const order = { admin: 0, coach: 1, player: 2 };
+    const list = [...people.values()].sort((a, b) => order[roleOf(a.email)] - order[roleOf(b.email)] || a.email.localeCompare(b.email));
+    const admin = isAdmin();
+    return `<div class="mlist">${list.map((p) => `<div class="mrow" data-member="${esc(p.email)}">
+        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc(p.email)}${p.email === S.owner ? ' ・ フォルダを作った人' : ''}${p.joined ? '' : ' ・ まだアプリで開いていません'}</small></div>
+        ${admin && p.email !== S.owner && p.email !== S.me
+          ? `<select class="sel sm" data-mrole>${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
+          : `<span class="bdg sub">${ROLE[roleOf(p.email)]}</span>`}
+      </div>`).join('')}</div>
+      ${admin ? `<div class="addrow"><input type="text" class="inp" id="mEmail" placeholder="メールアドレス（先に権限を決めておく）"><select class="sel sm" id="mRole"><option value="coach">コーチ</option><option value="player">選手</option><option value="admin">管理者</option></select><button class="btn sm sec" data-acct="addMember">追加</button></div>` : ''}
+      <p class="muted small">メンバーになるには、Google ドライブでチームのフォルダを共有（編集者）してもらい、このアプリでそのフォルダを選びます。権限を決めていない人は「選手」です。外すときは Google ドライブで共有を解除してください。</p>`;
+  }
+
+  function groupBox(g, gi, n) {
+    const ls = S.db.labels.filter((l) => (g.id ? l.groupId === g.id : !get('labelGroups', l.groupId))).sort(byOrder);
+    return `<div class="lbox">
+      ${g.id ? `<div class="lbox-h" data-coll="labelGroups" data-id="${g.id}">
+        <input type="color" data-k="color" value="${esc(g.color)}">
+        <input type="text" class="inp" data-k="name" value="${esc(g.name)}">
+        <label class="ck sm"><input type="checkbox" data-k="exclusive" ${g.exclusive ? 'checked' : ''}>どれか1つ</label>
+        <span class="ops"><button data-mv="-1" ${gi === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${gi === n - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></span>
+      </div>` : `<div class="lbox-h"><b>${esc(g.name)}</b></div>`}
+      ${ls.map((l, i) => `<div class="lrow" data-coll="labels" data-id="${l.id}">
+        <input type="text" class="inp" data-k="name" value="${esc(l.name)}">
+        <input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(l.key || '')}" placeholder="キー" title="${esc(keyUse(l.key, l.id))}">${keyUse(l.key, l.id) ? `<i class="warn" title="${esc(keyUse(l.key, l.id))}">!</i>` : ''}
+        <span class="ops"><button data-mv="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${i === ls.length - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></span>
+      </div>`).join('')}
+      ${g.id ? `<div class="addrow"><input type="text" class="inp" data-newlabel="${g.id}" placeholder="${g.name === '選手' ? '例：#4 田中' : '新しいラベル'}"><button class="btn sm sec" data-addlabel="${g.id}">追加</button></div>` : ''}
+    </div>`;
+  }
+
+  const PALETTE = ['#0B2A5B', '#C8102E', '#F2C811', '#2A7DE1', '#0E9AA7', '#7B4FD6', '#1A7F37', '#F08A24', '#E0457B', '#6E6E73'];
+
+  function addCode() {
+    const inp = $('#newCode'); const name = inp.value.trim(); if (!name) return inp.focus();
+    const lid = curList();
+    if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true });
+    const cs = listCodes(lid);
+    put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'window', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 });
+    render(); $('#newCode').focus();
+  }
+  function addLabel(gid) {
+    const inp = $(`[data-newlabel="${gid}"]`); const name = inp.value.trim(); if (!name) return inp.focus();
+    const ls = S.db.labels.filter((l) => l.groupId === gid);
+    if (ls.some((l) => l.name === name)) return toast('同じ名前のラベルがあります');
+    put('labels', { name, groupId: gid, key: '', order: Math.max(0, ...ls.map((l) => l.order || 0)) + 1 });
+    render(); const n = $(`[data-newlabel="${gid}"]`); if (n) n.focus();
+  }
+  async function addGroup() {
+    const name = await promptBox('ラベルのグループを追加', 'グループ名（例：ディフェンス評価）');
+    if (!name) return;
+    const sid = curLSet();
+    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    put('labelGroups', { name, setId: sid, color: PALETTE[S.db.labelGroups.length % PALETTE.length], exclusive: false, order: Math.max(0, ...S.db.labelGroups.map((g) => g.order || 0)) + 1 });
+    render();
+  }
+
+  function move(coll, id, dir) {
+    const item = get(coll, id);
+    let arr = sorted(coll);
+    if (coll === 'labels') arr = arr.filter((l) => l.groupId === item.groupId);
+    if (coll === 'codes') arr = arr.filter((c) => listOf(c) === listOf(item));
+    const i = arr.findIndex((x) => x.id === id), j = i + dir;
+    if (j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    put(coll, arr.map((x, k) => ({ id: x.id, order: k })));
+    render();
+  }
+
+  async function remove(coll, id) {
+    const it = get(coll, id);
+    if (coll === 'codes') {
+      const n = S.db.clips.filter((c) => c.codeId === id).length;
+      if (!(await confirmBox(`コード「${it.name}」を削除しますか？`, n ? `${n}本のクリップは「コードなし」になります（クリップは消えません）。` : '使っているクリップはありません。'))) return;
+      put('clips', S.db.clips.filter((c) => c.codeId === id).map((c) => ({ id: c.id, codeId: '' })), { silent: true });
+    }
+    if (coll === 'labels') {
+      const n = S.db.clips.filter((c) => (c.labels || []).includes(id)).length;
+      if (!(await confirmBox(`ラベル「${it.name}」を削除しますか？`, n ? `${n}本のクリップからこのラベルが外れます。` : '使っているクリップはありません。'))) return;
+    }
+    if (coll === 'labelGroups') {
+      const n = S.db.labels.filter((l) => l.groupId === id).length;
+      if (!(await confirmBox(`グループ「${it.name}」を削除しますか？`, n ? `中の${n}個のラベルは「グループなし」に移ります。` : ''))) return;
+    }
+    del(coll, [id]);
+    render();
+  }
+
+  el.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.lsdef) {
+      const m = t.dataset.lsdef;
+      if (!t.checked) { t.checked = true; return toast('別のラベルセットで「既定」にすると切り替わります'); }
+      const sid = curLSet();
+      if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+      put('fr_config', { id: 'analysis', ['labelSet_' + m]: sid });
+      toast(`${MODES[m]}の既定のラベルセットを「${labelSetName(sid)}」にしました`);
+      return render();
+    }
+    if (t.dataset.tk) {
+      const id = t.closest('[data-team-id]').dataset.teamId;
+      const v = t.value.trim();
+      if (t.dataset.tk === 'name' && !v) return render();
+      put('teams', { id, [t.dataset.tk]: v });
+      if (t.dataset.tk === 'name') toast('チーム名を変更しました（このチームのクリップにも反映されます）');
+      return;
+    }
+    if (t.hasAttribute('data-mrole')) {
+      const em = t.closest('[data-member]').dataset.member;
+      put('members', { id: em, role: t.value });
+      toast(`${ROLE[t.value]}に変更しました`);
+      return;
+    }
+    if (t.dataset.set) {
+      const v = t.type === 'checkbox' ? t.checked : ['shareMaxMB', 'shareHeight'].includes(t.dataset.set) ? +t.value : t.value.trim();
+      setSetting({ [t.dataset.set]: v });
+      toast('保存しました');
+      return;
+    }
+    const row = t.closest('[data-coll]'); const k = t.dataset.k;
+    if (!row || !k) return;
+    let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Math.max(0, parseFloat(t.value) || 0) : t.value.trim();
+    if (k === 'key') v = String(v).toLowerCase().slice(0, 1);
+    if (k === 'name' && !v) { render(); return; }
+    put(row.dataset.coll, { id: row.dataset.id, [k]: v });
+    if (k === 'key' || k === 'mode') render();
+  });
+  // キー欄は押したキーをそのまま入れる（日本語入力でも英字になるように）
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'newTeam') { e.preventDefault(); return teamAction('add'); }
+    if (e.target.dataset.k !== 'key') { if (e.key === 'Enter' && e.target.id === 'newCode') addCode(); if (e.key === 'Enter' && e.target.dataset.newlabel !== undefined) addLabel(e.target.dataset.newlabel); return; }
+    if (e.key === 'Tab') return;
+    e.preventDefault();
+    const k = e.key === 'Backspace' || e.key === 'Delete' ? '' : keyName(e);
+    if (k.length > 1 || k === ' ') return toast('キーは英数字1文字にしてください');
+    e.target.value = k;
+    e.target.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  el.addEventListener('click', (e) => {
+    const t = e.target;
+    const ac = t.closest('[data-acct]');
+    if (ac) {
+      const a = ac.dataset.acct;
+      if (a === 'finder') return api.openPath(S.team.dir);
+      if (a === 'web') return api.teamWebUrl().then((u) => (u ? api.openExternal(u) : toast('Google ドライブの中のフォルダではないか、まだ同期されていません', 'err')));
+      if (a === 'change') return changeTeamConfirm();
+      if (a === 'name') {
+        const n = $('#stName').value.trim(); if (!n) return toast('名前を入力してください');
+        return api.teamName(n).then(() => { S.myName = n; S.users[S.me] = n; renderAccount(); toast('名前を変更しました'); });
+      }
+      if (a === 'addMember') {
+        const em = $('#mEmail').value.trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('メールアドレスを確認してください');
+        put('members', { id: em, role: $('#mRole').value });
+        toast(`${em} を${ROLE[$('#mRole').value]}にしました。Google ドライブでフォルダの共有も忘れずに。`, '', 6000);
+        return render();
+      }
+    }
+    const lc = t.closest('[data-list]'); if (lc) { ST.list = lc.dataset.list; return render(); }
+    const la = t.closest('[data-lact]'); if (la) return listAction(la.dataset.lact);
+    const ta = t.closest('[data-tact]'); if (ta) return teamAction(ta.dataset.tact, t.closest('[data-team-id]'));
+    const kr = t.closest('[data-krec]'); if (kr) return recordKey(kr);
+    const lsb = t.closest('[data-lset]'); if (lsb) { ST.lset = lsb.dataset.lset; return render(); }
+    const lsa = t.closest('[data-lsact]'); if (lsa) return labelSetAction(lsa.dataset.lsact);
+    if (t.closest('[data-kact="reset"]')) { setSetting({ keymap: {} }); toast('キー操作を初期設定に戻しました'); return render(); }
+    // テーマのボタン（<html> にも data-theme があるので、別の名前の属性で見分ける）
+    const th = t.closest('[data-theme-set]'); if (th) { const v = th.dataset.themeSet; setTheme(v).then(() => { $$('#stTheme button').forEach((x) => x.classList.toggle('on', x.dataset.themeSet === v)); toast('テーマを変更しました'); }); return; }
+    if (t.closest('[data-add="codes"]')) return addCode();
+    if (t.closest('[data-add="labelGroups"]')) return addGroup();
+    const al = t.closest('[data-addlabel]'); if (al) return addLabel(al.dataset.addlabel);
+    if (t.closest('[data-open="root"]')) return api.openPath(S.paths.root);
+    const row = t.closest('[data-coll]'); if (!row || !row.dataset.id) return;
+    const mv = t.closest('[data-mv]'); if (mv) return move(row.dataset.coll, row.dataset.id, +mv.dataset.mv);
+    if (t.closest('[data-del]')) return remove(row.dataset.coll, row.dataset.id);
+  });
+
+  onChange((w) => { if (S.tab === 'settings' && ['teams', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'members', 'role', 'games', 'fr_config'].includes(w) && !el.contains(document.activeElement)) render(); });
+
+  return { show: render };
+})();
