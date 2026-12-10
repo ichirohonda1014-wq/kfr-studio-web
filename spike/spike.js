@@ -6,6 +6,7 @@ const qs = new URLSearchParams(location.search);
 // ?mock=http://localhost:8091 で、Mac の中の「Google ドライブのまね」を使う（開発用）
 const MOCK = qs.get('mock') || '';
 const DRIVE = MOCK || 'https://www.googleapis.com';
+const VERSION = '試作 2';
 const SCOPE = 'https://www.googleapis.com/auth/drive';
 // フォルダ ID・クライアント ID は公開するページに書かず、配ったリンク（#folder=…&client=…）から受け取ってこの端末に保存する
 const DEFAULT_FOLDER = '';
@@ -177,7 +178,7 @@ async function play(id, name) {
 v.addEventListener('loadedmetadata', () => { $('#stat').innerHTML = `<span class="ok">映像を読み込めました</span> ・ 長さ ${Math.round(v.duration / 60)}分 ・ ${v.videoWidth}×${v.videoHeight} ・ 最初の表示まで ${Math.round(performance.now() - P.t0)}ms`; log('再生の準備ができました'); });
 v.addEventListener('seeking', () => { P.seekT = performance.now(); });
 v.addEventListener('seeked', () => { log(`移動: ${Math.round(v.currentTime)}秒の位置へ ${Math.round(performance.now() - P.seekT)}ms`); $('#stat').innerHTML += ` ・ <span class="ok">移動OK（${Math.round(performance.now() - P.seekT)}ms）</span>`; });
-v.addEventListener('error', () => { const e = v.error; $('#stat').innerHTML = `<span class="ng">再生できませんでした（${e ? e.code + ' ' + (e.message || '') : ''}）</span>`; log('再生エラー ' + (e ? e.code + ' ' + e.message : '')); });
+v.addEventListener('error', () => { const e = v.error; $('#stat').innerHTML = `<span class="ng">再生できませんでした（${e ? e.code + ' ' + (e.message || '') : ''}）</span>`; log('再生エラー ' + (e ? e.code + ' ' + e.message : '')); const sw = navigator.serviceWorker && navigator.serviceWorker.controller; if (sw) sw.postMessage({ type: 'log' }); else log('裏の係（Service Worker）がこの画面を受け持っていません'); });
 
 // ------------------------------------------------------------ 画面
 $('#clientId').value = cfg().clientId;
@@ -192,5 +193,6 @@ document.addEventListener('click', (e) => {
   const sk = e.target.closest('[data-sk]'); if (sk) { v.currentTime = Math.max(0, v.currentTime + +sk.dataset.sk); return; }
   const j = e.target.closest('[data-jump]'); if (j && v.duration) v.currentTime = v.duration * +j.dataset.jump;
 });
+log(VERSION);
 if (MOCK) { $('#setup').insertAdjacentHTML('afterbegin', '<p class="warn">開発用: Mac の中の「Google ドライブのまね」を使っています</p>'); }
 startSW().catch((e) => log('Service Worker を始められません: ' + e.message));
