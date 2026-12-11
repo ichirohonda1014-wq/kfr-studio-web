@@ -67,7 +67,7 @@ S.views.clips = (() => {
     L.sort((a, b) => ({
       new: () => (b.createdAt || 0) - (a.createdAt || 0),
       game: () => gd(b).localeCompare(gd(a)) || String(a.gameId).localeCompare(String(b.gameId)) || a.start - b.start,
-      title: () => clipTitle(a).localeCompare(clipTitle(b), 'ja'),
+      title: () => clipTitle(a).localeCompare(clipTitle(b), 'ja', { numeric: true }), // 数字は大きさで（#2 → #10、#1-2 → #1-10）
       dur: () => (b.end - b.start) - (a.end - a.start),
     }[C.sort])());
     return L;

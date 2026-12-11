@@ -111,7 +111,7 @@ S.views.analyze = (() => {
     if (changedGame) {
       A.inPt = A.outPt = null; A.active = {}; A.pending = {}; A.selId = null; A.undo = [];
       A.period = gamePref(gameId).period || '1Q';
-      A.view = { start: 0, dur: g.duration };
+      A.view = { start: 0, dur: 0 }; A.viewKey = null; // 次に描くとき、トリミングを詰めた長さに合わせる（fitView）
     }
     renderAll();
     $('#anMsg').classList.add('hidden');
@@ -490,12 +490,32 @@ S.views.analyze = (() => {
       cv.style.width = w + 'px'; cv.style.height = h + 'px';
     }
   }
-  const tx = (t, W) => GUT + ((t - A.view.start) / A.view.dur) * (W - GUT);
-  const xt = (x, W) => A.view.start + ((x - GUT) / (W - GUT)) * A.view.dur;
+  // タイムラインは既定で、トリミングした部分を詰めて表示する（「トリミングした部分も表示する」のときだけ全部出す）。
+  // A.view は「表示の時間」（詰めた後の秒）。toD: 映像の秒 → 表示の秒、toR: 表示の秒 → 映像の秒
+  const tlCuts = (g) => (A.showCuts || A.cutStart !== null ? [] : gameCuts(g).slice().sort((a, b) => a.s - b.s));
+  const toD = (t, cs = tlCuts(curGame())) => { let d = t; for (const c of cs) { if (t >= c.e) d -= c.e - c.s; else if (t > c.s) { d -= t - c.s; break; } else break; } return d; };
+  const toR = (d, cs = tlCuts(curGame())) => { let t = d; for (const c of cs) { if (t >= c.s) t += c.e - c.s; else break; } return t; };
+  const tlDur = (g) => Math.max(1, (g.duration || 0) - tlCuts(g).reduce((a, c) => a + (c.e - c.s), 0));
+  const tx = (t, W) => GUT + ((toD(t) - A.view.start) / A.view.dur) * (W - GUT);
+  const xt = (x, W) => toR(A.view.start + ((x - GUT) / (W - GUT)) * A.view.dur);
+  /** 詰め方が変わった（トリミングの追加・表示の切り替え）ら、見ている位置を保ったまま表示の範囲を直す */
+  function fitView(g) {
+    const key = JSON.stringify(tlCuts(g)) + '|' + g.duration;
+    if (A.viewKey !== key) {
+      const real = A.viewKey ? toR(A.view.start, A.viewCuts || []) : 0;
+      A.viewKey = key; A.viewCuts = tlCuts(g);
+      A.view.start = toD(real);
+    }
+    const D = tlDur(g);
+    if (!A.view.dur || A.view.dur > D) A.view.dur = D;
+    A.view.start = clamp(A.view.start, 0, Math.max(0, D - A.view.dur));
+    return D;
+  }
 
   function draw() {
     const cv = $('#anTL'); const g = game(A.gameId);
-    if (!cv || !g || !A.view.dur) return;
+    if (!cv || !g || !g.duration) return;
+    fitView(g);
     const rs = rows();
     if (rs.length !== A.rowsCache.length) sizeCanvas();
     A.rowsCache = rs;
@@ -505,11 +525,12 @@ S.views.analyze = (() => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const now = A.player.time;
+    const D = fitView(g), nowD = toD(now);
 
     // 再生中に表示範囲から出たら追従
     const moved = Math.abs(now - A.lastNow) > 0.0005; A.lastNow = now;
-    if (!A.drag && moved && performance.now() - A.manualView > 1500 && A.view.dur < g.duration - 0.5 && (now > A.view.start + A.view.dur || now < A.view.start)) {
-      A.view.start = clamp(now - A.view.dur * 0.1, 0, g.duration - A.view.dur);
+    if (!A.drag && moved && performance.now() - A.manualView > 1500 && A.view.dur < D - 0.5 && (nowD > A.view.start + A.view.dur || nowD < A.view.start)) {
+      A.view.start = clamp(nowD - A.view.dur * 0.1, 0, D - A.view.dur);
     }
 
     const K = tlColors();
@@ -520,8 +541,14 @@ S.views.analyze = (() => {
     const pps = (W - GUT) / A.view.dur;
     const step = steps.find((s) => s * pps >= 70) || 3600;
     ctx.font = '10px -apple-system, sans-serif'; ctx.textBaseline = 'middle';
-    for (let t = Math.ceil(A.view.start / step) * step; t <= A.view.start + A.view.dur; t += step) {
+    const cs0 = tlCuts(g);
+    const r0 = toR(A.view.start), r1 = toR(A.view.start + A.view.dur);
+    let lastX = -1e9;
+    for (let t = Math.ceil(r0 / step) * step; t <= r1; t += step) {
+      if (cs0.some((c) => t > c.s && t < c.e)) continue;
       const x = tx(t, W);
+      if (x - lastX < 40) continue; // 詰めたところで目盛りが重ならないように
+      lastX = x;
       ctx.fillStyle = K.line; ctx.fillRect(x, RULER, 1, H - RULER);
       ctx.fillStyle = K.muted; ctx.fillText(fmtTime(t), x + 3, RULER / 2);
     }
@@ -552,8 +579,15 @@ S.views.analyze = (() => {
       ctx.globalAlpha = 1;
       if (isSel) { ctx.strokeStyle = K.text; ctx.lineWidth = 2; ctx.strokeRect(Math.max(GUT, x1) - 1, y - 1, Math.max(2, Math.min(W, x2) - Math.max(GUT, x1)) + 2, ROW - 4); }
     }
-    // トリミング（灰色の斜線）
-    const cuts = gameCuts(g);
+    // 詰めたトリミングの位置（細い線と ✂）
+    for (const c of cs0) {
+      const x = tx(c.s, W);
+      if (x < GUT || x > W) continue;
+      ctx.fillStyle = K.cutLine; ctx.fillRect(x - 1, 0, 2, H);
+      ctx.fillStyle = K.text2; ctx.font = '10px -apple-system, sans-serif'; ctx.fillText('✂', x + 3, RULER / 2);
+    }
+    // トリミング（灰色の斜線。「トリミングした部分も表示する」のとき）
+    const cuts = cs0.length ? [] : gameCuts(g);
     if (cuts.length || A.cutStart !== null) {
       for (const c of cuts) {
         const x1 = Math.max(GUT, tx(c.s, W)), x2 = Math.min(W, tx(c.e, W));
@@ -591,9 +625,9 @@ S.views.analyze = (() => {
     });
     if (!rs.length) { ctx.fillStyle = K.muted; ctx.font = '12px -apple-system, sans-serif'; ctx.fillText('コードボタンを押すと、ここにクリップが並びます', GUT + 12, RULER + 30); }
     // 全体位置バー（拡大時）
-    if (A.view.dur < g.duration - 0.5) {
+    if (A.view.dur < D - 0.5) {
       ctx.fillStyle = K.line; ctx.fillRect(GUT, RULER - 3, W - GUT, 3);
-      ctx.fillStyle = K.line2; ctx.fillRect(GUT + (A.view.start / g.duration) * (W - GUT), RULER - 3, Math.max(4, (A.view.dur / g.duration) * (W - GUT)), 3);
+      ctx.fillStyle = K.line2; ctx.fillRect(GUT + (A.view.start / D) * (W - GUT), RULER - 3, Math.max(4, (A.view.dur / D) * (W - GUT)), 3);
     }
     // 再生位置
     const px = tx(now, W);
@@ -604,7 +638,7 @@ S.views.analyze = (() => {
     const i = Math.floor((y - RULER) / ROW);
     const r = A.rowsCache[i];
     if (!r || x < GUT) return null;
-    const t = xt(x, W), tol = (A.view.dur / (W - GUT)) * 3;
+    const t = xt(x, W), tol = (A.view.dur / (W - GUT)) * 3; // 詰めたところでは少しずれるが、つかむ範囲としては十分
     return gameClips().find((c) => rowKey(c) === r.id && t >= c.start - tol && t <= c.end + tol) || null;
   }
 
@@ -800,8 +834,9 @@ S.views.analyze = (() => {
 
   function zoom(z) {
     const g = game(A.gameId); if (!g) return;
-    if (z === 'all') A.view = { start: 0, dur: g.duration };
-    else { const d = Math.min(+z, g.duration); A.view = { dur: d, start: clamp(A.player.time - d / 2, 0, g.duration - d) }; }
+    const D = fitView(g);
+    if (z === 'all') A.view = { start: 0, dur: D };
+    else { const d = Math.min(+z, D); A.view = { dur: d, start: clamp(toD(A.player.time) - d / 2, 0, D - d) }; }
   }
 
   function manualSeek(fn) { A.player.clearRange(); fn(); }
@@ -919,16 +954,18 @@ S.views.analyze = (() => {
       if (!e.ctrlKey && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
         // 2本指で横（または ⇧スクロール）: タイムラインの表示を左右に移動
         const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
-        if (A.view.dur >= g.duration - 0.5) { A.view.dur = Math.max(30, g.duration * 0.5); A.view.start = clamp(A.player.time - A.view.dur / 2, 0, g.duration - A.view.dur); }
-        A.view.start = clamp(A.view.start + (dx / (Wd - GUT)) * A.view.dur, 0, Math.max(0, g.duration - A.view.dur));
+        const D = fitView(g);
+        if (A.view.dur >= D - 0.5) { A.view.dur = Math.max(30, D * 0.5); A.view.start = clamp(toD(A.player.time) - A.view.dur / 2, 0, D - A.view.dur); }
+        A.view.start = clamp(A.view.start + (dx / (Wd - GUT)) * A.view.dur, 0, Math.max(0, D - A.view.dur));
         A.manualView = performance.now();
       } else {
         // 縦スクロール・ピンチ: 拡大・縮小
-        const t = xt(e.clientX - r.left, Wd);
-        const nd = clamp(A.view.dur * Math.exp(e.deltaY * 0.003), 5, g.duration);
+        const D = fitView(g);
+        const t = toD(xt(e.clientX - r.left, Wd));
+        const nd = clamp(A.view.dur * Math.exp(e.deltaY * 0.003), Math.min(5, D), D);
         const ratio = (t - A.view.start) / A.view.dur;
         A.view.dur = nd;
-        A.view.start = clamp(t - ratio * nd, 0, Math.max(0, g.duration - nd));
+        A.view.start = clamp(t - ratio * nd, 0, Math.max(0, D - nd));
       }
     }, { passive: false });
   }
