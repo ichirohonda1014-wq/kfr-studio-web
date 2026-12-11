@@ -25,6 +25,17 @@ S.views.settings = (() => {
     return '';
   }
 
+  // 設定のメニュー（押した項目の欄だけを右に出す。選んだ項目はこのMacに覚える）
+  const ST_MENU = [
+    ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
+    ['lists', 'コードリスト・ラベルリスト・チームリスト', '分析で押すボタン・クリップに付ける説明・チーム'],
+    ['ui', 'UI', '見た目（テーマ）・公開範囲の初期値・2本指の操作'],
+    ['data', 'データ系', 'FILM ROOM に送る解像度・このPCの保存場所'],
+    ['keys', 'キーバインド', 'キーボードの操作と速さ'],
+    ['about', 'アプリの情報', 'バージョン・アプリの更新'],
+  ];
+  function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} return ST_MENU.some(([k]) => k === v) ? v : 'admin'; }
+
   function render() {
     const s = S.db.settings;
     const lid = curList();
@@ -37,9 +48,15 @@ S.views.settings = (() => {
     const coach = isCoach();
     const roleName = { admin: '管理者', coach: 'コーチ', player: '選手' }[S.role] || S.role;
     const used = (id) => S.db.games.filter((g) => gameList(g) === id && gameMode(g) !== 'study').length;
+    const cur = stMenu();
     el.innerHTML = `
-      <div class="st${coach ? '' : ' ro'}">
-        <section class="panel">
+      <div class="stwrap">
+      <nav class="stmenu" aria-label="設定のメニュー">
+        <div class="ph">設定</div>
+        ${ST_MENU.map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"><b>${n}</b><small>${d}</small></button>`).join('')}
+      </nav>
+      <div class="st${coach ? '' : ' ro'}" data-show="${cur}">
+        <section class="panel" data-sg="admin">
           <div class="ph">あなた・チームのフォルダ</div>
           <div class="addrow"><input type="text" class="inp" id="stName" value="${esc(S.myName)}" placeholder="名前"><button class="btn sm sec" data-acct="name">名前を変更</button></div>
           <p class="small">${esc(S.me)} ・ ${esc(roleName)}</p>
@@ -51,12 +68,12 @@ S.views.settings = (() => {
           </div>
           <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、Google ドライブ（パソコン版）の同期でメンバーのPCに届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定と FILM ROOM の編集はコーチ・管理者ができます。</p>
         </section>
-        <section class="panel">
+        <section class="panel" data-sg="admin">
           <div class="ph">メンバー <small>${isAdmin() ? '権限を決められます（管理者）' : '権限の変更は管理者が行います'}</small></div>
           ${membersHTML()}
         </section>
-        ${coach ? '' : '<div class="note-ro">コードリスト・ラベルの設定はコーチ・管理者だけが変更できます（ここでは確認のみ）。</div>'}
-        <section class="panel wide">
+        ${coach ? '' : '<div class="note-ro" data-sg="lists">コードリスト・ラベルの設定はコーチ・管理者だけが変更できます（ここでは確認のみ）。</div>'}
+        <section class="panel wide" data-sg="lists">
           <div class="ph">コードリスト <small>分析タブで押すとクリップを作るボタンのまとまり。試合ごとに使うリストを選べます（自チーム映像・スカウティング）</small></div>
           <div class="cltabs">
             ${lists.map((l) => `<button class="fchip${l.id === lid ? ' on' : ''}" data-list="${l.id}">${esc(l.name)}<small>${listCodes(l.id).length}</small></button>`).join('')}
@@ -87,7 +104,7 @@ S.views.settings = (() => {
           <p class="muted small">キーはリストの中で重ならないようにしてください（別のリストとは同じキーでも大丈夫です）。フィルムスタディの試合では、コードの代わりにチームのボタン（キー 1・2）を使います。</p>
         </section>
 
-        <section class="panel wide">
+        <section class="panel wide" data-sg="lists">
           <div class="ph">チーム <small>フィルムスタディ・スカウティングで選ぶチーム。名前を変えると、そのチームのクリップにも反映されます（メンバー全員が登録できます）</small><div class="hspacer"></div><button class="btn sm sec" data-tact="bulk">まとめて登録</button></div>
           <div class="tgrid">${teamsSorted().map((t) => `<div class="trow" data-team-id="${t.id}">
               <input type="color" data-tk="color" value="${esc(t.color || '#2A7DE1')}">
@@ -98,7 +115,7 @@ S.views.settings = (() => {
           <div class="addrow"><input type="text" class="inp" id="newTeam" placeholder="チーム名（例：明治大学）"><button class="btn sm" data-tact="add">登録</button></div>
         </section>
 
-        <section class="panel wide">
+        <section class="panel wide" data-sg="lists">
           <div class="ph">ラベル <small>クリップに付ける説明。ラベルセットごとに作り、モードや試合で切り替えます。「どれか1つ」のグループは自動で入れ替わります</small></div>
           <div class="cltabs">
             ${labelSets().map((l) => `<button class="fchip${l.id === lsid ? ' on' : ''}" data-lset="${l.id}">${esc(l.name)}<small>${setLabels(l.id).length}</small></button>`).join('')}
@@ -120,7 +137,7 @@ S.views.settings = (() => {
           </div>
         </section>
 
-        <section class="panel">
+        <section class="panel wide" data-sg="ui">
           <div class="ph">表示 <small>このPCの設定</small></div>
           <div class="fld"><span>テーマ</span>
             <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}">${n}</button>`).join('')}</div>
@@ -135,7 +152,7 @@ S.views.settings = (() => {
           <p class="muted small">映像やタイムラインの上で2本指を右へ動かすと進み、左へ動かすと戻ります。速く動かすほど大きく動きます。</p>
         </section>
 
-        <section class="panel">
+        <section class="panel" data-sg="data">
           <div class="ph">FILM ROOM 共有 <small>このPCの設定</small></div>
           <div class="row2">
             <label class="fld"><span>FILM ROOM に送るクリップの解像度（容量の上限はありません）</span><select class="sel" data-set="shareHeight">${[[720, '720p（推奨・軽い）'], [1080, '1080p'], [0, '元の映像のまま']].map(([h, n]) => `<option value="${h}"${+(s.shareHeight ?? 720) === h ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -143,16 +160,20 @@ S.views.settings = (() => {
           <p class="muted small">FILM ROOM の「カテゴリー」「対象」と同じ名前のコード・ラベル・チーム名は、送るときに自動で選択されます。一致しないものはタグとして入ります。</p>
         </section>
 
-        <section class="panel">
+        <section class="panel" data-sg="data">
           <div class="ph">このPCの保存場所</div>
-          <p class="small">バージョン: <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
           <p class="small">ライブラリ: <code>${esc(S.paths.root)}</code> <button class="link" data-open="root">開く</button></p>
           <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。このPCには、元の映像ファイルの場所・サムネイル・書き出した動画だけが残ります。内蔵ディスクの空き: <b id="stFree">確認中…</b></p>
         </section>
 
-        ${updatePanelHTML()}
+        <section class="panel" data-sg="about">
+          <div class="ph">アプリの情報</div>
+          <p class="small">KEIO FILM ROOM Studio <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
+          <p class="muted small">慶應義塾体育会バスケットボール部の試合映像を分析・クリップ化・共有するアプリです。データはチームの Google ドライブのフォルダに保存されます。</p>
+        </section>
+        ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
-        <section class="panel wide">
+        <section class="panel wide" data-sg="keys">
           <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（このMacに保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
           <div class="kgrid">
             <div>
@@ -160,7 +181,7 @@ S.views.settings = (() => {
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td>再生・一時停止</td></tr>
                 <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td>微小シーク（ほぼコマ送り）</td></tr>
-                <tr><td><span class="kfix">Tab</span> で選んだボタン</td><td><span class="kfix">Return</span> でそのボタンを押す（Space はいつでも再生・停止です）</td></tr>
+                <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
                 ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.label)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.label)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
                   <td><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍速` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label>
                   <small class="muted">${k.speed ? `短く押すと${k.speed}秒とび、押し続けると${k.speed < 1 ? 'ゆっくり（スロー）' : 'その速さで'}進み・戻ります` : '押すたびにとびます'}</small></td></tr>`).join('')}
@@ -171,7 +192,7 @@ S.views.settings = (() => {
               <h4>タイムライン（分析タブ）</h4>
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">⌘E</span></td><td>選択中クリップのラベル編集を開く</td></tr>
-                <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ（クリップを選んでいるとき。選んでいないときは、ボタンの間を移ります。Esc で選択を外せます）</td></tr>
+                <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ（クリップを選んでいるとき。Esc で選択を外せます）</td></tr>
                 <tr><td><span class="kfix">⌘A</span></td><td>全クリップを選択</td></tr>
                 <tr><td><span class="kfix">⌘⌥V</span></td><td>選択クリップをプレイリストへ送る</td></tr>
                 <tr><td><span class="kfix">Return</span></td><td>選択中レーンのレーン編集を開く（IN・OUT を決めているときはクリップを作る）</td></tr>
@@ -190,7 +211,9 @@ S.views.settings = (() => {
             </div>
           </div>
         </section>
+      </div>
       </div>`;
+    $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
   }
@@ -579,6 +602,8 @@ S.views.settings = (() => {
     e.target.dispatchEvent(new Event('change', { bubbles: true }));
   });
   el.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-stm]');
+    if (m) { try { localStorage.setItem('kfr.stMenu', m.dataset.stm); } catch (_) {} render(); el.scrollTop = 0; return; }
     const t = e.target;
     const ac = t.closest('[data-acct]');
     if (ac) {

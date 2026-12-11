@@ -20,21 +20,22 @@ function updateState(patch) {
   refreshUpdateDOM();
 }
 
-/** バナーの中身を作る（新しい版があるときだけ表示する） */
+/**
+ * 画面の一番上の細い帯（新しい版があるときだけ）。お知らせと「アップデートする」ボタンだけを1行で出す。
+ * × で閉じても、このアプリを開き直すとまた出る（その版を入れるまで）。変更点は「変更点」で開く。
+ */
 function updateBannerHTML() {
   const u = S.update;
   if (u.state !== 'available' && u.state !== 'downloading' && u.state !== 'installing') return '';
-  if (u.state === 'available' && u.dismissed && u.dismissed === u.latest) return ''; // 「あとで」を押した版はお知らせを出さない（設定には出す）
-  const bar = (u.state === 'downloading' || u.state === 'installing')
-    ? `<div class="upd-bar"><div class="job-bar"><i id="updBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updBarText" class="small">${esc(updateProgressText())}</span></div>`
-    : '';
-  const btns = u.state === 'available'
-    ? `<button class="btn sm" data-upd="install">今すぐインストール</button><button class="btn sm sec" data-upd="dismiss">あとで</button>`
-    : '';
-  return `<div class="upd-banner">
-    <div class="upd-b-t"><b>新しいバージョンがあります（v${esc(u.latest)}）</b><span class="muted small">現在のバージョン: v${esc(u.current || S.version || '')}</span></div>
-    ${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}
-    ${bar}${btns}
+  if (u.state === 'available' && u.hiddenNow === u.latest) return '';
+  const busy = u.state === 'downloading' || u.state === 'installing';
+  return `<div class="upd-banner slim">
+    <span class="upd-dot"></span>
+    <b>新しいバージョン v${esc(u.latest)} があります</b><span class="muted small">今: v${esc(u.current || S.version || '')}</span>
+    ${u.notes ? '<button class="link small" data-upd="notes">変更点</button>' : ''}
+    <div class="hspacer"></div>
+    ${busy ? `<div class="upd-bar"><div class="job-bar"><i id="updBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updBarText" class="small">${esc(updateProgressText())}</span></div>`
+      : '<button class="btn xs" data-upd="install">アップデートする</button><button class="x" data-upd="hide" title="閉じる（アプリを開き直すとまた出ます）">×</button>'}
   </div>`;
 }
 
@@ -119,20 +120,22 @@ function applyUpdateCheck(r) {
 }
 
 /** 更新を確認する（起動時と「更新を確認」ボタンで使う） */
-async function checkUpdateNow(force) {
+async function checkUpdateNow(force, quiet = false) {
   if (['checking', 'downloading', 'installing'].includes(S.update.state)) return;
   const before = S.update.state;
   updateState({ state: 'checking', message: '', error: '' });
   try {
     const r = await api.checkUpdate(force);
     if (!applyUpdateCheck(r)) updateState({ state: before === 'checking' ? 'unknown' : before });
+    else if (quiet) { /* 自動の確認: 新しい版があれば上の帯が出る。それ以外は何も出さない */ }
     else if (r && r.available && !r.dismissed) toast(`新しいバージョン v${r.latest} があります`);
     else if (r && !r.skipped && !r.available && !r.tooOld) toast('アプリは最新の状態です');
     else if (r && r.tooOld) toast('このバージョンからは直接更新できません', 'err', 6000);
   } catch (e) {
-    updateState({ state: 'error', error: (e && e.message) || '更新の確認に失敗しました' });
+    if (quiet) updateState({ state: before === 'checking' ? 'unknown' : before });
+    else updateState({ state: 'error', error: (e && e.message) || '更新の確認に失敗しました' });
   }
-  if (S.tab === 'settings' && S.views.settings) S.views.settings.show();
+  if (!quiet && S.tab === 'settings' && S.views.settings) S.views.settings.show();
 }
 
 /** 「今すぐインストール」: 確認してからダウンロード＋差し替え（アプリは終了して開き直す） */
@@ -195,5 +198,14 @@ function initUpdateUI() {
     if (a === 'check') checkUpdateNow(true);
     if (a === 'install') installUpdateNow();
     if (a === 'dismiss') dismissUpdateNow();
+    if (a === 'hide') updateState({ hiddenNow: S.update.latest });
+    if (a === 'notes') modal(`v${S.update.latest} の変更点`, `<div class="upd-notes" style="max-height:50vh">${esc(S.update.notes || '')}</div>`, [['ok', '閉じる', 'sec']], { width: 560 });
   });
+  // 新しい版が出たら気づけるように、インターネットにつながったときと、1時間ごとに確かめる
+  const recheck = () => {
+    if (!navigator.onLine || ['checking', 'available', 'downloading', 'installing'].includes(S.update.state)) return;
+    checkUpdateNow(true, true);
+  };
+  window.addEventListener('online', () => setTimeout(recheck, 3000));
+  setInterval(recheck, 60 * 60 * 1000);
 }

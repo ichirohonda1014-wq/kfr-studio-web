@@ -62,6 +62,7 @@ S.views.analyze = (() => {
             <div class="tl-scroll"><canvas id="anTL"></canvas></div>
           </div>
         </div>
+        <div class="vsplit" id="anVSplit" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <aside class="an-side">
           <!-- 分析のモードとトリミングは、試合映像タブの各試合の「…」から変える（src/gamesettings.js）。ここには出さない -->
           <div class="panel" id="anSel"></div>
@@ -98,6 +99,7 @@ S.views.analyze = (() => {
     bindEvents();
     new ResizeObserver(() => sizeCanvas()).observe($('#anTLWrap'));
     A.built = true;
+    attachSplitter($('#anVSplit'), $('#tab-analyze .an-side'), { key: 'kfr.split.anSide', dir: -1, min: 280, max: () => innerWidth - 640 });
   }
 
   // ---------------------------------------------------------------- 試合読み込み

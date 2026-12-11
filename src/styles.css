@@ -697,7 +697,7 @@ body {
 .plnote.empty { color: var(--muted); font-size: 12px; }
 .plrows { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
 .plrowlist { flex: 1; overflow-y: auto; padding-bottom: 40px; }
-.prow { display: grid; grid-template-columns: 44px 32px minmax(110px, 180px) 42px minmax(0, 1fr) 52px 28px; align-items: center; min-height: 30px; flex-shrink: 0; border-bottom: 1px solid var(--line); position: relative; }
+.prow { display: grid; grid-template-columns: 44px minmax(110px, 180px) 42px minmax(0, 1fr) 52px 28px; align-items: center; min-height: 30px; flex-shrink: 0; border-bottom: 1px solid var(--line); position: relative; }
 .prow.head { height: 34px; min-height: 34px; border-bottom: 2px solid var(--line); flex: none; }
 .prow.head > div { display: flex; justify-content: center; }
 .prow.head .c-clips { justify-content: flex-start; padding-left: 8px; }
@@ -736,3 +736,52 @@ body {
 .clipsEnd { flex: 1; align-self: stretch; min-width: 20px; }
 .clipsEnd.dropHere { box-shadow: inset 4px 0 0 0 var(--gold); }
 .plrowlist .addrow { margin: 10px 12px; }
+
+/* テロップの小さい文字（キャプション）とキャプションの欄 */
+.pltelop { display: flex; flex-direction: column; gap: .15em; }
+.pltelop small { font-size: clamp(11px, 1.8cqw, 30px); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; white-space: pre-line; }
+.plcap { width: 100%; resize: vertical; min-height: 64px; font-size: 13.5px; line-height: 1.5; }
+
+/* 境目の線（ドラッグで幅・高さを変える） */
+.vsplit { flex: none; width: 9px; margin: 0 -4px; cursor: col-resize; position: relative; z-index: 3; align-self: stretch; }
+.hsplit { flex: none; height: 9px; margin: -3px 0; cursor: row-resize; position: relative; z-index: 3; }
+.vsplit::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background .12s; }
+.hsplit::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: transparent; transition: background .12s; }
+.vsplit:hover::after, .vsplit.on::after { background: var(--navy2); width: 3px; left: 3px; }
+.hsplit:hover::after, .hsplit.on::after { background: var(--navy2); height: 3px; top: 3px; }
+body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select: none; }
+body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select: none; }
+.plbody.cs .plplayer { padding-right: 8px; }
+.plbody.cs .vwrap { flex: none; }
+.plbody.cs .vwrap video { width: 100%; height: 100%; object-fit: contain; }
+
+/* 拡大表示: 入っているプレイリスト */
+.zv-meta > div > span { width: 72px; }
+.zv-pls { font-weight: 600 !important; }
+.zv-pl { border: 1px solid var(--line2); background: var(--soft); color: var(--text); border-radius: 6px; padding: 2px 8px; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: baseline; gap: 6px; }
+.zv-pl:hover { border-color: var(--navy2); }
+.zv-pl small { color: var(--muted); font-weight: 600; font-size: 11px; }
+.zv-meta .zv-pl .lock { width: auto; padding: 0; color: inherit; }
+
+/* 更新のお知らせ（画面の一番上の細い帯） */
+.upd-banner.slim { flex-wrap: nowrap; padding: 4px 14px; gap: 10px; min-height: 30px; font-size: 12.5px; background: linear-gradient(90deg, rgba(42,95,168,.35), rgba(42,95,168,.12)); border-bottom: 1px solid var(--navy2); }
+.upd-banner.slim b { white-space: nowrap; }
+.upd-banner.slim .muted { white-space: nowrap; }
+.upd-banner.slim .upd-bar { flex: 0 1 320px; min-width: 160px; }
+.upd-banner.slim .btn.xs { padding: 3px 12px; }
+.upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); flex: none; box-shadow: 0 0 0 3px rgba(242,200,17,.25); }
+
+/* 設定: 左のメニューで項目を選び、右にその欄だけを出す */
+#tab-settings { overflow: hidden; }
+.stwrap { display: flex; height: 100%; }
+.stmenu { width: 270px; flex: none; border-right: 1px solid var(--line); padding: 14px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.stmenu .ph { margin-bottom: 4px; }
+.stm { text-align: left; border: 1px solid transparent; background: none; color: var(--text); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.stm b { font-size: 14px; }
+.stm small { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.stm:hover { background: var(--soft); }
+.stm.on { background: var(--soft2); border-color: var(--navy2); }
+.stm.on b { color: var(--text); }
+.stwrap .st { flex: 1; min-width: 0; overflow-y: auto; align-content: start; }
+.st > [hidden] { display: none !important; }
+.st[data-show="ui"], .st[data-show="data"], .st[data-show="about"], .st[data-show="admin"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }

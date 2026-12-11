@@ -1,8 +1,10 @@
 'use strict';
 /* プレイリストタブ（見た目と操作は ClipStock の「プレイリスト」に合わせる）
- * - 左: 映像（Aa を付けた行は「#番号 行名」を左下に出す）・操作ボタン・ノート
- * - 右: 行の一覧。各行に #番号・目（再生に含める）・行名・Aa・クリップのブロック（長さに比例）・件数・×
- * 記録: playlists.rows = [{ id, name, color, items: [クリップID], showTitle, hidden }]。
+ * - 左: 映像・操作ボタン・キャプション（クリップの note。映像の左下に小さいテロップで出る）
+ *   Aa を付けた行は「#番号 行名」をキャプションの上に大きく出す
+ * - 右: 行の一覧。各行に #番号・行名・Aa・クリップのブロック（長さに比例）・件数・×
+ * - 境目（左右・映像とキャプションの間）はドラッグで大きさを変えられる（このMacに覚える）
+ * 記録: playlists.rows = [{ id, name, color, items: [クリップID], showTitle }]（前の版の hidden は使わない）。
  *       playlists.items（全部の行をつなげた順）も一緒に書く（前の版・他の画面・FILM ROOM・書き出しが使う）。
  *       items にあって rows にないクリップ（クリップタブの「プレイリストへ」などで足したもの）は、最後の行に入れて表示する。
  */
@@ -19,7 +21,7 @@ function plRows(pl) {
   const inItems = new Set(items);
   const seen = new Set();
   const rows = (Array.isArray(pl.rows) && pl.rows.length ? pl.rows : [{ id: 'r0', name: 'クリップ' }]).map((r) => ({
-    id: r.id || rid(), name: r.name || '', color: r.color || '', showTitle: !!r.showTitle, hidden: !!r.hidden,
+    id: r.id || rid(), name: r.name || '', color: r.color || '', showTitle: !!r.showTitle,
     items: (r.items || []).filter((id) => inItems.has(id) && !seen.has(id) && seen.add(id)),
   }));
   const rest = items.filter((id) => !seen.has(id));
@@ -28,7 +30,7 @@ function plRows(pl) {
 }
 /** 行を保存（items も一緒に） */
 function savePlRows(plId, rows) {
-  const clean = rows.map((r) => ({ id: r.id, name: r.name, color: r.color || '', showTitle: !!r.showTitle, hidden: !!r.hidden, items: [...r.items] }));
+  const clean = rows.map((r) => ({ id: r.id, name: r.name, color: r.color || '', showTitle: !!r.showTitle, items: [...r.items] }));
   put('playlists', { id: plId, rows: clean, items: clean.flatMap((r) => r.items), updatedAt: Date.now() });
 }
 /** 文字の色（背景が明るければ黒） */
@@ -44,7 +46,6 @@ S.views.playlists = (() => {
   const L = { cur: null, built: false, player: null, now: null, playing: false, drag: null, owner: '', sel: null };
   const scale = () => { try { return +localStorage.getItem('kfr.plBlockScale') || 1.6; } catch (_) { return 1.6; } };
   const blockW = (c) => Math.max(10, Math.min(170, (c.end - c.start) * scale()));
-  const sorter = () => { try { return localStorage.getItem('kfr.plSorter') === '1'; } catch (_) { return false; } };
   const curPl = () => get('playlists', L.cur);
 
   function build() {
@@ -73,9 +74,11 @@ S.views.playlists = (() => {
         e.target.title = visHelp(v);
       }
       if (e.target.id === 'plLoop' && L.player) L.player.loop = e.target.checked;
+      if (e.target.id === 'plCap') saveCaption(true);
     });
     el.addEventListener('input', (e) => {
       if (e.target.id === 'plScale') { try { localStorage.setItem('kfr.plBlockScale', e.target.value); } catch (_) {} renderRows(); }
+      if (e.target.id === 'plCap') { showTelop(e.target.value); clearTimeout(L.capTimer); L.capTimer = setTimeout(() => saveCaption(false), 800); }
     });
     // ドラッグ: ブロックは別の位置・別の行へ移す。#番号は行の並べ替え
     el.addEventListener('dragstart', (e) => {
@@ -146,8 +149,6 @@ S.views.playlists = (() => {
   }
 
   const ICON = {
-    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
-    eyeOff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.4"/></svg>',
     first: '<svg viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M11 6L3 12l8 6zM21 6l-8 6 8 6z"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
@@ -171,10 +172,6 @@ S.views.playlists = (() => {
           <select class="sel sm" id="plVis" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}">${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>
           <span class="muted" id="plStat"></span>
           <div class="hspacer"></div>
-          <div class="seg" id="plKind">
-            <button data-a="kind:pl" title="行をまたいで続けて再生">プレイリスト</button>
-            <button data-a="kind:sorter" title="行の中だけで続けて再生">ソーター</button>
-          </div>
           <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
           <button class="btn sm sec" data-a="share">FILM ROOMへ送る</button>
           <button class="btn sm danger" data-a="delpl">削除</button>
@@ -198,12 +195,17 @@ S.views.playlists = (() => {
               <label class="ck sm" title="クリップの最後まで来たら次へ進む"><input type="checkbox" id="plAuto" checked> 連続</label>
               <label class="ck sm" title="同じクリップを繰り返す"><input type="checkbox" id="plLoop"> ループ</label>
             </div>
-            <div class="plnotes"><div class="ph">ノート <small class="muted" id="plNoteWhere"></small></div><div id="plNote" class="plnote"></div></div>
+            <div class="hsplit" id="plHSplit" title="ドラッグで映像の大きさを変える（ダブルクリックで元に戻す）"></div>
+            <div class="plnotes">
+              <div class="ph">キャプション <small class="muted" id="plNoteWhere"></small></div>
+              <textarea class="inp plcap" id="plCap" rows="3" placeholder="クリップを再生すると書けます" disabled></textarea>
+              <p class="muted small">ここに書いた文字は、再生中の映像の左下にテロップ（クリップのタイトルより小さい文字）で出ます。分析タブ・クリップタブの「キャプション」と同じもので、FILM ROOM に送るときにも使われます。</p>
+            </div>
           </div>
+          <div class="vsplit" id="plVSplit" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
           <div class="plrows">
             <div class="prow head">
               <div class="c-num"></div>
-              <div class="c-eye"><button class="ghost" data-a="eyeAll" title="すべての行の「再生に含める」を切り替え">${ICON.eye}</button></div>
               <div class="c-name"></div>
               <div class="c-aa"><button class="aa" data-a="aaAll" id="plAaAll" title="すべての行の「#番号 行名」の表示を切り替え">Aa</button></div>
               <div class="c-clips"><input type="range" id="plScale" min="0.5" max="6" step="0.1" title="ブロックの幅"></div>
@@ -215,16 +217,19 @@ S.views.playlists = (() => {
       L.player = new Player($('#plVideo'), { onError: (g) => { const m = $('#plMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
       const v = $('#plVideo');
       v.addEventListener('loadeddata', () => $('#plMsg').classList.add('hidden'));
+      v.addEventListener('loadedmetadata', placeTelop);
+      new ResizeObserver(placeTelop).observe(v.parentElement);
       v.addEventListener('timeupdate', updTime);
       v.addEventListener('play', updPlay); v.addEventListener('pause', updPlay);
       attachScrub(v.parentElement, { getPlayer: () => L.player, clampToRange: true });
       $('#plSeek').addEventListener('pointerdown', seekBar);
       $('#plScale').value = scale();
+      attachSplitter($('#plVSplit'), $('.plbody.cs .plplayer'), { key: 'kfr.split.plLeft', min: 320, max: () => main.clientWidth - 360 });
+      attachSplitter($('#plHSplit'), $('.plbody.cs .vwrap'), { key: 'kfr.split.plVideo', axis: 'y', min: 160, max: () => innerHeight - 260, onResize: (v) => { $('.plbody.cs .vwrap').style.aspectRatio = v ? 'auto' : ''; } });
     }
     const nm = $('#plName'); if (document.activeElement !== nm) nm.value = pl.name;
     const mine = pl.createdBy === S.me;
     const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? visHelp(pl.visibility || 'all') : '公開範囲は作った人だけが変えられます';
-    $$('#plKind button').forEach((b) => b.classList.toggle('on', b.dataset.a === (sorter() ? 'kind:sorter' : 'kind:pl')));
     renderRows();
   }
 
@@ -246,9 +251,8 @@ S.views.playlists = (() => {
         return `<div class="${cls}" draggable="true" data-cid="${c.id}" title="${esc(tip)}" style="width:${blockW(c)}px;background:${esc(col)}">${c.note ? '<i class="nt"></i>' : ''}</div>`;
       }).join('');
       const n = r.items.filter((id) => get('clips', id)).length;
-      return `<div class="prow${r.hidden ? ' hidden' : ''}" data-row="${esc(r.id)}">
+      return `<div class="prow" data-row="${esc(r.id)}">
         <div class="c-num" draggable="true" title="ドラッグで並べ替え">#${i + 1}</div>
-        <div class="c-eye"><button class="ghost" data-a="eye" title="${r.hidden ? '再生に含めない（押すと含める）' : '再生に含める（押すと含めない）'}">${r.hidden ? ICON.eyeOff : ICON.eye}</button></div>
         <div class="c-name" style="${bg ? `background:${esc(bg)};color:${textOn(bg)}` : ''}" title="ダブルクリックで名前を変更・右クリックで色"><span>${esc(r.name || '（無題）')}</span></div>
         <div class="c-aa"><button class="aa${r.showTitle ? ' on' : ''}" data-a="aa" title="再生中に「#${i + 1} ${esc(r.name || '')}」を映像に表示">Aa</button></div>
         <div class="c-clips">${blocks}<div class="clipsEnd"></div></div>
@@ -261,20 +265,17 @@ S.views.playlists = (() => {
   }
 
   // ---- 再生
-  /** 再生する順（目を外した行は入れない。ソーターのときは今の行だけ） */
-  function queue(rowOnly) {
-    const rows = plRows(curPl());
+  /** 再生する順（全部の行を上から） */
+  function queue() {
     const out = [];
-    rows.forEach((r, i) => {
-      if (rowOnly ? r.id !== rowOnly : r.hidden) return;
-      for (const id of r.items) if (get('clips', id)) out.push({ rowId: r.id, cid: id, num: i + 1, row: r });
-    });
+    plRows(curPl()).forEach((r, i) => { for (const id of r.items) if (get('clips', id)) out.push({ rowId: r.id, cid: id, num: i + 1, row: r }); });
     return out;
   }
   function findNow() { const q = queue(); return { q, i: L.now ? q.findIndex((x) => x.cid === L.now.cid && x.rowId === L.now.rowId) : -1 }; }
 
   async function playItem(rowId, cid) {
     const c = get('clips', cid); if (!c || !L.player) return;
+    saveCaption(false);
     L.now = { rowId, cid }; L.playing = true; L.sel = null;
     $$('#plRows .blk').forEach((b) => b.classList.toggle('cur', b.dataset.cid === cid));
     showInfo();
@@ -282,18 +283,13 @@ S.views.playlists = (() => {
     await L.player.playRange(c.gameId, c.start, c.end, { loop: $('#plLoop').checked, onEnd: () => { if (L.playing && $('#plAuto').checked) step(1); } });
   }
   function step(d) {
-    const rowOnly = sorter() && L.now ? L.now.rowId : null;
-    const q = rowOnly ? queue(rowOnly) : queue();
-    let i = L.now ? q.findIndex((x) => x.cid === L.now.cid) : -1;
-    if (i < 0 && L.now && !rowOnly) { // 目を外した行のクリップを再生していたとき: 次の行から
-      const rows = plRows(curPl()); const ri = rows.findIndex((r) => r.id === L.now.rowId);
-      i = q.findIndex((x) => rows.findIndex((r) => r.id === x.rowId) > ri) - (d > 0 ? 1 : 0);
-    }
+    const q = queue();
+    const i = L.now ? q.findIndex((x) => x.cid === L.now.cid && x.rowId === L.now.rowId) : -1;
     const j = i + d;
     if (j < 0 || j >= q.length) { L.playing = false; if (d > 0) { L.player.pause(); toast('最後のクリップまで再生しました'); } return; }
     playItem(q[j].rowId, q[j].cid);
   }
-  function playAll() { const q = queue(); if (!q.length) return toast('再生できるクリップがありません（目のマークが外れていないか確かめてください）'); playItem(q[0].rowId, q[0].cid); }
+  function playAll() { const q = queue(); if (!q.length) return toast('再生できるクリップがありません'); playItem(q[0].rowId, q[0].cid); }
   function toggle() { if (!L.now) return playAll(); L.player.toggle(); }
 
   function showInfo() {
@@ -301,15 +297,48 @@ S.views.playlists = (() => {
     const rows = plRows(pl);
     const i = L.now ? rows.findIndex((r) => r.id === L.now.rowId) : -1;
     const r = rows[i]; const c = L.now && get('clips', L.now.cid);
-    box.innerHTML = r && r.showTitle && c ? `<b>#${i + 1} ${esc(r.name || '')}</b>` : '';
+    showTelop();
     const gt = c ? (game(c.gameId) || {}).title || '' : '';
     $('#plClip').innerHTML = c ? `<b>${esc(clipTitle(c))}</b>${gt && gt !== clipTitle(c) ? `<span class="muted">${esc(gt)}</span>` : ''}` : '<span class="muted">クリップを押すと再生します</span>';
-    $('#plNote').textContent = c ? c.note || '' : '';
-    $('#plNote').classList.toggle('empty', !(c && c.note));
-    if (c && !c.note) $('#plNote').textContent = 'ノートはありません（クリップタブの「情報を編集」で書けます）';
-    $('#plNoteWhere').textContent = r ? `#${i + 1} ${r.name || ''}` : '';
+    const cap = $('#plCap');
+    if (document.activeElement !== cap || cap.dataset.cid !== (c ? c.id : '')) { cap.value = c ? c.note || '' : ''; cap.dataset.cid = c ? c.id : ''; }
+    cap.disabled = !c;
+    cap.placeholder = c ? 'キャプションを書く（なくてもよい）' : 'クリップを再生すると書けます';
+    $('#plNoteWhere').textContent = c ? clipTitle(c) : '';
     updTime(); updPlay();
   }
+  /** 映像の左下のテロップ: Aa の行は「#番号 行名」（大きい文字）、キャプションがあれば小さい文字で */
+  function showTelop(capText) {
+    const box = $('#plTelop'); if (!box) return;
+    const rows = plRows(curPl());
+    const i = L.now ? rows.findIndex((r) => r.id === L.now.rowId) : -1;
+    const r = rows[i]; const c = L.now && get('clips', L.now.cid);
+    if (!c) { box.innerHTML = ''; return; }
+    const cap = String(capText != null ? capText : c.note || '').trim();
+    box.innerHTML = `${r && r.showTitle ? `<b>#${i + 1} ${esc(r.name || '')}</b>` : ''}${cap ? `<small>${esc(cap)}</small>` : ''}`;
+  }
+  /** テロップを映像の絵の左下に合わせる（映像の欄を縦に広げて上下に黒い帯ができても、絵の上に出す） */
+  function placeTelop() {
+    const v = $('#plVideo'); const box = $('#plTelop'); if (!v || !box) return;
+    const W = v.clientWidth, H = v.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
+    if (!W || !H || !vw || !vh) { box.style.left = ''; box.style.bottom = ''; return; }
+    const sc = Math.min(W / vw, H / vh); const dw = vw * sc, dh = vh * sc;
+    const offX = (W - dw) / 2 + v.offsetLeft, offY = (H - dh) / 2 + (v.parentElement.clientHeight - v.offsetTop - H);
+    box.style.left = Math.round(offX + dw * 0.022) + 'px';
+    box.style.bottom = Math.round(offY + dh * 0.06) + 'px';
+    box.style.maxWidth = Math.round(dw * 0.85) + 'px';
+  }
+  /** キャプション（クリップの note）を保存する */
+  function saveCaption(now) {
+    clearTimeout(L.capTimer);
+    const cap = $('#plCap'); if (!cap || !cap.dataset.cid) return;
+    const c = get('clips', cap.dataset.cid); if (!c) return;
+    const v = cap.value.replace(/\s+$/, '');
+    if ((c.note || '') === v) return;
+    put('clips', { id: c.id, note: v, updatedAt: Date.now() });
+    if (now) toast('キャプションを保存しました', '', 1500);
+  }
+
   function updTime() {
     const c = L.now && get('clips', L.now.cid); if (!c || !L.player || !$('#plRel')) return;
     const t = L.player.time; const len = Math.max(0.01, c.end - c.start); const rel = clamp(t - c.start, 0, len);
@@ -332,20 +361,20 @@ S.views.playlists = (() => {
   // ---- 行の操作
   function editRows(fn) { const pl = curPl(); if (!pl) return; const rows = plRows(pl); if (fn(rows) === false) return; savePlRows(pl.id, rows); }
   function renameRow(rowEl) {
-    const span = rowEl.querySelector('.c-name'); const rid = rowEl.dataset.row;
-    const r = plRows(curPl()).find((x) => x.id === rid); if (!r) return;
+    const span = rowEl.querySelector('.c-name'); const rowId = rowEl.dataset.row;
+    const r = plRows(curPl()).find((x) => x.id === rowId); if (!r) return;
     span.innerHTML = `<input class="inp" value="${esc(r.name)}" maxlength="60">`;
     const inp = span.querySelector('input'); inp.focus(); inp.select();
     let done = false;
-    const fin = (ok) => { if (done) return; done = true; const v = inp.value.trim(); if (ok && v && v !== r.name) editRows((rows) => { rows.find((x) => x.id === rid).name = v; }); else renderRows(); };
+    const fin = (ok) => { if (done) return; done = true; const v = inp.value.trim(); if (ok && v && v !== r.name) editRows((rows) => { rows.find((x) => x.id === rowId).name = v; }); else renderRows(); };
     inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); });
     inp.addEventListener('blur', () => fin(true));
   }
-  function removeClip(rid, cid) {
+  function removeClip(rowId, cid) {
     const pl = curPl(); const before = { rows: plRows(pl), items: [...(pl.items || [])] };
     if (L.now && L.now.cid === cid) { L.playing = false; L.player.pause(); L.now = null; }
     L.sel = null;
-    editRows((rows) => { const r = rows.find((x) => x.id === rid); r.items = r.items.filter((x) => x !== cid); });
+    editRows((rows) => { const r = rows.find((x) => x.id === rowId); r.items = r.items.filter((x) => x !== cid); });
     const c = get('clips', cid);
     toast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, '', 6000, ['元に戻す', () => { if (get('playlists', pl.id)) { savePlRows(pl.id, before.rows); toast('元に戻しました'); } }]);
   }
@@ -354,14 +383,15 @@ S.views.playlists = (() => {
     const s = S.db.settings;
     const q = queue();
     const nTitle = new Set(q.filter((x) => x.row.showTitle).map((x) => x.rowId)).size;
+    const nCap = q.filter((x) => (get('clips', x.cid).note || '').trim()).length;
     const r = await modal('1本の動画に書き出し', `
       <div class="row2">
         <label class="fld"><span>解像度</span><select name="preset">${['1080p', '720p', '480p'].map((p) => `<option${p === s.exportPreset ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
         <label class="fld"><span>クリップ間の黒画面</span><select name="gap">${[0, 0.5, 1, 2].map((g) => `<option value="${g}"${g === s.gapSeconds ? ' selected' : ''}>${g ? g + '秒' : 'なし'}</option>`).join('')}</select></label>
       </div>
-      <label class="ck"><input type="checkbox" name="telop" ${nTitle ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> 「Aa」を付けた行は「#番号 行名」を左下に入れる（${nTitle ? `${nTitle}行` : 'Aa を付けた行はありません'}）</label>
-      <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（上の文字を入れるクリップは除く）</label>
-      <p class="muted small">目のマークを外した行は入りません。元の試合映像から直接書き出すので、画質は落ちません。${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
+      <label class="ck"><input type="checkbox" name="telop" ${nTitle || nCap ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> テロップを入れる（Aa を付けた行の「#番号 行名」${nTitle}行・キャプション ${nCap}本）</label>
+      <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（テロップを入れるクリップは除く）</label>
+      <p class="muted small">元の試合映像から直接書き出すので、画質は落ちません。${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', '書き出し先を選ぶ…', '']]);
     if (r.act !== 'ok') return;
     if (!q.length) return toast('書き出すクリップがありません');
@@ -371,7 +401,11 @@ S.views.playlists = (() => {
     if (!out) return;
     try {
       const items = clipItems(q.map((x) => x.cid));
-      if (r.vals.telop) items.forEach((it, i) => { const x = q[i]; if (x.row.showTitle) it.telop = { text: `#${x.num} ${x.row.name || ''}`.trim(), sub: '' }; });
+      if (r.vals.telop) items.forEach((it, i) => {
+        const x = q[i]; const cap = (get('clips', x.cid).note || '').trim();
+        const text = x.row.showTitle ? `#${x.num} ${x.row.name || ''}`.trim() : '';
+        if (text || cap) it.telop = { text, sub: cap };
+      });
       const res = await api.exportPlaylist({ items, name: pl.name, output: out, preset: opts.exportPreset, gapSeconds: opts.gapSeconds, burnTitle: opts.burnTitle, jobId: startJob('プレイリスト書き出し') });
       toast(`書き出しました（${fmtSize(res.size)}）`);
       api.reveal(res.output);
@@ -382,7 +416,7 @@ S.views.playlists = (() => {
     const t = e.target;
     if (t.closest('#plNew')) {
       const name = await promptBox('新しいプレイリスト', '名前', `プレイリスト ${S.db.playlists.length + 1}`);
-      if (name) { const [p] = put('playlists', { name, items: [], rows: [{ id: rid(), name: '新しい行', color: '', items: [], showTitle: false, hidden: false }], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() }); L.cur = p.id; L.now = null; render(); }
+      if (name) { const [p] = put('playlists', { name, items: [], rows: [{ id: rid(), name: '1', color: '', items: [], showTitle: false }], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() }); L.cur = p.id; L.now = null; render(); }
       return;
     }
     const plb = t.closest('[data-pl]');
@@ -391,24 +425,22 @@ S.views.playlists = (() => {
     if (blk) { playItem(blk.closest('.prow').dataset.row, blk.dataset.cid); return; }
     const a = t.closest('[data-a]'); if (!a) return;
     const pl = curPl(); if (!pl) return;
-    const rowEl = a.closest('.prow[data-row]'); const rid = rowEl && rowEl.dataset.row;
+    const rowEl = a.closest('.prow[data-row]'); const rowId = rowEl && rowEl.dataset.row;
     const act = a.dataset.a;
-    if (act === 'eye') editRows((rows) => { const r = rows.find((x) => x.id === rid); r.hidden = !r.hidden; });
-    if (act === 'aa') { editRows((rows) => { const r = rows.find((x) => x.id === rid); r.showTitle = !r.showTitle; }); }
-    if (act === 'eyeAll') editRows((rows) => { const on = rows.some((r) => r.hidden); rows.forEach((r) => { r.hidden = !on; }); });
+    if (act === 'aa') { editRows((rows) => { const r = rows.find((x) => x.id === rowId); r.showTitle = !r.showTitle; }); }
     if (act === 'aaAll') editRows((rows) => { const on = !rows.every((r) => r.showTitle); rows.forEach((r) => { r.showTitle = on; }); });
     if (act === 'addrow') {
-      const name = await promptBox('行を追加', '行の名前', '新しい行');
-      if (name) editRows((rows) => { rows.push({ id: rid(), name, color: '', items: [], showTitle: false, hidden: false }); });
+      // 名前は聞かずに、その行の番号を名前にする（あとでダブルクリックで変えられる）
+      editRows((rows) => { rows.push({ id: rid(), name: String(rows.length + 1), color: '', items: [], showTitle: false }); });
+      setTimeout(() => { const l = $('#plRows'); if (l) l.scrollTop = l.scrollHeight; }, 0);
     }
     if (act === 'delrow') {
-      const rows0 = plRows(pl); const r = rows0.find((x) => x.id === rid); if (!r) return;
+      const rows0 = plRows(pl); const r = rows0.find((x) => x.id === rowId); if (!r) return;
       if (rows0.length === 1 && !r.items.length) return toast('最後の行は消せません');
-      if (L.now && L.now.rowId === rid) { L.playing = false; L.player.pause(); L.now = null; }
-      editRows((rows) => { const i = rows.findIndex((x) => x.id === rid); rows.splice(i, 1); if (!rows.length) rows.push({ id: rid(), name: '新しい行', color: '', items: [], showTitle: false, hidden: false }); });
+      if (L.now && L.now.rowId === rowId) { L.playing = false; L.player.pause(); L.now = null; }
+      editRows((rows) => { const i = rows.findIndex((x) => x.id === rowId); rows.splice(i, 1); if (!rows.length) rows.push({ id: rid(), name: '1', color: '', items: [], showTitle: false }); });
       toast(`行「${r.name}」を削除しました（クリップ ${r.items.length}本はプレイリストから外れます。クリップ自体は消えません）`, '', 7000, ['元に戻す', () => { if (get('playlists', pl.id)) { savePlRows(pl.id, rows0); toast('元に戻しました'); } }]);
     }
-    if (act === 'kind:pl' || act === 'kind:sorter') { try { localStorage.setItem('kfr.plSorter', act === 'kind:sorter' ? '1' : '0'); } catch (_) {} renderMain(); }
     if (act === 'prev') { if (L.now) step(-1); else playAll(); }
     if (act === 'next') { if (L.now) step(1); else playAll(); }
     if (act === 'toggle') toggle();
@@ -426,21 +458,21 @@ S.views.playlists = (() => {
     const n = e.target.closest('.prow[data-row] .c-name'); const b = e.target.closest('.blk');
     if (!n && !b) return;
     e.preventDefault();
-    const rid = e.target.closest('.prow').dataset.row;
+    const rowId = e.target.closest('.prow').dataset.row;
     if (n) {
-      const cur = (plRows(curPl()).find((x) => x.id === rid) || {}).color || '';
+      const cur = (plRows(curPl()).find((x) => x.id === rowId) || {}).color || '';
       const v = await popMenu(n, [{ head: '行の色' }, ...ROW_COLORS.map(([c, l]) => ({ label: l, value: 'c:' + c, color: c || undefined, checked: c === cur })), { sep: true }, { label: '名前を変える', value: 'rename' }]);
       if (v === 'rename') renameRow(n.closest('.prow'));
-      else if (v && v.startsWith('c:')) editRows((rows) => { rows.find((x) => x.id === rid).color = v.slice(2); });
+      else if (v && v.startsWith('c:')) editRows((rows) => { rows.find((x) => x.id === rowId).color = v.slice(2); });
       return;
     }
-    L.sel = { rowId: rid, cid: b.dataset.cid }; $$('#plRows .blk').forEach((x) => x.classList.toggle('sel', x === b));
+    L.sel = { rowId: rowId, cid: b.dataset.cid }; $$('#plRows .blk').forEach((x) => x.classList.toggle('sel', x === b));
     const rows = plRows(curPl());
     const v = await popMenu(b, [{ label: '再生', value: 'play' }, { label: 'プレイリストから外す（Delete）', value: 'rm' },
-      ...(rows.length > 1 ? [{ sep: true }, { head: '別の行へ移す' }, ...rows.filter((r) => r.id !== rid).map((r) => ({ label: `#${rows.indexOf(r) + 1} ${r.name}`, value: 'mv:' + r.id }))] : [])]);
-    if (v === 'play') playItem(rid, b.dataset.cid);
-    if (v === 'rm') removeClip(rid, b.dataset.cid);
-    if (v && v.startsWith('mv:')) editRows((rs) => { const cid = b.dataset.cid; rs.find((x) => x.id === rid).items = rs.find((x) => x.id === rid).items.filter((x) => x !== cid); rs.find((x) => x.id === v.slice(3)).items.push(cid); if (L.now && L.now.cid === cid) L.now.rowId = v.slice(3); });
+      ...(rows.length > 1 ? [{ sep: true }, { head: '別の行へ移す' }, ...rows.filter((r) => r.id !== rowId).map((r) => ({ label: `#${rows.indexOf(r) + 1} ${r.name}`, value: 'mv:' + r.id }))] : [])]);
+    if (v === 'play') playItem(rowId, b.dataset.cid);
+    if (v === 'rm') removeClip(rowId, b.dataset.cid);
+    if (v && v.startsWith('mv:')) editRows((rs) => { const cid = b.dataset.cid; rs.find((x) => x.id === rowId).items = rs.find((x) => x.id === rowId).items.filter((x) => x !== cid); rs.find((x) => x.id === v.slice(3)).items.push(cid); if (L.now && L.now.cid === cid) L.now.rowId = v.slice(3); });
   }
 
   function onKey(e) {

@@ -12,22 +12,23 @@ S.views.clips = (() => {
     el.innerHTML = `
       <div class="cl">
         <aside class="cl-filter" id="clFilter"></aside>
+        <div class="vsplit" id="clVSplit1" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <div class="cl-main">
           <div class="cl-bar">
             <input type="search" class="inp" id="clQ" placeholder="タイトル・ラベル・メモ・試合名で検索">
             <select class="sel" id="clSort">
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
             </select>
-            ${viewToggle('clips')}
             <button class="btn" id="clUpload" title="短い動画をクリップとしてそのまま追加">＋ クリップをアップロード</button>
           </div>
           <div class="cl-acts" id="clActs"></div>
           <div class="cgrid" id="clGrid"></div>
         </div>
+        <div class="vsplit" id="clVSplit2" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <aside class="cl-prev">
           <div class="vwrap sm"><video id="clVideo" preload="auto"></video><div class="vmsg hidden" id="clMsg"></div></div>
           <div class="pctl">
-            <button data-p="prev" title="前のクリップ (↑)">◀ 前</button>
+            <button data-p="prev" title="前のクリップ (⇧Tab)">◀ 前</button>
             ${[0.25, 0.5, 1].map((r) => `<button data-rate="${r}">${r === 1 ? '通常' : r + 'x'}</button>`).join('')}
             <button data-p="back" title="3秒戻る (←)">↺3秒</button>
             <button data-p="loop">ループ</button>
@@ -43,6 +44,8 @@ S.views.clips = (() => {
     attachScrub($('#clVideo').parentElement, { getPlayer: () => C.player, clampToRange: true });
     bind();
     C.built = true;
+    attachSplitter($('#clVSplit1'), $('#clFilter'), { key: 'kfr.split.clFilter', min: 180, max: () => 460 });
+    attachSplitter($('#clVSplit2'), $('#tab-clips .cl-prev'), { key: 'kfr.split.clPrev', dir: -1, min: 300, max: () => innerWidth - 760 });
   }
 
   // ---------------------------------------------------------------- 絞り込み
@@ -116,21 +119,6 @@ S.views.clips = (() => {
       <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
   }
 
-  function card(c) {
-    const g = game(c.gameId) || {};
-    const ls = (c.labels || []).map(label).filter(Boolean);
-    const playing = C.queue[C.qi] === c.id;
-    return `<div class="ccard${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
-      <div class="cthumb"><img data-clipthumb="${c.id}" alt=""><span class="dur">${fmtDur(c.end - c.start)}</span>${c.sharedAt ? '<span class="shared">FILM ROOM済</span>' : ''}</div>
-      <div class="stripe" style="background:${esc(clipColor(c))}"></div>
-      <div class="cbody">
-        <div class="ctitle">${lockIcon(c)}${esc(clipTitle(c))}</div>
-        <div class="muted small">${esc(gameLabel(g))}${c.period ? ' ・ ' + esc(c.period) : ''}${isSingle(g) ? '' : ' ・ ' + fmtTime(c.start)} ・ ${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))}</div>
-        ${ls.length ? `<div class="tags">${ls.slice(0, 4).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 4 ? `<span>+${ls.length - 4}</span>` : ''}</div>` : ''}
-      </div>
-    </div>`;
-  }
-
   /** リスト表示の1行 */
   function row(c) {
     const g = game(c.gameId) || {};
@@ -158,10 +146,8 @@ S.views.clips = (() => {
     renderActs(L);
     const grid = $('#clGrid');
     const st = grid.scrollTop;
-    const asList = viewMode('clips') === 'list';
-    grid.classList.toggle('list', asList);
-    syncViewToggle(el, 'clips');
-    grid.innerHTML = L.length ? (asList ? '<div class="lhead"><span></span><span></span><span>タイトル・試合</span><span>チーム</span><span>期</span><span>位置</span><span>長さ</span><span>ラベル</span><span></span></div>' + L.map(row).join('') : L.map(card).join('')) :
+    grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
+    grid.innerHTML = L.length ? ('<div class="lhead"><span></span><span></span><span>タイトル・試合</span><span>チーム</span><span>期</span><span>位置</span><span>長さ</span><span>ラベル</span><span></span></div>' + L.map(row).join('')) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブで試合を再生しながらコードボタンを押すと、クリップが作られます。'}</p></div>`;
     grid.scrollTop = st;
     observeThumbs(grid);
@@ -197,6 +183,8 @@ S.views.clips = (() => {
     C.zoom = { ov, P, ids, i: Math.max(0, ids.indexOf(id)), rate: C.rate, loop: C.loop };
     zoomPlay();
     ov.addEventListener('click', async (e) => {
+      const op = e.target.closest('[data-openpl]');
+      if (op) { closeZoom(); S.views.playlists.open(op.dataset.openpl); setTab('playlists'); return; }
       const b = e.target.closest('[data-z],[data-zrate],[data-zact]'); if (!b) return;
       const Z = C.zoom;
       if (b.dataset.zrate) { Z.rate = +b.dataset.zrate; Z.P.rate(Z.rate); return zoomInfo(); }
@@ -223,6 +211,16 @@ S.views.clips = (() => {
     Z.P.rate(Z.rate);
   }
   function zoomStep(d) { const Z = C.zoom; const n = clamp(Z.i + d, 0, Z.ids.length - 1); if (n !== Z.i) { Z.i = n; zoomPlay(); } }
+  /** このクリップが入っているプレイリスト（押すとそのプレイリストを開く） */
+  function clipPlaylistsHTML(cid) {
+    const pls = S.db.playlists.filter((p) => (p.items || []).includes(cid));
+    if (!pls.length) return '<em class="muted small">まだどのプレイリストにも入っていません</em>';
+    return pls.map((p) => {
+      const rows = typeof plRows === 'function' ? plRows(p) : [];
+      const i = rows.findIndex((r) => r.items.includes(cid));
+      return `<button class="zv-pl" data-openpl="${p.id}" title="このプレイリストを開く">${lockIcon(p)}${esc(p.name)}${i >= 0 && rows.length > 1 ? `<small>#${i + 1} ${esc(rows[i].name || '')}</small>` : ''}</button>`;
+    }).join('');
+  }
   function zoomInfo() {
     const Z = C.zoom; if (!Z) return;
     const c = get('clips', Z.ids[Z.i]);
@@ -240,6 +238,7 @@ S.views.clips = (() => {
         <div><span>試合</span><b>${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}</b></div>
         <div><span>位置</span><b>${[c.period, isSingle(g) ? '' : fmtTime(c.start) + '〜' + fmtTime(c.end), fmtDur(c.end - c.start)].filter(Boolean).map(esc).join(' ・ ')}</b></div>
         <div><span>作成</span><b>${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))} ・ ${VIS[c.visibility || 'all']}</b></div>
+        <div><span>プレイリスト</span><b class="zv-pls">${clipPlaylistsHTML(c.id)}</b></div>
       </div>
       <div class="tags zv-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('') || '<em class="muted small">ラベルなし</em>'}</div>
       ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
@@ -501,7 +500,14 @@ S.views.clips = (() => {
     if (c === 'Meta+a') { e.preventDefault(); C.sel = new Set(C.visible); render(); return; }
     if (c === 'Meta+e') { e.preventDefault(); if (C.sel.size) labelPicker($('[data-a=label]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
     if (c === 'Meta+Alt+v') { e.preventDefault(); if (C.sel.size) addToPlaylistMenu($('[data-a=pl]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
-    if ((c === 'Tab' || c === 'Shift+Tab') && C.queue.length) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 続けて再生していないときは、ふつうの Tab
+    if (c === 'Tab' || c === 'Shift+Tab') { // 次 / 前のクリップへ（まだ再生していなければ、選んでいるクリップか一覧の先頭から）
+      e.preventDefault();
+      if (C.queue.length) { step(c === 'Tab' ? 1 : -1); return; }
+      const vis = C.visible || []; if (!vis.length) return;
+      const first = vis.findIndex((id) => C.sel.has(id));
+      playQueue(vis, first >= 0 ? first : 0);
+      return;
+    }
     if (c === 'Enter') { e.preventDefault(); if (C.sel.size) playQueue(selIds(), 0); return; }
     if (c === 'Escape') { C.sel.clear(); render(); return; }
     if (c === 'Delete' || c === 'Backspace') { if (C.sel.size) { e.preventDefault(); act('del'); } return; }

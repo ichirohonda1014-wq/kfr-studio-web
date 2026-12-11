@@ -610,9 +610,11 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
     const onKey = (e) => {
       if (!ov.isConnected || ov !== $$('.ov').pop()) return; // いちばん上のモーダルだけ
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done('cancel'); }
-      if (e.key === 'Tab') { // フォーカスをモーダルの中だけで回す
-        const fs = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])', ov).filter((x) => x.offsetParent !== null);
-        if (!fs.length) return;
+      if (e.key === 'Tab') { // 文字を入れる欄の間だけで移る（ボタンへは移らない。利用者の指定）
+        e.preventDefault(); e.stopPropagation();
+        if (!isTextField(document.activeElement)) return;
+        const fs = $$('input:not(:disabled), textarea:not(:disabled)', ov).filter((x) => x.offsetParent !== null && isTextField(x));
+        if (fs.length < 2) return;
         const i = fs.indexOf(document.activeElement);
         const n = e.shiftKey ? (i <= 0 ? fs.length - 1 : i - 1) : (i < 0 || i === fs.length - 1 ? 0 : i + 1);
         e.preventDefault(); e.stopPropagation(); fs[n].focus();
@@ -852,6 +854,39 @@ async function addToPlaylistMenu(anchor, clipIds) {
 /** 入力欄にフォーカスがあるか（ショートカットを無効にする判定） */
 const typing = () => { const a = document.activeElement; return a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) && a.type !== 'range' && a.type !== 'checkbox'; };
 
+/*
+ * キーの決まり（アプリ全体。利用者の指定）
+ * - Space と Tab で、選んでいるボタンを押したり、隣のボタンへ移ったりしない。キーボードの入力と、キーの割り当てどおりの操作だけにする
+ *   （文字を入れる欄の中の Space は空白。モーダルの中では、Tab で文字を入れる欄の間だけ移れる）
+ * - 映像があるときの操作を最優先にする: マウスで押したボタン・チェック・スライダー・選択欄にフォーカスが残っていても、
+ *   矢印や文字のキーはその部品を動かさず、映像・画面のキー操作に回す
+ * どのキー操作より先に動くよう、ここ（core.js を読み込んだとき）で一番先に登録する。
+ */
+const TEXT_INPUT_TYPES = /^(text|search|number|email|password|url|tel|date|time|datetime-local|month|week)$/;
+function isTextField(a) {
+  return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && TEXT_INPUT_TYPES.test(a.type || 'text')));
+}
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  const a = document.activeElement;
+  const onPart = a && a !== document.body && a !== document.documentElement;
+  const inModal = !!document.querySelector('.ov');
+  if (e.key === ' ' || e.key === 'Tab') {
+    if (isTextField(a)) {
+      if (e.key === ' ') return; // 文字としての空白
+      if (inModal) return;        // モーダルの中の入力欄の間は Tab で移れる（modal() の中で扱う）
+      e.preventDefault(); return; // 入力欄の外へは移らない
+    }
+    e.preventDefault(); // ボタンを押す・チェックを付ける・次のボタンへ移る、をしない
+    if (onPart && !inModal && a.blur) a.blur(); // 画面のキー操作（再生・停止、次のクリップなど）に回す
+    return;
+  }
+  if (inModal || !onPart || isTextField(a) || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'Enter' || e.key === 'Escape') return; // Return・Esc は各画面で扱う
+  // ボタン・チェック・スライダー・選択欄などにフォーカスが残っているだけなら、部品を動かさずに画面のキー操作へ
+  if (a.matches && a.matches('button, a[href], input, select, summary, [tabindex]')) { e.preventDefault(); a.blur(); }
+}, true);
+
 /** キーボードイベント → 設定で使うキー名（英字は小文字） */
 /* 日本語入力がONでも効くよう、英数字は物理キー(e.code)から判定する */
 function keyName(e) {
@@ -979,4 +1014,38 @@ async function openAuditLog() {
     <div id="audBody">${body('')}</div>
     <p class="muted small">記録ファイルは、チームのフォルダを編集できる人なら書き換えられるので、この一覧は完全な証拠ではありません。気になる変更があれば、Google ドライブでチームのフォルダの「アクティビティ」を開くと、どのアカウントがファイルを変えたか確かめられます。</p>`,
   [['close', '閉じる', 'sec']], { width: 760, onOpen: (root) => { const sel = root.querySelector('#audWho'); sel.addEventListener('change', () => { root.querySelector('#audBody').innerHTML = body(sel.value); }); } });
+}
+
+/**
+ * 境目の線をドラッグして、隣の欄の幅（axis: 'y' なら高さ）を変える。大きさはこのMacに覚える（key）。
+ * target が線の左（上）にあれば、右（下）へ動かすと大きくなる。右（下）にあれば dir: -1。
+ * 線をダブルクリックすると元の大きさに戻る。
+ */
+function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, max = () => innerWidth * 0.75, onResize } = {}) {
+  if (!handle || !target) return;
+  const prop = axis === 'x' ? 'width' : 'height';
+  const apply = (v) => {
+    if (v) { target.style[prop] = Math.round(v) + 'px'; target.style.flex = 'none'; } else { target.style[prop] = ''; target.style.flex = ''; }
+    if (onResize) onResize(v);
+    window.dispatchEvent(new Event('resize')); // タイムラインなど、大きさに合わせて描き直すもののため
+  };
+  let saved = 0; try { saved = +localStorage.getItem(key) || 0; } catch (_) {}
+  if (saved) apply(clamp(saved, min, Math.max(min, max())));
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    const p0 = axis === 'x' ? e.clientX : e.clientY;
+    const s0 = target.getBoundingClientRect()[prop];
+    let v = s0;
+    handle.classList.add('on'); document.body.classList.add(axis === 'x' ? 'resizing-x' : 'resizing-y');
+    const mv = (ev) => { v = clamp(s0 + ((axis === 'x' ? ev.clientX : ev.clientY) - p0) * dir, min, Math.max(min, max())); apply(v); };
+    const up = () => {
+      handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      handle.classList.remove('on'); document.body.classList.remove('resizing-x', 'resizing-y');
+      try { localStorage.setItem(key, String(Math.round(v))); } catch (_) {}
+    };
+    handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+  });
+  handle.addEventListener('dblclick', () => { try { localStorage.removeItem(key); } catch (_) {} apply(0); });
 }
