@@ -33,7 +33,7 @@ function renderSignIn(msg) {
     const b = el.querySelector('#wSignIn'); b.disabled = true; b.textContent = 'サインイン中…';
     const typed = el.querySelector('#wName').value.trim();
     KFR_WEB.signIn(true).then(async (ok) => {
-      if (!ok) throw new Error('サインインできませんでした。もう一度押してください');
+      if (!ok) throw new Error(KFR_WEB.authError() || 'サインインできませんでした。もう一度押してください');
       const who = await KFR_WEB.whoAmI();
       const name = typed || who.name || who.email.split('@')[0];
       await openTeam({ email: who.email, name });

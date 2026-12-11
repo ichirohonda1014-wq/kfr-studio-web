@@ -75,7 +75,18 @@
     H.gisClient = google.accounts.oauth2.initTokenClient({
       client_id: clientId, scope: SCOPE,
       callback: (r) => {
-        if (r.error) { const w = H.waiting; H.waiting = []; w.forEach((f) => f(false)); emit('auth', { ok: false, error: r.error }); return; }
+        const fail = (msg) => { H.authError = msg; const w = H.waiting; H.waiting = []; w.forEach((f) => f(false)); emit('auth', { ok: false, error: msg }); };
+        if (r.error) {
+          return fail(r.error === 'access_denied'
+            ? 'Google がサインインを止めました。確認画面で「キャンセル」を押したか、大学・会社のアカウントの決まりで止められた可能性があります。もう一度押しても止まるときは、別の Google アカウント（Gmail など）で試すか、管理者に知らせてください'
+            : `サインインできませんでした（${r.error}）`);
+        }
+        // Google の確認画面で「Google ドライブ…」のチェックを外すと、合言葉はもらえてもドライブを使えない
+        const og = google.accounts.oauth2;
+        if (og.hasGrantedAllScopes && !og.hasGrantedAllScopes(r, SCOPE)) {
+          return fail('Google ドライブを使う許可にチェックが入っていませんでした。もう一度「Google でサインイン」を押し、確認画面で「Google ドライブのすべてのファイルの参照、編集、作成、削除」にチェックを入れて「続行」を押してください');
+        }
+        H.authError = '';
         saveToken(r.access_token, +r.expires_in);
       },
       error_callback: () => { const w = H.waiting; H.waiting = []; w.forEach((f) => f(false)); emit('auth', { ok: false, error: 'closed' }); },
@@ -128,9 +139,15 @@
     if (r.status === 401) { H.exp = 0; await needToken(); r = await go(); }
     if (!r.ok) {
       const t = await r.text().catch(() => '');
-      const e = new Error(r.status === 404 ? 'Google ドライブにファイルが見つかりません（フォルダが共有されているか確かめてください）'
-        : r.status === 403 ? 'Google ドライブで許可されていません（フォルダが「編集者」で共有されているか確かめてください）'
-          : `Google ドライブとの通信に失敗しました（${r.status}）`);
+      // Google が返した理由（例: insufficientPermissions = ドライブの許可のチェックがない）
+      let reason = ''; let gmsg = '';
+      try { const j = JSON.parse(t); reason = (j.error && j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || (j.error && j.error.status) || ''; gmsg = (j.error && j.error.message) || ''; } catch (_) {}
+      const noScope = /insufficientPermissions|ACCESS_TOKEN_SCOPE_INSUFFICIENT|insufficient authentication scopes/i.test(reason + ' ' + gmsg);
+      const e = new Error(r.status === 404 ? 'Google ドライブにチームのフォルダが見つかりません（サインインしたアカウントにフォルダが共有されているか確かめてください）'
+        : r.status === 403 && noScope ? 'Google ドライブを使う許可にチェックが入っていません。ページを開き直して「Google でサインイン」を押し、確認画面で「Google ドライブのすべてのファイルの参照、編集、作成、削除」にチェックを入れてください'
+          : r.status === 403 ? `Google ドライブで許可されていません（サインインしたアカウントにフォルダが「編集者」で共有されているか確かめてください。Google の理由: ${reason || gmsg || '不明'}）`
+            : `Google ドライブとの通信に失敗しました（${r.status}）`);
+      if (r.status === 403 && noScope) H.token = '';
       e.status = r.status; e.detail = t.slice(0, 300);
       throw e;
     }
@@ -339,7 +356,7 @@
   // ---------------------------------------------------------------- 画面に渡す（Mac 版の window.api と同じ名前）
   window.KFR_WEB = {
     fileUrl: (p) => { const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
-    signIn, flush, poll, tokenOk, needToken, startSW,
+    signIn, flush, poll, tokenOk, needToken, startSW, authError: () => H.authError || '',
     state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
     hasConfig: () => !!localStorage.getItem('kfr.clientId') && !!localStorage.getItem('kfr.folderId'),
     async whoAmI() {
