@@ -5,8 +5,9 @@
  * 元映像をシークして範囲だけ再生する（10GBの映像でもファイルを切り出さずに済む）。
  */
 class Player {
-  constructor(video, { onError } = {}) {
+  constructor(video, { onError, getCuts } = {}) {
     this.v = video;
+    this.getCuts = getCuts || null; // 試合映像の「トリミング」した部分 [{ s, e }]（分析タブだけ。再生で飛ばす）
     this.gameId = null;
     this.range = null;       // { start, end }
     this.loop = false;
@@ -14,12 +15,85 @@ class Player {
     this.onErrorCb = onError;
     this._tick = this._tick.bind(this);
     video.addEventListener('play', () => this._schedule());
-    video.addEventListener('timeupdate', () => this._check());
+    video.addEventListener('timeupdate', () => { this._check(); if (!video.seeking) this._lastT = video.currentTime; });
+    video.addEventListener('seeking', () => { if (this._seekFrom == null) this._seekFrom = this._lastT; }); // どこから動いたか（向きを知るため）
+    video.addEventListener('seeked', () => this._avoidCut());
     video.addEventListener('error', () => {
+      this._loadDone();
       if (!this.v.getAttribute('src')) return;
       const g = game(this.gameId);
       this.onErrorCb && this.onErrorCb(g);
     });
+    this._initLoading();
+  }
+
+  // ---------------------------------------------------------------- 読み込み中の表示
+  /*
+   * 映像を開くときも、再生中に読み込み（バッファ待ち）が起きたときも、
+   * 0.6秒以上続いたら「読み込み中です」を出す。終わったら消して、再生したかったなら再生する。
+   * 3分たっても終わらなければ、インターネット接続の確認と「再読み込み」ボタンを出す。
+   */
+  _initLoading() {
+    const v = this.v;
+    this.wantPlay = false;
+    this._ld = { since: 0, showT: 0, tickT: 0 };
+    const busy = () => this._loadStart();
+    // 止まっているときは「今の場面が出せる」(2) で、再生中は「先まで再生できる」(3) で読み込み終わりとする
+    const done = () => { if (v.readyState >= (v.paused ? 2 : 3) || !v.getAttribute('src')) this._loadDone(); };
+    v.addEventListener('loadstart', busy);
+    v.addEventListener('waiting', busy);
+    v.addEventListener('seeking', () => { if (v.readyState < 3) busy(); });
+    v.addEventListener('stalled', () => { if (v.readyState < 3) busy(); });
+    for (const ev of ['canplay', 'canplaythrough', 'playing', 'seeked', 'loadeddata']) v.addEventListener(ev, done);
+    v.addEventListener('emptied', () => { if (!v.getAttribute('src')) this._loadDone(); });
+    v.addEventListener('ended', () => { this.wantPlay = false; });
+    v.addEventListener('pause', () => { if (v.readyState >= 3 && !this._ld.since) this.wantPlay = false; }); // 読み込み以外で止まった
+  }
+  _loadBox() {
+    if (this._box && this._box.isConnected) return this._box;
+    const parent = this.v.parentElement; if (!parent) return null;
+    const b = document.createElement('div');
+    b.className = 'vload hidden';
+    b.addEventListener('click', (e) => { if (e.target.closest('[data-vreload]')) { e.stopPropagation(); this.reload(); } });
+    parent.appendChild(b);
+    this._box = b;
+    return b;
+  }
+  _loadStart() {
+    const ld = this._ld;
+    if (!this.v.getAttribute('src')) return;
+    if (ld.since) return;
+    ld.since = Date.now();
+    clearTimeout(ld.showT); clearInterval(ld.tickT);
+    ld.showT = setTimeout(() => { if (ld.since) { this._loadRender(); ld.tickT = setInterval(() => this._loadRender(), 1000); } }, 600);
+  }
+  _loadRender() {
+    const b = this._loadBox(); if (!b || !this._ld.since) return;
+    const sec = Math.floor((Date.now() - this._ld.since) / 1000);
+    if (sec >= 180) {
+      b.innerHTML = `<div class="vload-in"><b>読み込みが終わりません</b><small>インターネット接続を確認してください。Google ドライブ（パソコン版）が動いているかも確かめてください。</small><button class="btn sm" data-vreload>再読み込み</button></div>`;
+    } else {
+      b.innerHTML = `<div class="vload-in"><i class="spin"></i><b>読み込み中です…</b>${sec >= 5 ? `<small>${sec}秒 ・ 映像を取り寄せています。終わったら自動で再生します${sec >= 20 ? '<br>よく見る試合は「試合映像」タブの「このMacに保存」を使うと、待たずに再生できます' : ''}</small>` : ''}</div>`;
+    }
+    b.classList.remove('hidden');
+  }
+  _loadDone() {
+    const ld = this._ld; if (!ld) return;
+    const was = ld.since;
+    ld.since = 0;
+    clearTimeout(ld.showT); clearInterval(ld.tickT);
+    if (this._box) this._box.classList.add('hidden');
+    // 読み込みのせいで止まっていたなら、終わったところで再生する
+    if (was && this.wantPlay && this.v.paused && this.v.getAttribute('src')) { const p = this.v.play(); if (p) p.catch(() => {}); }
+  }
+  /** 同じ映像を読み込み直す（今の位置・再生中かどうかは保つ） */
+  reload() {
+    const v = this.v, src = v.getAttribute('src'); if (!src) return;
+    const t = v.currentTime, want = this.wantPlay;
+    this._loadDone(); this.wantPlay = want;
+    v.removeAttribute('src'); v.load();
+    v.addEventListener('loadedmetadata', () => { try { v.currentTime = t; } catch (_) {} if (want) this.play(); }, { once: true });
+    v.src = src;
   }
 
   get time() { return this.v.currentTime || 0; }
@@ -58,16 +132,43 @@ class Player {
     });
   }
 
-  play() { const p = this.v.play(); if (p) p.catch(() => {}); }
-  pause() { this.v.pause(); }
-  toggle() { this.v.paused ? this.play() : this.pause(); }
+  play() { this.wantPlay = true; const p = this.v.play(); if (p) p.catch(() => {}); }
+  pause() { this.wantPlay = false; this.v.pause(); }
+  /** 再生・停止。読み込み中で止まって見えるとき（再生したい状態）に押したら、停止にする */
+  toggle() { (this.wantPlay || !this.v.paused) ? this.pause() : this.play(); }
   rate(r) { this.v.playbackRate = r; }
   step(frames) {
     const fps = (game(this.gameId) || {}).fps || 30;
     this.pause();
     this.v.currentTime = clamp(this.v.currentTime + frames / fps, 0, this.duration);
   }
-  skip(sec) { this.v.currentTime = clamp(this.v.currentTime + sec, 0, this.duration); }
+  skip(sec) {
+    let t = clamp(this.v.currentTime + sec, 0, this.duration);
+    const c = this.range ? null : this.cutAt(t);
+    if (c) t = sec < 0 && c.s > 0.05 ? c.s - 0.05 : c.e < this.duration - 0.2 ? c.e : Math.max(0, c.s - 0.05); // トリミングには止まらない
+    this.v.currentTime = t;
+  }
+
+  /** 止まっているときも、トリミングした部分は表示しない（移動した先がその中なら、外へ出す） */
+  _avoidCut() {
+    const t = this.v.currentTime;
+    const c = this.range ? null : this.cutAt(t);
+    if (!c) { this._lastT = t; this._seekFrom = null; return; }
+    const from = this._seekFrom ?? this._lastT ?? 0;
+    this._seekFrom = null;
+    const back = from > t; // 戻る向きに動いたなら手前へ、進む向きなら後ろへ
+    let n = back && c.s > 0.05 ? c.s - 0.05 : c.e;
+    if (n >= this.duration - 0.2) n = Math.max(0, c.s - 0.05);
+    this._lastT = n;
+    this.v.currentTime = n;
+  }
+
+  /** t 秒が「トリミング」の中なら、その部分 */
+  cutAt(t) {
+    const cs = this.getCuts && this.getCuts();
+    if (!cs || !cs.length) return null;
+    return cs.find((c) => t >= c.s && t < c.e - 0.05) || null;
+  }
 
   /** クリップ範囲だけ再生 */
   async playRange(gameId, start, end, { loop = this.loop, onEnd = null, autoplay = true } = {}) {
@@ -82,7 +183,7 @@ class Player {
   }
   clearRange() { this.range = null; this.onRangeEnd = null; }
 
-  unload() { this.pause(); this.range = null; this.v.removeAttribute('src'); this.v.load(); this.gameId = null; }
+  unload() { this.pause(); this._loadDone(); this.range = null; this.v.removeAttribute('src'); this.v.load(); this.gameId = null; }
 
   /**
    * スクラブ（トラックパッドの2本指ドラッグで前後に動かす）。
@@ -111,6 +212,14 @@ class Player {
   _tick() { this._check(); if (!this.v.paused) this._schedule(); }
   _check() {
     const r = this.range;
+    if (!r && !this.v.paused) { // トリミングに入ったら、その終わりへ飛ぶ（最後までなら止める）
+      const c = this.cutAt(this.v.currentTime);
+      if (c) {
+        if (c.e >= this.duration - 0.2) { this.pause(); this.v.currentTime = Math.max(0, c.s - 0.05); } else this.v.currentTime = c.e;
+        if (this.onCutSkip) this.onCutSkip(c);
+      }
+      return;
+    }
     if (!r || this.v.paused) return;
     if (this.v.currentTime >= r.end - 0.03 || this.v.currentTime < r.start - 1) {
       if (this.v.currentTime < r.start - 1) { this.range = null; return; } // 利用者が範囲外へ移動した

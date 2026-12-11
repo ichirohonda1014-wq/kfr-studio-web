@@ -14,7 +14,9 @@ S.views.analyze = (() => {
     undo: [], raf: null, built: false, rowsCache: [],
     drag: null, lastSave: 0,
     sel: new Set(),      // 複数選択（⇧クリック・⌘A）
-    pending: new Set(),  // 「開始/終了」で記録中のクリップに付けるラベル
+    pending: {},         // 「開始/終了」で記録中のクリップ（記録の ID）ごとに付けるラベル { id: Set }
+    cutStart: null,      // トリミング: 「ここからトリミング」を押した位置（管理者）
+    showCuts: false,     // トリミングも再生する（管理者が自分の画面で確かめるとき）
     tlh: (() => { try { return +localStorage.getItem('kfr.tlh') || 200; } catch (_) { return 200; } })(), // タイムラインの高さ
     manualView: 0, lastNow: 0,
   };
@@ -37,11 +39,11 @@ S.views.analyze = (() => {
           </div>
           <div class="transport" id="anTr">
             <button data-t="b5" title="5秒戻る (⇧←)">«5</button>
-            <button data-t="b1" title="1秒戻る (←)">‹1</button>
+            <button data-t="b1" title="1秒戻る">‹1</button>
             <button data-t="fb" title="1コマ戻る (,)">◁|</button>
             <button data-t="play" class="play" title="再生/停止 (Space)">▶</button>
             <button data-t="ff" title="1コマ進む (.)">|▷</button>
-            <button data-t="f1" title="1秒進む (→)">1›</button>
+            <button data-t="f1" title="1秒進む">1›</button>
             <button data-t="f5" title="5秒進む (⇧→)">5»</button>
             <div class="seg sm" id="anRate">${RATES.map((r) => `<button data-r="${r}">${r === 1 ? '1x' : r + 'x'}</button>`).join('')}</div>
             <span class="tc" id="anTime">0:00.0 / 0:00</span>
@@ -61,7 +63,7 @@ S.views.analyze = (() => {
           </div>
         </div>
         <aside class="an-side">
-          <div class="panel" id="anMode"></div>
+          <!-- 分析のモードとトリミングは、試合映像タブの各試合の「…」から変える（src/gamesettings.js）。ここには出さない -->
           <div class="panel" id="anSel"></div>
           <div class="panel">
             <div class="ph" id="anCodesH"></div>
@@ -82,6 +84,7 @@ S.views.analyze = (() => {
       <div class="empty big hidden" id="anEmpty"><h3>分析する試合を選んでください</h3><p>「試合映像」タブで試合を追加し、「分析する」を押してください。</p><button class="btn" data-goto="library">試合映像へ</button></div>`;
 
     A.player = new Player($('#anVideo'), {
+      getCuts: () => (A.showCuts ? null : gameCuts(curGame())),
       onError: (g) => { const m = $('#anMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); },
     });
     const v = $('#anVideo');
@@ -106,13 +109,17 @@ S.views.analyze = (() => {
     const changedGame = A.gameId !== gameId;
     A.gameId = gameId;
     if (changedGame) {
-      A.inPt = A.outPt = null; A.active = {}; A.selId = null; A.undo = [];
+      A.inPt = A.outPt = null; A.active = {}; A.pending = {}; A.selId = null; A.undo = [];
       A.period = gamePref(gameId).period || '1Q';
       A.view = { start: 0, dur: g.duration };
     }
     renderAll();
     $('#anMsg').classList.add('hidden');
-    const ok = await A.player.load(gameId, t !== undefined ? t : (changedGame ? gamePref(gameId).lastPos || 0 : A.player.time));
+    if (changedGame) A.cutStart = null;
+    let at = t !== undefined ? t : (changedGame ? gamePref(gameId).lastPos || 0 : A.player.time);
+    const cut = A.player.cutAt(at);
+    if (cut && cut.e < g.duration - 0.2) at = cut.e; // トリミングからは始めない
+    const ok = await A.player.load(gameId, at);
     if (!ok) { const m = $('#anMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); }
   }
 
@@ -134,10 +141,9 @@ S.views.analyze = (() => {
     $('#anGame').innerHTML = (has ? '' : '<option value="">試合を選択</option>') +
       gs.map((g) => `<option value="${g.id}"${g.id === A.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join('');
     if (!has) return;
-    $('#anMode').classList.remove('hidden');
     $$('#anPeriod button').forEach((b) => b.classList.toggle('on', b.dataset.p === A.period));
     $('#anPeriod').classList.toggle('hidden', mode() === 'study'); // フィルムスタディでは期を選ばない
-    renderMode(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); renderIO(); updateRate(); updatePlayBtn(); renderCont();
+    renderMode(); renderCuts(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); renderIO(); updateRate(); updatePlayBtn(); renderCont();
   }
 
   function fillListFilter() {
@@ -156,7 +162,7 @@ S.views.analyze = (() => {
   /** フィルムスタディのチームボタンの作り方（ボタンごと。試合に保存してチームで共有） */
   function studyHow(side) {
     const g = curGame() || {}, p = gamePref(A.gameId);
-    return { how: g['studyHow' + side] || p.studyHow || 'window', pre: g['studyPre' + side] ?? p.studyPre ?? 8, post: g['studyPost' + side] ?? p.studyPost ?? 4 };
+    return { how: g['studyHow' + side] || p.studyHow || 'toggle', pre: g['studyPre' + side] ?? p.studyPre ?? 8, post: g['studyPost' + side] ?? p.studyPost ?? 4 };
   }
   /** タイムラインの行・一覧の絞り込みで使うキー（チームのクリップは team:A / team:B） */
   const rowKey = (c) => (c.side && !code(c.codeId) ? 'team:' + c.side : code(c.codeId) ? c.codeId : '');
@@ -194,6 +200,7 @@ S.views.analyze = (() => {
 
   function renderMode() {
     const box = $('#anMode');
+    if (!box) return; // 分析タブには出さない（試合映像タブの「…」→「分析の設定」）
     if (box.contains(document.activeElement) && typing()) return; // 入力中は書き換えない
     const g = curGame(); const m = mode();
     const lists = codeLists();
@@ -225,9 +232,76 @@ S.views.analyze = (() => {
       </div>` : ''}`;
   }
 
+  // ---------------------------------------------------------------- トリミング（試合映像の表示しない部分。管理者だけが決める）
+  function renderCuts() {
+    const box = $('#anCuts'); const g = curGame();
+    if (!box) return; // 分析タブには出さない（試合映像タブの「…」→「トリミング」）
+    const cs = gameCuts(g);
+    const admin = isAdmin();
+    box.classList.toggle('hidden', !g || (!admin && !cs.length));
+    if (!g || (!admin && !cs.length)) return;
+    const total = cs.reduce((a, c) => a + (c.e - c.s), 0);
+    const sum = cs.length ? `${cs.length}か所・計 ${fmtTime(total)}` : 'なし';
+    if (!admin) {
+      box.innerHTML = `<div class="ph">✂ トリミング <small>${sum}</small></div><p class="muted small">管理者がトリミングした部分（ハーフタイムなど）は表示しません。</p>`;
+      return;
+    }
+    let open = false; try { open = localStorage.getItem('kfr.cutsOpen') === '1'; } catch (_) {}
+    const pend = A.cutStart !== null;
+    box.innerHTML = `
+      <div class="ph"><button class="gear${open ? ' on' : ''}" data-cut="open" title="トリミングする部分を決める（管理者だけ）">✂</button>
+        <span class="cuth" data-cut="open">トリミング <small>${sum}</small></span></div>
+      ${open ? `<div class="cutbody">
+        <p class="muted small">ハーフタイム・タイムアウト・前後の余計な部分など、チームの全員が見るときに表示しない部分（トリミング）を決めます。映像のファイルやクリップはそのままです。</p>
+        <div class="cutbtns">
+          ${pend ? `<button class="btn sm" data-cut="end">ここまでトリミング（${fmtTime(A.cutStart)}〜）</button><button class="btn sec sm" data-cut="cancel">やめる</button>`
+            : `<button class="btn sec sm" data-cut="start" title="今の位置からトリミングを始めます。終わりの位置で「ここまでトリミング」を押します">ここからトリミング</button>`}
+          <button class="btn sec sm" data-cut="head" title="映像の最初から今の位置までを削ります">最初〜今の位置</button>
+          <button class="btn sec sm" data-cut="tail" title="今の位置から映像の最後までを削ります">今の位置〜最後</button>
+        </div>
+        ${cs.length ? `<div class="cutlist">${cs.map((c, i) => `<div class="cutrow">
+          <span class="mono">${fmtTime(c.s)} 〜 ${fmtTime(c.e)}</span><small class="muted">${fmtTime(c.e - c.s)}</small><div class="hspacer"></div>
+          <button class="btn sec xs" data-cut="check:${i}" title="少し前から再生して、飛ばし方を確かめます">▶ 確かめる</button>
+          <button class="btn sec xs" data-cut="del:${i}" title="このトリミングを取り消します">✕</button></div>`).join('')}</div>` : ''}
+        <label class="ck sm"><input type="checkbox" data-cut="show"${A.showCuts ? ' checked' : ''}> トリミングした部分も表示する（自分の画面だけ）</label>
+      </div>` : ''}`;
+  }
+
+  /** トリミングを保存（重なりはまとめ、1秒未満は捨てる） */
+  function saveCuts(list) {
+    const g = curGame(); if (!g || !isAdmin()) return;
+    const dur = g.duration || A.player.duration || 0;
+    const xs = list.map((c) => ({ s: clamp(+c.s || 0, 0, dur), e: clamp(+c.e || 0, 0, dur) }))
+      .map((c) => (c.s <= c.e ? c : { s: c.e, e: c.s })).filter((c) => c.e - c.s >= 1).sort((a, b) => a.s - b.s);
+    const out = [];
+    for (const c of xs) { const last = out[out.length - 1]; if (last && c.s <= last.e + 0.5) last.e = Math.max(last.e, c.e); else out.push({ ...c }); }
+    for (const c of out) { c.s = Math.round(c.s * 10) / 10; c.e = Math.round(c.e * 10) / 10; }
+    put('games', { id: g.id, cuts: out });
+    renderCuts();
+  }
+
+  function cutAction(a) {
+    const g = curGame(); if (!g) return;
+    const cs = gameCuts(g); const now = A.player.time; const dur = g.duration || A.player.duration || 0;
+    if (a === 'open') { let o = false; try { o = localStorage.getItem('kfr.cutsOpen') === '1'; localStorage.setItem('kfr.cutsOpen', o ? '0' : '1'); } catch (_) {} return renderCuts(); }
+    if (!isAdmin()) return toast('トリミングは管理者だけが決められます', 'err');
+    if (a === 'start') { A.cutStart = now; return renderCuts(); }
+    if (a === 'cancel') { A.cutStart = null; return renderCuts(); }
+    if (a === 'end') {
+      const s = A.cutStart; A.cutStart = null;
+      if (Math.abs(now - s) < 1) { renderCuts(); return toast('開始と終わりが近すぎます。再生を進めてから「ここまでトリミング」を押してください'); }
+      saveCuts([...cs, { s, e: now }]); return toast(`${fmtTime(Math.min(s, now))}〜${fmtTime(Math.max(s, now))} をトリミングしました`);
+    }
+    if (a === 'head') { if (now < 1) return toast('再生を進めてから押してください'); saveCuts([...cs, { s: 0, e: now }]); return toast(`最初〜${fmtTime(now)} をトリミングしました`); }
+    if (a === 'tail') { if (dur - now < 1) return toast('もう少し前の位置で押してください'); saveCuts([...cs, { s: now, e: dur }]); return toast(`${fmtTime(now)}〜最後 をトリミングしました`); }
+    const [k, i] = a.split(':'); const c = cs[+i]; if (!c) return;
+    if (k === 'del') { saveCuts(cs.filter((_, j) => j !== +i)); return toast(`${fmtTime(c.s)}〜${fmtTime(c.e)} のトリミングを取り消しました`); }
+    if (k === 'check') { A.showCuts = false; A.player.clearRange(); A.player.seek(c.s > 3 ? c.s - 3 : c.e).then(() => A.player.play()); renderCuts(); }
+  }
+
   function setMode(m) {
     const g = curGame(); if (!g || gameMode(g) === m) return;
-    if (Object.keys(A.active).length) { A.active = {}; toast('記録中のクリップは取り消しました'); }
+    if (Object.keys(A.active).length) { A.active = {}; A.pending = {}; toast('記録中のクリップは取り消しました'); }
     const patch = { id: g.id, mode: m };
     const byName = (n) => teamsSorted().find((t) => t.name === n);
     if (m === 'scout' && !g.scoutTeamId && byName(g.opponent)) { patch.scoutTeamId = byName(g.opponent).id; patch.scoutTeam = g.opponent; }
@@ -236,6 +310,9 @@ S.views.analyze = (() => {
     renderAll();
   }
 
+  /** 今のモードの小さな表示（変えるのは試合映像タブの「…」から） */
+  const modeHint = () => `<small class="mhint" title="モード・チーム・コードリスト・ラベルセットは、試合映像タブの各試合の「…」→「分析の設定」で変えられます">${esc(MODES[mode()])}</small>`;
+
   function renderCodes() {
     const g = curGame();
     if (!g) return;
@@ -243,7 +320,7 @@ S.views.analyze = (() => {
     for (const c of gameClips()) { const k = rowKey(c); counts[k] = (counts[k] || 0) + 1; }
     if (mode() === 'study') {
       const t = studyTeams(g);
-      $('#anCodesH').innerHTML = 'チーム <small>押すとクリップを作成</small>';
+      $('#anCodesH').innerHTML = `チーム <small>押すとクリップを作成</small><div class="hspacer"></div>${modeHint()}`;
       $('#anCodes').innerHTML = ['A', 'B'].map((side) => {
         const id = 'team:' + side, rec = A.active[id] !== undefined, sh = studyHow(side);
         return `<button class="code team${rec ? ' rec' : ''}" data-team="${side}" style="--c:${esc(sideColor(g, side))}" title="${sh.how === 'toggle' ? '押して開始・もう一度押して終了' : `押した位置の${sh.pre}秒前〜${sh.post}秒後`}">
@@ -254,7 +331,7 @@ S.views.analyze = (() => {
       }).join('');
     } else {
       const lid = gameList(g);
-      $('#anCodesH').innerHTML = `コード <small>${esc(listName(lid))}${mode() === 'scout' && gameTeamName(g, 'scoutTeam') ? ` ・ ${esc(gameTeamName(g, 'scoutTeam'))}` : ''}</small><div class="hspacer"></div><button class="link" data-goto="settings">編集</button>`;
+      $('#anCodesH').innerHTML = `コード <small>${esc(listName(lid))}${mode() === 'scout' && gameTeamName(g, 'scoutTeam') ? ` ・ ${esc(gameTeamName(g, 'scoutTeam'))}` : ''}</small><div class="hspacer"></div>${modeHint()}<button class="link" data-goto="settings">編集</button>`;
       const cs = activeCodes();
       $('#anCodes').innerHTML = cs.map((c) => {
         const rec = A.active[c.id] !== undefined;
@@ -277,26 +354,28 @@ S.views.analyze = (() => {
   }
 
   const recording = () => Object.keys(A.active).length > 0;
+  /** 記録中のどれかに付いているラベル（ボタンの表示用） */
+  const pendingUnion = () => new Set(Object.keys(A.active).flatMap((id) => [...(A.pending[id] || [])]));
   /** この試合で使うラベル（ラベルセット） */
   const activeLabels = () => setLabels(gameLabelSet(curGame()));
   function renderLabels() {
     const rec = recording();
     const c = get('clips', A.selId);
-    const have = rec ? A.pending : new Set(c ? c.labels || [] : []);
+    const have = rec ? pendingUnion() : new Set(c ? c.labels || [] : []);
     const sid = gameLabelSet(curGame());
     const blocks = setGroups(sid).map((g) => [g, S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder)]);
     const loose = sid === DEFAULT_LSET ? S.db.labels.filter((l) => !get('labelGroups', l.groupId)).sort(byOrder) : [];
     if (loose.length) blocks.push([{ name: 'その他', color: '#6E7891' }, loose]);
     const h = $('#anLabelsH'); if (h) h.textContent = labelSets().length > 1 ? labelSetName(sid) : '';
-    $('#anLabels').innerHTML = (rec ? '<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）</div>' : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
+    $('#anLabels').innerHTML = (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
       <div class="lgrp"><div class="lgh">${esc(g.name)}${g.exclusive ? '<small>どれか1つ</small>' : ''}</div>
-        <div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-label="${l.id}" style="--c:${esc(g.color || '#6E7891')}" ${c || rec ? '' : 'disabled'}>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div>
+        <div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-label="${l.id}" style="--c:${esc(g.color || '#6E7891')}" ${c || rec ? '' : 'disabled'}>${esc(l.name)}${l.key ? (playerKeyUse(l.key) ? `<kbd class="clash" title="このキー（${esc(l.key.toUpperCase())}）は映像の操作「${esc(playerKeyUse(l.key))}」に使われているので、キーでは付けられません。「設定」タブでラベルのキーを変えてください">${esc(l.key.toUpperCase())}!</kbd>` : `<kbd>${esc(l.key.toUpperCase())}</kbd>`) : ''}</button>`).join('')}</div>
       </div>`).join('') || '<p class="muted small">このラベルセットにはラベルがありません。「設定」タブで追加できます。</p>');
   }
-  /** 記録が終わったクリップに付けるラベルを取り出す（記録中のものが残っていなければ空にする） */
-  function takePending() {
-    const ls = [...A.pending];
-    if (!recording()) A.pending = new Set();
+  /** 記録が終わったクリップに付けるラベルを取り出す（その記録の分だけ） */
+  function takePending(id) {
+    const ls = [...(A.pending[id] || [])];
+    delete A.pending[id];
     return ls;
   }
 
@@ -327,7 +406,7 @@ S.views.analyze = (() => {
           <button class="btn sm sec" data-s="labelsmany" title="⌘E">ラベルをまとめて編集</button>
           <button class="btn sm sec" data-s="sharemany">FILM ROOMへ</button>
           <div class="hspacer"></div>
-          <button class="btn sm danger" data-s="delmany" title="Delete">削除</button>
+          <button class="btn sm danger" data-s="delmany" title="Delete キーでも削除できます">削除</button>
         </div>
         <p class="muted small">タイムラインや一覧を ⇧クリック（または ⌘クリック）で追加・解除、⌘A で全部を選択できます。</p>`;
       return;
@@ -337,11 +416,11 @@ S.views.analyze = (() => {
     const off = c ? '' : 'disabled';
     const ls = c ? (c.labels || []).map(label).filter(Boolean) : [];
     box.innerHTML = `
-      <div class="ph">選択中のクリップ<small>${c ? esc(fmtDur(c.end - c.start)) : 'クリップを選ぶと編集できます'}</small><div class="hspacer"></div>${c ? '<button class="link" data-s="play" title="P">▶ 再生</button>' : ''}</div>
+      <div class="ph">選択中のクリップ<small>${c ? esc(fmtDur(c.end - c.start)) : 'クリップを選ぶと編集できます'}</small><div class="hspacer"></div>${c ? '<button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button>' : ''}</div>
       <input type="text" class="inp" data-f="title" value="${esc(c ? c.title || '' : '')}" placeholder="${esc(c ? clipTitle({ ...c, title: '' }) : 'クリップの名前')}" ${off}>
       ${c ? `<div class="selrow">
         ${selCode(c)}
-        ${c.createdBy === S.me ? `<select class="sel sm" data-f="visibility" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(c.visibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>` : ''}
+        ${c.createdBy === S.me ? `<select class="sel sm" data-f="visibility" title="${esc(visHelp(c.visibility || 'all'))}">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(c.visibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>` : ''}
         <select class="sel sm${mode() === 'study' && !c.period ? ' hidden' : ''}" data-f="period" title="期">${['', ...PERIODS].map((p) => `<option value="${p}"${(c.period || '') === p ? ' selected' : ''}>${p || '期なし'}</option>`).join('')}</select>
       </div>` : ''}
       <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。FILM ROOM に送るときにも使われます）" ${off}>${esc(c ? c.note || '' : '')}</textarea>
@@ -350,7 +429,7 @@ S.views.analyze = (() => {
         <button class="btn sm sec" data-s="pl" ${off} title="⌘⌥V">プレイリストへ</button>
         <button class="btn sm sec" data-s="share" ${off}>FILM ROOMへ</button>
         <div class="hspacer"></div>
-        <button class="btn sm danger" data-s="del" ${off} title="Delete">削除</button>
+        <button class="btn sm danger" data-s="del" ${off} title="Delete キーでも削除できます（⌘Z で元に戻せます）">削除</button>
       </div>`;
   }
 
@@ -394,7 +473,8 @@ S.views.analyze = (() => {
   const TLC = { rev: -1 };
   function tlColors() {
     if (TLC.rev === S.themeRev) return TLC;
-    Object.assign(TLC, { rev: S.themeRev, bg: cssVar('--bg2'), ruler: cssVar('--field'), line: cssVar('--line'), line2: cssVar('--line2'), muted: cssVar('--muted'), text: cssVar('--text'), text2: cssVar('--text2'), gutter: cssVar('--panel'), stripe: cssVar('--soft') });
+    Object.assign(TLC, { rev: S.themeRev, bg: cssVar('--bg2'), ruler: cssVar('--field'), line: cssVar('--line'), line2: cssVar('--line2'), muted: cssVar('--muted'), text: cssVar('--text'), text2: cssVar('--text2'), gutter: cssVar('--panel'), stripe: cssVar('--soft'),
+      cut: document.documentElement.dataset.theme === 'light' ? 'rgba(60,60,70,.22)' : 'rgba(0,0,0,.5)', cutLine: 'rgba(140,140,150,.35)' });
     return TLC;
   }
   function sizeCanvas() {
@@ -471,6 +551,26 @@ S.views.analyze = (() => {
       ctx.fillRect(Math.max(GUT, x1), y, Math.max(2, Math.min(W, x2) - Math.max(GUT, x1)), ROW - 6);
       ctx.globalAlpha = 1;
       if (isSel) { ctx.strokeStyle = K.text; ctx.lineWidth = 2; ctx.strokeRect(Math.max(GUT, x1) - 1, y - 1, Math.max(2, Math.min(W, x2) - Math.max(GUT, x1)) + 2, ROW - 4); }
+    }
+    // トリミング（灰色の斜線）
+    const cuts = gameCuts(g);
+    if (cuts.length || A.cutStart !== null) {
+      for (const c of cuts) {
+        const x1 = Math.max(GUT, tx(c.s, W)), x2 = Math.min(W, tx(c.e, W));
+        if (x2 <= GUT || x1 >= W) continue;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x1, 0, x2 - x1, H); ctx.clip();
+        ctx.fillStyle = K.cut; ctx.fillRect(x1, 0, x2 - x1, H);
+        ctx.strokeStyle = K.cutLine; ctx.lineWidth = 1;
+        for (let x = x1 - H; x < x2; x += 8) { ctx.beginPath(); ctx.moveTo(x, H); ctx.lineTo(x + H, 0); ctx.stroke(); }
+        if (x2 - x1 > 70) { ctx.fillStyle = K.text2; ctx.font = '11px -apple-system, sans-serif'; ctx.fillText('✂ トリミング', x1 + 6, RULER / 2); }
+        ctx.restore();
+      }
+      if (A.cutStart !== null) {
+        const x1 = tx(A.cutStart, W), x2 = tx(now, W);
+        ctx.fillStyle = K.cut; ctx.fillRect(Math.min(x1, x2), 0, Math.abs(x2 - x1), H);
+        ctx.fillStyle = K.text2; ctx.fillRect(x1 - 1, 0, 2, H);
+      }
     }
     // 記録中
     for (const [id, st] of Object.entries(A.active)) {
@@ -571,8 +671,8 @@ S.views.analyze = (() => {
     } else if (cd.mode === 'toggle') {
       if (A.active[id] !== undefined) {
         const st = A.active[id]; delete A.active[id];
-        createClip(id, Math.min(st, now), Math.max(st, now), { labels: takePending() });
-      } else { if (!recording()) A.pending = new Set(); A.active[id] = now; }
+        createClip(id, Math.min(st, now), Math.max(st, now), { labels: takePending(id) });
+      } else { A.active[id] = now; A.pending[id] = new Set(); }
       renderLabels();
     } else {
       createClip(id, now - (cd.pre ?? 5), now + (cd.post ?? 3));
@@ -588,8 +688,8 @@ S.views.analyze = (() => {
     } else if (sh.how === 'toggle') {
       if (A.active[id] !== undefined) {
         const st = A.active[id]; delete A.active[id];
-        createClip('', Math.min(st, now), Math.max(st, now), { side, labels: takePending() });
-      } else { if (!recording()) A.pending = new Set(); A.active[id] = now; }
+        createClip('', Math.min(st, now), Math.max(st, now), { side, labels: takePending(id) });
+      } else { A.active[id] = now; A.pending[id] = new Set(); }
       renderLabels();
     } else createClip('', now - sh.pre, now + sh.post, { side });
     renderCodes();
@@ -626,12 +726,15 @@ S.views.analyze = (() => {
 
   function pressLabel(id) {
     if (recording()) {
+      // 記録中のクリップ全部に付ける（すでに付いていれば全部から外す）
       const l = label(id); if (!l) return;
-      if (A.pending.has(id)) A.pending.delete(id);
-      else {
-        const g = get('labelGroups', l.groupId);
-        if (g && g.exclusive) for (const x of [...A.pending]) if ((label(x) || {}).groupId === g.id) A.pending.delete(x);
-        A.pending.add(id);
+      const on = !pendingUnion().has(id);
+      const g = get('labelGroups', l.groupId);
+      for (const aid of Object.keys(A.active)) {
+        const set = A.pending[aid] || (A.pending[aid] = new Set());
+        if (!on) { set.delete(id); continue; }
+        if (g && g.exclusive) for (const x of [...set]) if ((label(x) || {}).groupId === g.id) set.delete(x);
+        set.add(id);
       }
       return renderLabels();
     }
@@ -654,17 +757,20 @@ S.views.analyze = (() => {
 
   async function deleteSel() {
     if (A.sel.size > 1) {
-      const ids = [...A.sel].filter((id) => get('clips', id));
+      const ids = deletable('clips', [...A.sel].filter((id) => get('clips', id)));
+      if (!ids.length) return;
       if (!(await confirmBox(`${ids.length}本のクリップを削除しますか？`, '⌘Z で元に戻せます。試合映像そのものは消えません。'))) return;
       const clips = ids.map((id) => ({ ...get('clips', id) }));
       const pls = S.db.playlists.filter((p) => (p.items || []).some((id) => A.sel.has(id))).map((p) => ({ id: p.id, items: [...p.items] }));
       A.undo.push({ type: 'deleteMany', clips, pls });
-      A.sel = new Set(); A.selId = null;
+      for (const id of ids) A.sel.delete(id);
+      A.selId = null;
       del('clips', ids);
       toast(`${ids.length}本を削除しました（⌘Z で元に戻す）`);
       return;
     }
     const c = get('clips', A.selId); if (!c) return;
+    if (!deletable('clips', [c.id]).length) return;
     const pls = S.db.playlists.filter((p) => (p.items || []).includes(c.id)).map((p) => ({ id: p.id, items: [...p.items] }));
     A.undo.push({ type: 'delete', clip: { ...c }, pls });
     A.selId = null;
@@ -719,6 +825,8 @@ S.views.analyze = (() => {
       const ms = e.target.closest('[data-mset]');
       if (ms) { let o = false; try { o = localStorage.getItem('kfr.modeOpen') === '1'; localStorage.setItem('kfr.modeOpen', o ? '0' : '1'); } catch (_) {} return renderMode(); }
       const md = e.target.closest('[data-mode]'); if (md) return setMode(md.dataset.mode);
+      const ct = e.target.closest('[data-cut]');
+      if (ct && ct.dataset.cut !== 'show') { ct.blur(); return cutAction(ct.dataset.cut); }
       const tm = e.target.closest('[data-team]'); if (tm) { pressTeam(tm.dataset.team); tm.blur(); return; }
       const cd = e.target.closest('[data-code]'); if (cd) { pressCode(cd.dataset.code); cd.blur(); return; }
       const lb = e.target.closest('[data-label]'); if (lb) { pressLabel(lb.dataset.label); lb.blur(); return; }
@@ -750,6 +858,7 @@ S.views.analyze = (() => {
       }
     });
     el.addEventListener('change', (e) => {
+      if (e.target.matches('[data-cut=show]')) { A.showCuts = e.target.checked; e.target.blur(); return; }
       if (e.target.id === 'anGame' && e.target.value) return load(e.target.value);
       if (e.target.id === 'anListCode') return renderList();
       const tof = e.target.dataset.teamOf;
@@ -769,6 +878,7 @@ S.views.analyze = (() => {
       const f = e.target.dataset.f;
       const text = ['title', 'note', 'team'].includes(f);
       if (f) updateSel({ [f]: text ? e.target.value.trim() : e.target.value }, !text);
+      if (f === 'visibility') visToast(e.target.value, 'クリップを');
     });
 
     // 映像とタイムラインの境目をドラッグして比率を変える
@@ -894,7 +1004,7 @@ S.views.analyze = (() => {
     if (c === 'Meta+a') { e.preventDefault(); return selectAll(); }
     if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); return ids.length ? addToPlaylistMenu($('#anSel'), ids) : toast('先にクリップを選択してください'); }
     if (e.metaKey && e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) { e.preventDefault(); return resizeSplit(e.code === 'Comma' ? 40 : -40); }
-    if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return laneStep(c === 'Tab' ? 1 : -1); }
+    if ((c === 'Tab' || c === 'Shift+Tab') && A.selId) { e.preventDefault(); return laneStep(c === 'Tab' ? 1 : -1); } // クリップを選んでいないときは、ふつうの Tab（ボタンの間を移る）
     if (c === 'Enter') { e.preventDefault(); return A.inPt !== null && A.outPt !== null ? makeFromIO() : openLaneEdit(); }
     if (c === 'Delete' || c === 'Backspace') { e.preventDefault(); return deleteSel(); }
     if (c === 'Escape') { A.inPt = A.outPt = null; renderIO(); if (A.selId || A.sel.size) select(null); renderList(); return; }
@@ -910,7 +1020,7 @@ S.views.analyze = (() => {
       p: () => { if (A.selId) select(A.selId, { play: true }); },
     };
     if (fixed[k] && !(hotkeyOwner(k))) { e.preventDefault(); fixed[k](); return; }
-    if (mode() === 'study' && (k === '1' || k === '2') && !S.db.labels.some((l) => (l.key || '').toLowerCase() === k)) { e.preventDefault(); pressTeam(k === '1' ? 'A' : 'B'); return; }
+    if (mode() === 'study' && (k === '1' || k === '2') && !activeLabels().some((l) => (l.key || '').toLowerCase() === k)) { e.preventDefault(); pressTeam(k === '1' ? 'A' : 'B'); return; }
     const cd = activeCodes().find((x) => x.key && x.key.toLowerCase() === k);
     if (cd) { e.preventDefault(); pressCode(cd.id); return; }
     const lb = activeLabels().find((l) => l.key && l.key.toLowerCase() === k);
@@ -931,6 +1041,7 @@ S.views.analyze = (() => {
     if (S.tab !== 'analyze' || !A.built) return;
     if (w === 'games' && A.gameId && !game(A.gameId)) { A.gameId = null; A.player.unload(); }
     if (A.selId && !get('clips', A.selId)) A.selId = null;
+    if (w === 'games' || w === 'role') renderCuts(); // トリミング（他の管理者の変更・権限の変更）
     const ed = $('#anSel'); const focusInEditor = ed && ed.contains(document.activeElement) && typing();
     if (['clips', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'games', 'fr_config'].includes(w)) {
       if (['games', 'codeLists', 'labelSets', 'fr_config'].includes(w)) { renderMode(); fillListFilter(); $('#anPeriod').classList.toggle('hidden', mode() === 'study'); }

@@ -44,6 +44,8 @@ const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name || ''
 const get = (coll, id) => (S.db[coll] || []).find((x) => x.id === id);
 const sorted = (coll) => [...S.db[coll]].sort(byOrder);
 const game = (id) => get('games', id);
+/** 試合映像の「トリミング」（管理者が決める。再生で飛ばす）[{ s, e }] */
+const gameCuts = (g) => (g && Array.isArray(g.cuts) ? g.cuts.filter((c) => c && c.e > c.s) : []);
 /** クリップだけをアップロードしたときの入れ物（試合映像の一覧には出さない） */
 const isSingle = (g) => !!g && g.kind === 'single';
 const realGames = () => S.db.games.filter((g) => !isSingle(g));
@@ -54,6 +56,12 @@ const isCoach = () => S.role === 'coach' || S.role === 'admin';
 const isAdmin = () => S.role === 'admin';
 const VIS = { all: '全員に公開', private: '自分だけ' };
 const isPrivate = (x) => x && x.visibility === 'private';
+/** 公開範囲ごとの「誰に見えるか」（P4-2） */
+const visHelp = (v) => (v === 'private'
+  ? '自分だけ: 他のメンバーの画面には出ません。ただしチームのフォルダの記録には残るので、完全な秘密ではありません。FILM ROOM に送ると全員に見えます。'
+  : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).length)}人）が見られます。`);
+/** 公開範囲を変えたときのお知らせ */
+const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません（FILM ROOM に送ると全員に見えます）。' : 'チームの全員が見られます。'}`, '', 6000);
 const defaultVisibility = () => ((S.db && S.db.settings) || {}).defaultVisibility === 'private' ? 'private' : 'all';
 const lockIcon = (x) => (isPrivate(x) ? '<span class="lock" title="自分だけ（他のメンバーには表示されません）">🔒</span>' : '');
 const userName = (email) => (email === S.me ? '自分' : S.users[email] || (email ? String(email).split('@')[0] : ''));
@@ -89,9 +97,24 @@ function modeLabelSet(m) {
 }
 
 // ---- 分析モード（試合ごと・チームで共有）
-const MODES = { own: '自チーム映像', scout: 'スカウティング', study: 'フィルムスタディ' };
+// フィルムスタディがメインの使い方なので、先頭に置く（ボタンの並びもこの順）
+const MODES = { study: 'フィルムスタディ', own: '自チーム映像', scout: 'スカウティング' };
 const TEAM_COLORS = { A: '#2A7DE1', B: '#E0457B' };
-const gameMode = (g) => (g && MODES[g.mode] ? g.mode : 'own');
+/**
+ * 試合の分析モード。決めていない試合は「フィルムスタディ」（利用者の指定）。
+ * ただし、前の版で（モードを決めずに）分析したクリップがある試合は、そのクリップのモードのまま
+ */
+const MODE_MEMO = new Map();
+const gameMode = (g) => {
+  if (g && MODES[g.mode]) return g.mode;
+  if (!g || !S.db || !S.db.clips) return 'study';
+  const n = S.db.clips.length, m = MODE_MEMO.get(g.id);
+  if (m && m.n === n) return m.mode;
+  const c = S.db.clips.find((x) => x.gameId === g.id && MODES[x.mode]);
+  const mode = c ? c.mode : 'study';
+  MODE_MEMO.set(g.id, { n, mode });
+  return mode;
+};
 
 // ---- 登録チーム（設定タブで登録。フィルムスタディ・スカウティングで選ぶ）
 const teamsSorted = () => sorted('teams');
@@ -192,93 +215,11 @@ const onChange = (fn) => S.listeners.push(fn);
  * 項目ごとに一番新しい値を採用する（同じ試合で別の人が別の項目を同時に直しても両方残る）。
  * コード・ラベル・FILM ROOM はコーチ・管理者の記録だけ、メンバーの権限は管理者の記録だけを採用する。
  */
-const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
-  'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config'];
-const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config']);
+// 合成の決まりは src/merge.js（自動テストと共有）
+const { TEAM_COLLS, COACH_ONLY, coachRole, lc } = window.KFRMerge;
 const TEAM = { team: null, files: {}, mine: '', snap: {}, timer: 0 };
-const coachRole = (r) => r === 'coach' || r === 'admin';
-const lc = (s) => String(s || '').toLowerCase();
-
-/** 管理者（フォルダを作った人と、その人が管理者にした人）が決めた権限 */
-function computeRoles() {
-  const owner = lc(TEAM.team && TEAM.team.owner);
-  const pick = (allowed) => {
-    const best = {};
-    for (const d of Object.values(TEAM.files)) {
-      if (!d || !d.rec || !allowed(lc(d.email))) continue;
-      for (const [k, f] of Object.entries(d.rec)) {
-        if (!k.startsWith('members/')) continue;
-        const r = best[k] || (best[k] = {});
-        for (const fld of ['role', '_del']) if (Array.isArray(f[fld]) && (!r[fld] || f[fld][1] > r[fld][1])) r[fld] = f[fld];
-      }
-    }
-    const roles = {};
-    for (const [k, r] of Object.entries(best)) {
-      if (!r.role || (r._del && r._del[0] && r._del[1] >= r.role[1])) continue;
-      roles[k.slice(8)] = r.role[0];
-    }
-    return roles;
-  };
-  const first = pick((a) => a === owner);
-  const admins = new Set([owner, ...Object.keys(first).filter((e) => first[e] === 'admin')]);
-  const roles = pick((a) => admins.has(a));
-  if (owner) roles[owner] = 'admin';
-  return { roles, admins, owner };
-}
-
-function mergeTeam() {
-  const { roles, admins, owner } = computeRoles();
-  const roleOf = (a) => roles[a] || 'player';
-  const acc = {};
-  for (const d of Object.values(TEAM.files)) {
-    if (!d || !d.rec) continue;
-    const a = lc(d.email);
-    const coach = coachRole(roleOf(a));
-    for (const [k, f] of Object.entries(d.rec)) {
-      const coll = k.slice(0, k.indexOf('/'));
-      if (!TEAM_COLLS.includes(coll)) continue;
-      if (COACH_ONLY.has(coll) && !coach) continue;
-      if (coll === 'members' && !admins.has(a)) continue;
-      const r = acc[k] || (acc[k] = {});
-      for (const [fld, e] of Object.entries(f)) {
-        if (!Array.isArray(e)) continue;
-        if (fld === 'visibility') { // 公開範囲は作った人の設定だけ有効
-          const vis = r.__vis || (r.__vis = {});
-          if (!vis[a] || e[1] > vis[a][1]) vis[a] = e;
-          continue;
-        }
-        const cur = r[fld];
-        if (!cur || e[1] > cur[1] || (e[1] === cur[1] && a > cur[2])) r[fld] = [e[0], e[1], a];
-      }
-    }
-  }
-  const db = Object.fromEntries(TEAM_COLLS.map((c) => [c, []]));
-  for (const [k, r] of Object.entries(acc)) {
-    const i = k.indexOf('/');
-    const coll = k.slice(0, i);
-    if (r._del && r._del[0]) {
-      // 試合の削除はコーチ・管理者か、その試合を追加した人の操作だけ有効
-      const by = r._del[2];
-      if (coll !== 'games' || coachRole(roleOf(by)) || (r.createdBy && r.createdBy[0] === by)) continue;
-    }
-    const o = { id: k.slice(i + 1) };
-    for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis') o[fld] = e[0];
-    if (coll === 'clips' || coll === 'playlists') {
-      const creator = o.createdBy || '';
-      const vis = creator && r.__vis && r.__vis[creator];
-      o.visibility = vis ? vis[0] : 'all';
-      if (o.visibility === 'private' && creator !== S.me) continue; // 「自分だけ」は作った人の画面にだけ出す
-    }
-    db[coll].push(o);
-  }
-  const users = {};
-  for (const d of Object.values(TEAM.files)) {
-    if (!d || !d.email) continue;
-    const e = lc(d.email);
-    if (!users[e] || (d.updatedAt || 0) > users[e].t) users[e] = { name: d.name || '', t: d.updatedAt || 0 };
-  }
-  return { db, roles, owner, users: Object.fromEntries(Object.entries(users).map(([e, x]) => [e, x.name])) };
-}
+const computeRoles = () => KFRMerge.computeRoles(TEAM.team, TEAM.files);
+const mergeTeam = () => KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me);
 
 /** 比較用（項目の並び・配列の順番に左右されないように） */
 function canon(list) {
@@ -288,6 +229,7 @@ function canon(list) {
 
 function applyMerge(first) {
   const m = mergeTeam();
+  S.rejected = m.rejected || [];
   S.users = m.users;
   S.owner = m.owner;
   const role = m.roles[S.me] || 'player';
@@ -307,16 +249,31 @@ function applyMerge(first) {
 /** 自分の変更をチームのフォルダの自分のファイルに書く */
 function teamWrite(ops) {
   if (!ops.length) return;
-  const t = Date.now();
-  const patches = ops.map((op) => ({ k: `${op.coll}/${op.id}`, f: op.del ? { _del: true } : op.data, t }));
+  const now = Date.now();
+  // 時刻は「今」か「今ある値の時刻 + 1」の新しい方。Mac の時計が遅れていても、見てから直した変更が負けないように（P2-3）
+  const patches = ops.map((op) => {
+    const k = `${op.coll}/${op.id}`, f = op.del ? { _del: true } : op.data;
+    return { k, f, t: Math.max(now, newestTs(k, Object.keys(f)) + 1) };
+  });
   const mine = TEAM.files[TEAM.mine];
   if (mine) {
     for (const p of patches) {
       const r = mine.rec[p.k] || (mine.rec[p.k] = {});
-      for (const [f, v] of Object.entries(p.f)) if (v !== undefined) r[f] = [JSON.parse(JSON.stringify(v)), t];
+      for (const [f, v] of Object.entries(p.f)) if (v !== undefined) r[f] = [JSON.parse(JSON.stringify(v)), p.t];
     }
   }
   api.teamWrite(patches).catch((e) => toast('チームのフォルダに保存できませんでした: ' + e.message, 'err', 6000));
+}
+
+/** 全員の記録のうち、この項目の一番新しい時刻 */
+function newestTs(k, flds) {
+  let m = 0;
+  for (const d of Object.values(TEAM.files)) {
+    const r = d && d.rec && d.rec[k];
+    if (!r) continue;
+    for (const f of flds) { const e = r[f]; if (Array.isArray(e) && e[1] > m) m = e[1]; }
+  }
+  return m;
 }
 
 function permissionDenied(coll) {
@@ -345,7 +302,10 @@ function put(coll, items, { silent = false } = {}) {
       if (k === 'id' || v === undefined) continue;
       if (!old || !same(old[k], v)) patch[k] = v;
     }
-    if (!old) { patch.createdBy = patch.createdBy || S.me; if (!patch.createdAt) patch.createdAt = Date.now(); }
+    if (!old) {
+      patch.createdBy = patch.createdBy || S.me; if (!patch.createdAt) patch.createdAt = Date.now();
+      if (wasDeleted(coll, it.id)) patch._del = false; // 消したものを「元に戻す」: 削除の印を取り消す
+    }
     if (old && Object.keys(patch).length) patch.updatedBy = S.me;
     const merged = Object.assign({}, old, it, patch);
     if (i >= 0) S.db[coll][i] = merged; else S.db[coll].push(merged);
@@ -357,8 +317,35 @@ function put(coll, items, { silent = false } = {}) {
   return out;
 }
 
+/** 前に削除の印が付いた記録か（元に戻すとき、印を取り消す必要がある） */
+function wasDeleted(coll, id) {
+  const k = `${coll}/${id}`;
+  return Object.values(TEAM.files).some((d) => d && d.rec && d.rec[k] && Array.isArray(d.rec[k]._del) && d.rec[k]._del[0]);
+}
+
+/** 消してよいか。クリップ・プレイリストは作った人かコーチ・管理者（クリップはその試合を追加した人も）。決まりは src/merge.js と同じ */
+function canDelete(coll, it) {
+  if (!it) return false;
+  if (coll !== 'clips' && coll !== 'playlists') return true;
+  if (isCoach() || lc(it.createdBy) === S.me) return true;
+  return coll === 'clips' && lc((game(it.gameId) || {}).createdBy) === S.me;
+}
+/** 消せるものだけに絞る。他の人が作ったものが混ざっていたら知らせる */
+function deletable(coll, ids) {
+  const ok = ids.filter((id) => canDelete(coll, get(coll, id)));
+  const n = ids.length - ok.length;
+  if (n) {
+    const what = coll === 'playlists' ? 'プレイリスト' : 'クリップ';
+    toast(ok.length ? `他の人が作った${what} ${n}${coll === 'playlists' ? '件' : '本'}は削除できないので、残します（作った人とコーチ・管理者だけが削除できます）`
+      : `他の人が作った${what}は削除できません（作った人とコーチ・管理者だけが削除できます）`, 'err', 6000);
+  }
+  return ok;
+}
+
 function del(coll, ids) {
   if (permissionDenied(coll)) return;
+  if (coll === 'clips' || coll === 'playlists') ids = ids.filter((id) => canDelete(coll, get(coll, id)));
+  if (!ids.length) return;
   const set = new Set(ids);
   const ops = ids.map((id) => ({ coll, id, del: true }));
   const upd = (c, id, data) => ops.push({ coll: c, id, data });
@@ -391,6 +378,8 @@ function startSync(data, onFirstLoad) {
   TEAM.files = data.files || {};
   TEAM.mine = data.mine;
   applyMerge(true);
+  setHealth(data.health || null);
+  api.on('team:health', setHealth);
   api.on('team:changed', ({ file, data: d }) => {
     if (file === TEAM.mine) return;
     if (d) TEAM.files[file] = d; else delete TEAM.files[file];
@@ -402,7 +391,7 @@ function startSync(data, onFirstLoad) {
 
 function setSetting(patch) {
   Object.assign(S.db.settings, patch);
-  api.settings(patch).catch(() => {});
+  api.settings(patch).catch((e) => toast('このPCの設定を保存できませんでした: ' + e.message, 'err', 8000));
 }
 
 function setLocal(id, view) {
@@ -426,17 +415,32 @@ function toggleLabel(c, labelId, force) {
 
 // ------------------------------------------------------------------ キー操作（PlayCut と同じ割り当て。設定で変更できる）
 
-/** 変更できる操作と初期値（このPCの設定 keymap に保存） */
+/** 変更できる操作と初期値（このPCの設定 keymap に保存。キーも速さ・秒数も各自で変えられる） */
 const KEY_ACTIONS = [
-  { id: 'shuttle3', label: '3倍速シーク（押し続けで早送り）', speed: 3, back: 'Meta+ArrowLeft', fwd: 'Meta+ArrowRight' },
-  { id: 'shuttle6', label: '6倍速シーク（押し続けで早送り）', speed: 6, back: 'Meta+Shift+ArrowLeft', fwd: 'Meta+Shift+ArrowRight' },
-  { id: 'shuttle10', label: '10倍速シーク（押し続けで早送り）', speed: 10, back: 'Alt+ArrowLeft', fwd: 'Alt+ArrowRight' },
-  { id: 'seek1', label: '1秒 戻し / 送り', sec: 1, back: 'ArrowLeft', fwd: 'ArrowRight' },
-  { id: 'seek10', label: '10秒 戻し / 送り', sec: 10, back: 'z', fwd: 'v' },
+  { id: 'shuttle05', speed: 0.5, back: 'ArrowLeft', fwd: 'ArrowRight' },
+  { id: 'shuttle3', speed: 3, back: 'Meta+ArrowLeft', fwd: 'Meta+ArrowRight' },
+  { id: 'shuttle6', speed: 6, back: 'Meta+Shift+ArrowLeft', fwd: 'Meta+Shift+ArrowRight' },
+  { id: 'shuttle10', speed: 10, back: 'Alt+ArrowLeft', fwd: 'Alt+ArrowRight' },
+  { id: 'seek1', sec: 1, back: '', fwd: '' },          // 以前の ←/→。今はキーなし（設定で割り当てられる）
+  { id: 'seek10', sec: 10, back: 'z', fwd: 'v' },
 ];
+const SPEED_RANGE = [0.1, 16];
+const SEC_RANGE = [0.1, 600];
+/** 操作の説明（速さ・秒数から作る） */
+function keyActionLabel(a) {
+  if (a.speed) return `${a.speed}倍速（短く押すと${a.speed}秒とぶ・押し続けると${a.speed < 1 ? 'スロー' : '早送り'}）`;
+  return `${a.sec}秒 戻し / 送り`;
+}
 function keymap() {
   const saved = ((S.db && S.db.settings) || S.localSettings || {}).keymap || {};
-  return KEY_ACTIONS.map((a) => ({ ...a, back: (saved[a.id] || {}).back ?? a.back, fwd: (saved[a.id] || {}).fwd ?? a.fwd }));
+  return KEY_ACTIONS.map((a) => {
+    const s = saved[a.id] || {};
+    const o = { ...a, back: s.back ?? a.back, fwd: s.fwd ?? a.fwd };
+    if (a.speed && +s.speed > 0) o.speed = clamp(+s.speed, ...SPEED_RANGE);
+    if (a.sec && +s.sec > 0) o.sec = clamp(+s.sec, ...SEC_RANGE);
+    o.label = keyActionLabel(o);
+    return o;
+  });
 }
 /** キーボードイベント → "Meta+Shift+ArrowLeft" のような文字列 */
 function comboOf(e) {
@@ -457,7 +461,7 @@ function startShuttle(P, speed, dir, key, keepRange = false) {
   st.timer = setTimeout(() => {
     st.started = true;
     if (!keepRange && P.clearRange) P.clearRange();
-    if (dir > 0) { P.v.playbackRate = Math.min(16, speed); P.play(); }
+    if (dir > 0) { P.v.playbackRate = clamp(speed, 0.0625, 16); P.play(); }
     else {
       P.pause();
       const loop = (now) => { if (SHUTTLE.on !== st) return; const dt = (now - st.last) / 1000; st.last = now; P.scrubBy(-speed * dt); st.raf = requestAnimationFrame(loop); };
@@ -480,7 +484,7 @@ window.addEventListener('blur', () => stopShuttle());
 
 /**
  * 映像プレイヤーの共通キー操作。処理したら true。
- *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 1秒・10秒・3/6/10倍速シーク
+ *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 0.5/3/6/10倍速（押し続け）・1秒・10秒
  */
 function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
   if (!P || !P.v.getAttribute('src')) return false;
@@ -573,10 +577,16 @@ function viewToggle(key) {
 
 // ------------------------------------------------------------------ UI 小物
 
-function toast(msg, kind = '', ms = 3200) {
+function toast(msg, kind = '', ms = 3200, action = null) {
   const t = document.createElement('div');
   t.className = 'toast ' + kind;
   t.textContent = msg;
+  if (action) { // [ボタンの文字, 押したときの処理]（例: 元に戻す）
+    const b = document.createElement('button');
+    b.className = 'toast-act'; b.textContent = action[0];
+    b.addEventListener('click', () => { t.remove(); action[1](); });
+    t.appendChild(b);
+  }
   $('#toasts').appendChild(t);
   setTimeout(() => t.classList.add('out'), ms);
   setTimeout(() => t.remove(), ms + 400);
@@ -587,24 +597,43 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
   return new Promise((resolve) => {
     const ov = document.createElement('div');
     ov.className = 'ov';
-    ov.innerHTML = `<div class="dlg" style="width:min(${width}px,92vw)">
+    const back = document.activeElement; // 閉じたらフォーカスを戻す
+    ov.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(title)}" style="width:min(${width}px,92vw)">
       <div class="dlg-h"><h3>${esc(title)}</h3></div>
       <div class="dlg-b">${content}</div>
       <div class="dlg-f">${buttons.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${esc(l)}</button>`).join('')}</div></div>`;
-    const done = (act) => { ov.remove(); document.removeEventListener('keydown', onKey, true); resolve({ act, root: ov }); };
+    const done = (act) => {
+      ov.remove(); document.removeEventListener('keydown', onKey, true); resolve({ act, root: ov });
+      if (back && back.isConnected && back !== document.body && back.focus && !$('.ov')) try { back.focus({ preventScroll: true }); } catch (_) {}
+    };
+    const last = buttons[buttons.length - 1];
     const onKey = (e) => {
+      if (!ov.isConnected || ov !== $$('.ov').pop()) return; // いちばん上のモーダルだけ
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done('cancel'); }
+      if (e.key === 'Tab') { // フォーカスをモーダルの中だけで回す
+        const fs = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])', ov).filter((x) => x.offsetParent !== null);
+        if (!fs.length) return;
+        const i = fs.indexOf(document.activeElement);
+        const n = e.shiftKey ? (i <= 0 ? fs.length - 1 : i - 1) : (i < 0 || i === fs.length - 1 ? 0 : i + 1);
+        e.preventDefault(); e.stopPropagation(); fs[n].focus();
+        return;
+      }
       if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.isComposing) {
-        e.stopPropagation(); e.preventDefault();
-        const last = buttons[buttons.length - 1]; done(last[0]);
+        e.stopPropagation();
+        if (e.target.tagName === 'BUTTON' && ov.contains(e.target)) return; // フォーカスのあるボタンをそのまま押す
+        e.preventDefault();
+        if ((last[2] || '').includes('danger')) return; // 削除などは Enter だけでは実行しない（ボタンを押す）
+        done(last[0]);
       }
     };
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) done('cancel'); });
     ov.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && ov.contains(b)) { const vals = collect(ov); ov._vals = vals; done(b.dataset.act); } });
     document.addEventListener('keydown', onKey, true);
     $('#layer').appendChild(ov);
-    const f = ov.querySelector('input,textarea,select');
+    const f = ov.querySelector('input:not([type=hidden]),textarea,select');
+    // 入力欄があればそこへ。なければ決定のボタンへ（削除などはキャンセル側へ。Enter だけで実行しないように）
     if (f) setTimeout(() => { f.focus(); if (f.select) f.select(); }, 30);
+    else setTimeout(() => { const bs = $$('.dlg-f [data-act]', ov); const b = (last[2] || '').includes('danger') ? bs[0] : bs[bs.length - 1]; if (b) b.focus({ preventScroll: true }); }, 30);
     if (onOpen) onOpen(ov);
   }).then(({ act, root }) => ({ act, vals: root._vals || collect(root) }));
 }
@@ -816,7 +845,8 @@ async function addToPlaylistMenu(anchor, clipIds) {
   let n = 0;
   for (const id of clipIds) if (!items.includes(id)) { items.push(id); n++; }
   put('playlists', { id: pl.id, items, updatedAt: Date.now() });
-  toast(`「${pl.name}」に${n}本追加しました${n < clipIds.length ? `（${clipIds.length - n}本は追加済み）` : ''}`);
+  const priv = clipIds.filter((id) => isPrivate(get('clips', id))).length;
+  toast(`「${pl.name}」に${n}本追加しました${n < clipIds.length ? `（${clipIds.length - n}本は追加済み）` : ''}${priv && !isPrivate(pl) ? `。うち「自分だけ」の${priv}本は、他のメンバーのプレイリストには表示されません` : ''}`, '', priv && !isPrivate(pl) ? 7000 : 3000);
 }
 
 /** 入力欄にフォーカスがあるか（ショートカットを無効にする判定） */
@@ -828,4 +858,125 @@ function keyName(e) {
   const m = /^(?:Key([A-Z])|Digit(\d)|Numpad(\d))$/.exec(e.code || '');
   if (m) return (m[1] || m[2] || m[3]).toLowerCase();
   return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+}
+
+
+/* ------------------------------------------------------------------ 記録の状態（画面の上の帯）
+ * 保存できない・自分の記録を控えから戻した・他の人の記録が消えた/壊れた・時計のずれ を知らせる（lib/team.js health）
+ */
+function setHealth(h) { S.health = h; renderHealth(); }
+function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || e || '名前の分からない人')}さん`; }
+function healthItems() {
+  const h = S.health; if (!h) return [];
+  const here = window.KFR_WEB ? 'この端末' : 'このMac'; // Web 版（iPad）では「この端末」
+  const out = [];
+  const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
+  if (h.saveError) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。Google ドライブ（パソコン版）が動いているか確かめてください。`, btns: btn('flush', 'もう一度保存', false) });
+  const n = h.mineNote;
+  if (n) {
+    const msg = n.kind === 'newer-local' ? `前回チームのフォルダに保存できなかった変更を、${here}の控えから保存しました。`
+      : n.kind === 'missing' ? `自分の記録ファイルがチームのフォルダから消えていたので、${here}の控えから戻しました。`
+      : n.restored ? `自分の記録ファイルが壊れていたので、「${esc(n.moved)}」という名前で残し、${here}の控えから戻しました。`
+      : `自分の記録ファイルが壊れていたので、「${esc(n.moved)}」という名前で残しました。${here}に控えがなかったため、記録は空から始まっています。Google ドライブの「版を管理」から前の版に戻せることがあります。管理者に相談してください。`;
+    out.push({ kind: n.kind === 'broken' && !n.restored ? 'err' : 'info', html: msg, btns: btn('note', '閉じる') });
+  }
+  for (const [f, x] of Object.entries(h.missing || {})) {
+    out.push({ kind: 'warn', html: `<b>${healthWho(x)}の記録ファイルが、チームのフォルダから消えています。</b>いまは、${here}に残っている写しを表示しています。Google ドライブのゴミ箱から戻すか、「チームのフォルダに戻す」を押してください。`,
+      btns: btn(`restore:${f}`, 'チームのフォルダに戻す', false) + btn(`forget:${f}`, '表示から外す') });
+  }
+  for (const [f, x] of Object.entries(h.broken || {})) {
+    if (Date.now() - x.since < 60000) continue; // 同期の途中のことがあるので、1分続いたら知らせる
+    out.push({ kind: 'warn', html: `<b>${healthWho(x)}の記録ファイルが読めません</b>（壊れているか、同期の途中です）。${x.hasCopy ? '前に読めた写しを表示しています。' : 'この人の記録は表示されていません。'}直ると自動で消えます。` });
+  }
+  for (const [f, x] of Object.entries(h.clock || {})) {
+    out.push({ kind: 'warn', html: `<b>${healthWho(x)}の Mac の時計が、このMacより約${Math.round(x.ms / 60000)}分進んでいます。</b>時計がずれていると、新しい変更が古い変更に負けることがあります。両方の Mac で「システム設定 → 一般 → 日付と時刻」の「時刻と日付を自動的に設定」をオンにしてください。` });
+  }
+  return out;
+}
+function renderHealth() {
+  const bar = $('#healthBar'); if (!bar) return;
+  const items = healthItems();
+  bar.classList.toggle('hidden', !items.length);
+  bar.innerHTML = items.map((it) => `<div class="hb ${it.kind}"><span class="hb-t">${it.html}</span>${it.btns ? `<span class="hb-b">${it.btns}</span>` : ''}</div>`).join('');
+  clearTimeout(S.healthTimer);
+  if (S.health && Object.keys(S.health.broken || {}).length) S.healthTimer = setTimeout(renderHealth, 15000);
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-health]'); if (!b) return;
+  const [act, f] = [b.dataset.health.split(':')[0], b.dataset.health.slice(b.dataset.health.indexOf(':') + 1)];
+  try {
+    if (act === 'flush') { const ok = await api.teamFlush(); toast(ok ? 'チームのフォルダに保存しました' : 'まだ保存できません。しばらくして、もう一度試してください', ok ? '' : 'err'); }
+    if (act === 'note') await api.teamDismissNote();
+    if (act === 'restore') { await api.teamRestoreMember(f); toast('チームのフォルダに戻しました'); }
+    if (act === 'forget') {
+      if (!(await confirmBox('この人の記録を表示から外しますか？', 'このMacに残っている写しを消します。その人のクリップや試合の記録が画面から消えます（Google ドライブのゴミ箱にある元のファイルは消えません）。', '表示から外す'))) return;
+      await api.teamForgetMember(f);
+    }
+  } catch (err) { toast(err.message, 'err', 6000); }
+});
+
+
+/* ------------------------------------------------------------------ 変更の記録（管理者だけ。P4-1）
+ * 全員の記録ファイルから「誰が・いつ・何を変えたか」を並べる。権限がなくて無視した変更も別に出す。
+ */
+const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
+  labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM' };
+const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', cuts: 'トリミング', items: '中身',
+  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
+const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
+  admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
+const fmtWhen = (t) => (t ? new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+
+function auditItemName(k) {
+  const i = k.indexOf('/'); const coll = k.slice(0, i), id = k.slice(i + 1);
+  const it = S.db[coll] && get(coll, id);
+  if (coll === 'members') return userName(id) || id;
+  if (it) return coll === 'clips' ? clipTitle(it) : it.title || it.name || id;
+  for (const d of Object.values(TEAM.files)) { const f = d && d.rec && d.rec[k]; if (f && (f.title || f.name)) return (f.title || f.name)[0] || id; }
+  return `${id}（今はありません）`;
+}
+
+function auditEntries(limit = 300) {
+  const out = [];
+  const bad = new Set((S.rejected || []).filter((x) => x.reason !== 'name').map((x) => `${x.email}|${x.key}`));
+  for (const [file, d] of Object.entries(TEAM.files)) {
+    if (!d || !d.rec) continue;
+    const m = /^(.+)__[^_]+\.json$/.exec(file);
+    if (!m || m[1] !== KFRMerge.safeName(d.email)) continue; // なりすましの疑いのあるファイルは「無効にした変更」にだけ出す
+    const who = lc(d.email);
+    for (const [k, f] of Object.entries(d.rec)) {
+      const byT = {};
+      for (const [fld, e] of Object.entries(f)) if (Array.isArray(e)) (byT[e[1]] || (byT[e[1]] = [])).push([fld, e[0]]);
+      for (const [t, flds] of Object.entries(byT)) out.push({ who, t: +t, k, flds, bad: bad.has(`${who}|${k}`) });
+    }
+  }
+  return out.sort((a, b) => b.t - a.t).slice(0, limit);
+}
+
+function auditWhat(x) {
+  const coll = x.k.slice(0, x.k.indexOf('/'));
+  const del = x.flds.find(([f]) => f === '_del');
+  const act = del ? (del[1] ? '削除' : '削除の取り消し') : x.flds.some(([f]) => f === 'createdBy') ? '追加' : '変更';
+  const fl = act === '変更' ? [...new Set(x.flds.map(([f]) => FIELD_NAME[f]).filter(Boolean))].join('・') : '';
+  return `${COLL_NAME[coll] || coll}「${esc(auditItemName(x.k))}」を${act}${fl ? `（${esc(fl)}）` : ''}`;
+}
+
+async function openAuditLog() {
+  if (!isAdmin()) return toast('変更の記録は管理者だけが見られます', 'err');
+  const people = [...new Set(Object.values(TEAM.files).filter((d) => d && d.email).map((d) => lc(d.email)))].sort();
+  const body = (who) => {
+    const rj = (S.rejected || []).filter((x) => !who || x.email === who).sort((a, b) => b.t - a.t);
+    const es = auditEntries().filter((x) => !who || x.who === who);
+    return `${rj.length ? `<h4 class="aud-h err">無効にした変更 ${rj.length}件 <small>権限がないため、画面には反映していません</small></h4>
+      <div class="aud">${rj.slice(0, 100).map((x) => `<div class="aud-r"><span class="mono">${fmtWhen(x.t)}</span><b>${x.reason === 'name' ? '不明' : esc(userName(x.email) || x.email)}</b><span>${x.reason === 'name'
+        ? `ファイル「${esc(x.file)}」が「${esc(x.email)}」を名乗っています。${REJECT_WHY.name}なので、中身をすべて無視しました`
+        : `${COLL_NAME[x.key.slice(0, x.key.indexOf('/'))] || ''}「${esc(auditItemName(x.key))}」 ・ ${REJECT_WHY[x.reason] || x.reason}`}</span></div>`).join('')}</div>` : ''}
+      <h4 class="aud-h">最近の変更 <small>新しい順・最大300件</small></h4>
+      <div class="aud">${es.map((x) => `<div class="aud-r"><span class="mono">${fmtWhen(x.t)}</span><b>${esc(userName(x.who) || x.who)}</b><span>${auditWhat(x)}${x.bad ? ' <em class="aud-bad">（無効）</em>' : ''}</span></div>`).join('') || '<p class="muted small">まだ変更はありません。</p>'}</div>`;
+  };
+  await modal('変更の記録', `
+    <label class="fld"><span>人で絞り込む</span><select class="sel" id="audWho"><option value="">全員</option>${people.map((e) => `<option value="${esc(e)}">${esc(userName(e) || e)}（${esc(e)}）</option>`).join('')}</select></label>
+    <div id="audBody">${body('')}</div>
+    <p class="muted small">記録ファイルは、チームのフォルダを編集できる人なら書き換えられるので、この一覧は完全な証拠ではありません。気になる変更があれば、Google ドライブでチームのフォルダの「アクティビティ」を開くと、どのアカウントがファイルを変えたか確かめられます。</p>`,
+  [['close', '閉じる', 'sec']], { width: 760, onOpen: (root) => { const sel = root.querySelector('#audWho'); sel.addEventListener('change', () => { root.querySelector('#audBody').innerHTML = body(sel.value); }); } });
 }

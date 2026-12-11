@@ -109,6 +109,8 @@ S.views.filmroom = (() => {
     if (!F.built) build();
     ids = ids.filter((id) => get('clips', id));
     if (!ids.length) return toast('送るクリップがありません');
+    const priv = ids.filter((id) => isPrivate(get('clips', id))).length;
+    if (priv && !(await confirmBox(`「自分だけ」のクリップが${priv}本あります`, `FILM ROOM には公開範囲がないので、送るとチームの全員が見られるようになります。${priv < ids.length ? `（全部で${ids.length}本を送ります）` : ''}`, '全員に見えてよいので送る', ''))) return;
     if (ids.length > 30 && !(await confirmBox(`${ids.length}本を送りますか？`, 'FILM ROOM の保存容量を多く使います。', '送る', ''))) return;
     let items;
     try { items = clipItems(ids); } catch (e) { return toast(e.message, 'err'); }
@@ -120,7 +122,9 @@ S.views.filmroom = (() => {
     renderQueue();
     for (const q of entries) {
       try {
-        q.files = await api.sharePrepare({ items: q.clipIds.map((id) => byId[id]), jobId: startJob('FILM ROOM 用に書き出し') });
+        q.jobId = startJob('FILM ROOM 用に書き出し');
+        q.files = await api.sharePrepare({ items: q.clipIds.map((id) => byId[id]), jobId: q.jobId });
+        if (q.dropped) { api.shareRemove(q.files.map((x) => x.path)); continue; } // 書き出し中に一覧から外したもの
         q.state = 'ready';
       } catch (e) {
         q.state = 'error'; q.msg = e.cancelled ? '中止しました' : e.message.split('\n')[0];
@@ -180,6 +184,8 @@ S.views.filmroom = (() => {
     if (f === 'push' && q) push(q);
     if (f === 'drop' && q) {
       F.queue = F.queue.filter((x) => x !== q);
+      q.dropped = true;
+      if (q.state === 'preparing' && q.jobId) api.cancelJob(q.jobId); // 書き出しを止める（終わっていたら、できたファイルを消す）
       if (q.files.length) api.shareRemove(q.files.map((x) => x.path));
       renderQueue();
     }

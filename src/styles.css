@@ -536,3 +536,132 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 /* 状態のバッジは文字の長さに合わせて横に伸ばす（1文字ずつ折り返さない） */
 .bdg { white-space: nowrap; }
 .gtr .gst .bdg { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* 分析: トリミング（試合映像の表示しない部分） */
+#anCuts .ph { margin-bottom: 0; }
+#anCuts .cuth { cursor: pointer; }
+#anCuts > p { margin: 6px 0 0; }
+.cutbody { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.cutbody p { margin: 0; }
+.cutbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.cutlist { display: flex; flex-direction: column; gap: 4px; }
+.cutrow { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; background: var(--soft); }
+.btn.xs { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
+
+/* 記録の状態（保存できない・他の人の記録が消えた など） */
+#healthBar { display: flex; flex-direction: column; }
+#healthBar .hb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; font-size: 12.5px; line-height: 1.6; border-bottom: 1px solid var(--line); background: var(--panel2); }
+#healthBar .hb.err { background: rgba(200, 16, 46, .16); }
+#healthBar .hb.warn { background: rgba(242, 200, 17, .12); }
+#healthBar .hb-t { flex: 1 1 420px; }
+#healthBar .hb-b { display: flex; gap: 6px; flex: none; }
+
+/* 変更の記録（管理者） */
+.aud-h { margin: 12px 0 6px; font-size: 13px; }
+.aud-h small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.aud-h.err { color: var(--dangerfg); }
+.aud { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.aud-r { display: grid; grid-template-columns: 96px 110px 1fr; gap: 8px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid var(--line); align-items: baseline; }
+.aud-r:last-child { border-bottom: 0; }
+.aud-r b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aud-bad { color: var(--dangerfg); font-style: normal; font-weight: 700; }
+
+/* キーボードで選んでいる場所を見えるように（P6-2）。マウスで押したときは出さない */
+button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, input[type=color]:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px; box-shadow: 0 0 0 4px rgba(242, 200, 17, .25);
+}
+.inp:focus-visible, .sel:focus-visible, .fld input:focus-visible, .fld select:focus-visible, .fld textarea:focus-visible, select:focus-visible {
+  border-color: var(--gold); box-shadow: 0 0 0 3px rgba(242, 200, 17, .25);
+}
+.kval { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; white-space: nowrap; }
+.kval .num { width: 64px; }
+.lbl kbd.clash { background: rgba(200, 16, 46, .35); color: #fff; text-decoration: line-through; }
+.toast-act { margin-left: 10px; background: transparent; border: 1px solid currentColor; color: inherit; border-radius: 6px; padding: 2px 8px; font-weight: 700; pointer-events: auto; }
+
+/* 映像の読み込み中の表示 */
+.vload { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .55); z-index: 3; pointer-events: none; }
+.vload.hidden { display: none; }
+.vload-in { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: #fff; padding: 18px 24px; border-radius: 14px; background: rgba(14, 19, 32, .82); backdrop-filter: blur(6px); max-width: 420px; line-height: 1.6; pointer-events: auto; }
+.vload-in small { color: #C9D2E6; }
+.vload .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .2); border-top-color: var(--gold); animation: vspin .9s linear infinite; }
+@keyframes vspin { to { transform: rotate(360deg); } }
+.dlbox { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); } .dlbox p { margin: 4px 0 8px; line-height: 1.7; }
+
+/* =====================================================================
+ * デザイン（v1.7）: すっきり・かっこよく・押しやすく
+ *  - 文字: Mac の SF Pro（英数）＋ヒラギノ角ゴ（日本語）。日本語は詰め気味（palt）、数字は桁をそろえる
+ *  - 色: 深い紺の黒を地に、慶應の紺と金をアクセントに
+ *  - 角を少し丸く、影は薄く。押したときの手応えを小さく付ける
+ * ===================================================================== */
+:root {
+  --bg: #0A0E18; --bg2: #0E1422; --panel: #121A2B; --panel2: #18223A;
+  --line: #222C44; --line2: #33436E;
+  --navy: #1B4F94; --navy2: #2C66B8;
+  --hdr: rgba(9, 13, 23, .82);
+  --r: 14px;
+  --shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 8px 24px rgba(0, 0, 0, .28);
+  --accent: linear-gradient(135deg, #2C66B8 0%, #1B4F94 55%, #163E78 100%);
+}
+:root[data-theme="light"] {
+  --bg: #F4F6FA; --panel: #FFFFFF; --hdr: rgba(255, 255, 255, .85);
+  --shadow: 0 1px 2px rgba(20, 40, 80, .06), 0 6px 20px rgba(20, 40, 80, .06);
+}
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  font-feature-settings: "palt" 1; letter-spacing: .01em;
+}
+.mono, kbd, .kcap, .kfix, #anTime { font-variant-numeric: tabular-nums; }
+#anTime, .tc, .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+
+/* ヘッダー: すりガラス */
+.hdr { height: 54px; background: var(--hdr); backdrop-filter: saturate(160%) blur(18px); -webkit-backdrop-filter: saturate(160%) blur(18px); border-bottom-color: var(--line); }
+.brand { font: 800 15px/1 "SF Pro Display", -apple-system, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.brand span { font-weight: 600; font-style: italic; letter-spacing: .04em; background: linear-gradient(90deg, #F7D64A, #E8B70C); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tabs { gap: 4px; padding: 3px; border-radius: 999px; background: var(--soft); }
+.tabs button { padding: 7px 16px; font-weight: 700; letter-spacing: .02em; transition: background .15s, color .15s; }
+.tabs button.on { background: var(--accent); color: #fff; box-shadow: 0 2px 10px rgba(28, 80, 150, .45); }
+
+/* パネル・カード */
+.panel { border-radius: var(--r); box-shadow: var(--shadow); padding: 12px 14px; }
+.ph { font-size: 13.5px; letter-spacing: .02em; }
+.tl-wrap, .vwrap { border-radius: 14px; }
+.vwrap { box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+
+/* ボタン */
+.btn { border-radius: 10px; padding: 8px 15px; background: var(--accent); box-shadow: 0 1px 0 rgba(255, 255, 255, .12) inset, 0 2px 8px rgba(20, 60, 120, .25); transition: transform .08s, filter .15s, box-shadow .15s; }
+.btn:hover:not(:disabled) { background: var(--accent); filter: brightness(1.12); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn.sec { background: var(--panel2); box-shadow: none; }
+.btn.sec:hover:not(:disabled) { background: var(--hover); filter: none; }
+.btn.danger { background: rgba(200, 16, 46, .16); box-shadow: none; }
+.btn.sm { border-radius: 8px; }
+.seg { border-radius: 10px; padding: 3px; }
+.seg button { border-radius: 7px; transition: background .15s, color .15s; }
+.seg button.on { background: var(--accent); }
+
+/* 入力欄 */
+.inp, .sel, .fld input, .fld select, .fld textarea { border-radius: 9px; transition: border-color .15s, box-shadow .15s; }
+.inp:focus, .sel:focus, .fld input:focus, .fld select:focus, .fld textarea:focus { border-color: var(--navy2); box-shadow: 0 0 0 3px rgba(44, 102, 184, .25); }
+
+/* 分析: タグ（コード）・ラベルのボタン */
+.code { border-radius: 10px; border-left-width: 4px; background: linear-gradient(180deg, var(--card2), var(--panel)); transition: transform .08s, background .15s, box-shadow .15s; }
+.code:hover { box-shadow: 0 0 0 1px var(--c) inset; }
+.code .cn { font-size: 12.5px; letter-spacing: .01em; }
+.code.rec { box-shadow: 0 0 0 2px #fff inset, 0 0 18px var(--c); }
+.lbl { padding: 4px 11px; transition: background .15s, border-color .15s; }
+.lbl.on { box-shadow: 0 0 10px color-mix(in srgb, var(--c) 45%, transparent); }
+
+/* モーダル・お知らせ */
+.dlg { border-radius: 16px; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+.toast { border-radius: 12px; backdrop-filter: blur(10px); }
+
+/* スクロールバーを細く */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--soft3); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--line2); }
+::-webkit-scrollbar-track { background: transparent; }
+.mhint { font-weight: 700; color: var(--goldt); background: var(--soft); border-radius: 999px; padding: 1px 8px; margin-right: 6px; white-space: nowrap; }
+.tr-video { flex: none; aspect-ratio: 16/9; min-height: 0; margin: 6px 0 8px; } .tr-ctl { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; } .tr-bar { flex: 1; accent-color: var(--gold); background-repeat: no-repeat; border-radius: 6px; height: 14px; } .tr-time { min-width: 120px; text-align: right; }
+.tr-bar { -webkit-appearance: none; appearance: none; height: 10px; border-radius: 6px; background-color: var(--soft3); cursor: pointer; }
+.tr-bar::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }

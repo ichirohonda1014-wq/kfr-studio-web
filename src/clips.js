@@ -289,7 +289,7 @@ S.views.clips = (() => {
       </div>
       <div class="row2">
         <label class="fld"><span>期</span><select name="period">${keepOpt(cur.period)}${['', '1Q', '2Q', '3Q', '4Q', 'OT'].map((p) => `<option value="${p}"${cur.period === p ? ' selected' : ''}>${p || 'なし'}</option>`).join('')}</select></label>
-        <label class="fld"><span>公開範囲</span><select name="visibility" ${mine ? '' : 'disabled title="公開範囲は作った人だけが変えられます"'}>${keepOpt(cur.visibility)}${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${cur.visibility === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
+        <label class="fld" title="${esc(visHelp('private'))}"><span>公開範囲</span><select name="visibility" ${mine ? '' : 'disabled title="公開範囲は作った人だけが変えられます"'}>${keepOpt(cur.visibility)}${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${cur.visibility === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
       </div>
       ${create ? `<div class="row2">
         <label class="fld"><span>対戦相手（任意）</span><input type="text" name="opponent" placeholder="例：明治大学"></label>
@@ -404,7 +404,7 @@ S.views.clips = (() => {
     return labelPicker(anchor, selIds());
   }
   async function act(a, btn) {
-    const ids = selIds();
+    let ids = selIds();
     if (a === 'all') { C.sel = new Set(C.visible); return render(); }
     if (a === 'none') { C.sel.clear(); return render(); }
     if (a === 'play') return playQueue(ids, 0);
@@ -419,7 +419,8 @@ S.views.clips = (() => {
       const v = await popMenu(btn, [{ head: `${mine.length}本の公開範囲` }, { label: '全員に公開', value: 'all' }, { label: '🔒 自分だけ（他のメンバーには表示しない）', value: 'private' }]);
       if (!v) return;
       put('clips', mine.map((id) => ({ id, visibility: v })));
-      toast(`${mine.length}本を「${VIS[v]}」にしました${mine.length < ids.length ? `（他の人が作った${ids.length - mine.length}本はそのまま）` : ''}`);
+      visToast(v, `${mine.length}本を`);
+      if (mine.length < ids.length) toast(`他の人が作った${ids.length - mine.length}本はそのままです`);
       return;
     }
     if (a === 'share') return shareClips(ids);
@@ -434,9 +435,11 @@ S.views.clips = (() => {
       } catch (e) { jobError(e); }
     }
     if (a === 'del') {
+      ids = deletable('clips', ids);
+      if (!ids.length) return;
       const inPl = S.db.playlists.filter((p) => (p.items || []).some((id) => C.sel.has(id))).length;
       if (!(await confirmBox(`${ids.length}本のクリップを削除しますか？`, `${inPl ? `${inPl}件のプレイリストからも外れます。` : ''}試合映像そのものは消えません。`))) return;
-      C.sel.clear();
+      for (const id of ids) C.sel.delete(id);
       const gids = ids.map((id) => (get('clips', id) || {}).gameId);
       del('clips', ids);
       cleanupSingles(gids);
@@ -498,7 +501,7 @@ S.views.clips = (() => {
     if (c === 'Meta+a') { e.preventDefault(); C.sel = new Set(C.visible); render(); return; }
     if (c === 'Meta+e') { e.preventDefault(); if (C.sel.size) labelPicker($('[data-a=label]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
     if (c === 'Meta+Alt+v') { e.preventDefault(); if (C.sel.size) addToPlaylistMenu($('[data-a=pl]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
-    if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; }
+    if ((c === 'Tab' || c === 'Shift+Tab') && C.queue.length) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 続けて再生していないときは、ふつうの Tab
     if (c === 'Enter') { e.preventDefault(); if (C.sel.size) playQueue(selIds(), 0); return; }
     if (c === 'Escape') { C.sel.clear(); render(); return; }
     if (c === 'Delete' || c === 'Backspace') { if (C.sel.size) { e.preventDefault(); act('del'); } return; }

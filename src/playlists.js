@@ -20,7 +20,14 @@ S.views.playlists = (() => {
     el.addEventListener('change', (e) => {
       if (e.target.id === 'plName') { const v = e.target.value.trim(); if (v) put('playlists', { id: L.cur, name: v, updatedAt: Date.now() }); }
       if (e.target.id === 'plOwner') { L.owner = e.target.value; render(); }
-      if (e.target.id === 'plVis') { put('playlists', { id: L.cur, visibility: e.target.value, updatedAt: Date.now() }); toast(`「${VIS[e.target.value]}」にしました`); }
+      if (e.target.id === 'plVis') {
+        const pl = get('playlists', L.cur); const v = e.target.value;
+        put('playlists', { id: L.cur, visibility: v, updatedAt: Date.now() });
+        const priv = v === 'all' && pl ? (pl.items || []).filter((id) => isPrivate(get('clips', id))).length : 0;
+        visToast(v, 'プレイリストを');
+        if (priv) toast(`中の「自分だけ」のクリップ ${priv}本は、他のメンバーには表示されません`, '', 7000);
+        e.target.title = visHelp(v);
+      }
     });
     // 並べ替え（ドラッグ＆ドロップ）
     el.addEventListener('dragstart', (e) => { const r = e.target.closest('[data-pi]'); if (r) { L.dragId = r.dataset.pi; e.dataTransfer.effectAllowed = 'move'; r.classList.add('dragging'); } });
@@ -91,8 +98,9 @@ S.views.playlists = (() => {
     }
     const nm = $('#plName'); if (document.activeElement !== nm) nm.value = pl.name;
     const mine = pl.createdBy === S.me;
-    const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? '公開範囲' : '公開範囲は作った人だけが変えられます';
-    $('#plStat').textContent = `${items.length}本 ・ ${fmtTime(dur)}`;
+    const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? visHelp(pl.visibility || 'all') : '公開範囲は作った人だけが変えられます';
+    const hidden = (pl.items || []).length - items.length; // 「自分だけ」のクリップ（他の人のもの）や削除されたクリップ
+    $('#plStat').textContent = `${items.length}本 ・ ${fmtTime(dur)}${hidden ? ` ・ 🔒 表示できないクリップ ${hidden}本（作った人の「自分だけ」か、削除済み）` : ''}`;
     $('#plSeq').classList.toggle('grid', viewMode('playlist') === 'grid');
     syncViewToggle(main, 'playlist');
     $('#plSeq').innerHTML = items.length ? items.map((c, i) => {
@@ -153,10 +161,15 @@ S.views.playlists = (() => {
     if (plb) { if (L.cur !== plb.dataset.pl) { L.cur = plb.dataset.pl; L.qi = -1; L.playing = false; if (L.player) L.player.pause(); } render(); return; }
     const rm = t.closest('[data-rm]');
     if (rm) {
-      const pl = get('playlists', L.cur); const items = [...pl.items]; const i = +rm.dataset.rm;
-      items.splice(i, 1);
+      // 番号は「表示しているクリップ」の順番なので、クリップの ID で外す（表示できないクリップがあってもずれないように）
+      const pl = get('playlists', L.cur); const i = +rm.dataset.rm;
+      const cid = rm.closest('[data-cid]').dataset.cid;
+      const before = [...pl.items];
+      const items = before.filter((x) => x !== cid);
       if (L.qi === i) { L.playing = false; L.player.pause(); L.qi = -1; } else if (L.qi > i) L.qi--;
       put('playlists', { id: pl.id, items, updatedAt: Date.now() });
+      const c = get('clips', cid);
+      toast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, '', 6000, ['元に戻す', () => { if (get('playlists', pl.id)) { put('playlists', { id: pl.id, items: before, updatedAt: Date.now() }); toast('元に戻しました'); } }]);
       return;
     }
     const row = t.closest('.pitem'); if (row) return playAt(+row.dataset.pi);
@@ -169,6 +182,7 @@ S.views.playlists = (() => {
     if (a.dataset.a === 'export') exportPl(pl);
     if (a.dataset.a === 'share') shareClips((pl.items || []).filter((id) => get('clips', id)));
     if (a.dataset.a === 'delpl') {
+      if (!deletable('playlists', [pl.id]).length) return;
       if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません。')) { L.qi = -1; del('playlists', [pl.id]); }
     }
   }
@@ -177,7 +191,7 @@ S.views.playlists = (() => {
     if (!L.player) return;
     const c = comboOf(e);
     const toggle = () => { if (L.qi < 0) playAt(0); else L.player.toggle(); };
-    if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); playAt(c === 'Tab' ? L.qi + 1 : Math.max(0, L.qi - 1)); return; }
+    if ((c === 'Tab' || c === 'Shift+Tab') && L.qi >= 0) { e.preventDefault(); playAt(c === 'Tab' ? L.qi + 1 : Math.max(0, L.qi - 1)); return; } // 再生中でないときは、ふつうの Tab
     if ((c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') && L.qi < 0) { e.preventDefault(); playAt(0); return; }
     handlePlayerKey(e, L.player, { onToggle: toggle, keepRange: true });
   }

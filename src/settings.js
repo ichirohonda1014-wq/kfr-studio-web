@@ -153,22 +153,25 @@ S.views.settings = (() => {
         ${updatePanelHTML()}
 
         <section class="panel wide">
-          <div class="ph">キーボード操作 <small>PlayCut と同じ割り当て。キーの欄を押してから新しいキーを押すと変えられます（このPCの設定）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
+          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（このMacに保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
           <div class="kgrid">
             <div>
               <h4>映像プレイヤー</h4>
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td>再生・一時停止</td></tr>
                 <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td>微小シーク（ほぼコマ送り）</td></tr>
-                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td><td>${esc(k.label)}</td></tr>`).join('')}
+                <tr><td><span class="kfix">Tab</span> で選んだボタン</td><td><span class="kfix">Return</span> でそのボタンを押す（Space はいつでも再生・停止です）</td></tr>
+                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.label)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.label)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
+                  <td><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍速` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label>
+                  <small class="muted">${k.speed ? `短く押すと${k.speed}秒とび、押し続けると${k.speed < 1 ? 'ゆっくり（スロー）' : 'その速さで'}進み・戻ります` : '押すたびにとびます'}</small></td></tr>`).join('')}
               </table>
-              <p class="muted small">「押し続けで早送り」は、短く押すと数秒（3・6・10秒）とび、押し続けるとその速さで進み（戻り）ます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
+              <p class="muted small">「倍速」の操作は、短く押すとその数字の秒数だけとび、押し続けるとその速さで進み（戻り）ます。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
             </div>
             <div>
               <h4>タイムライン（分析タブ）</h4>
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">⌘E</span></td><td>選択中クリップのラベル編集を開く</td></tr>
-                <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ</td></tr>
+                <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ（クリップを選んでいるとき。選んでいないときは、ボタンの間を移ります。Esc で選択を外せます）</td></tr>
                 <tr><td><span class="kfix">⌘A</span></td><td>全クリップを選択</td></tr>
                 <tr><td><span class="kfix">⌘⌥V</span></td><td>選択クリップをプレイリストへ送る</td></tr>
                 <tr><td><span class="kfix">Return</span></td><td>選択中レーンのレーン編集を開く（IN・OUT を決めているときはクリップを作る）</td></tr>
@@ -178,6 +181,11 @@ S.views.settings = (() => {
                 <tr><td><span class="kfix">I</span> / <span class="kfix">O</span> ・ <span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>IN点 / OUT点 ・ 選択中クリップの開始 / 終了を現在位置に</td></tr>
                 <tr><td><span class="kfix">⌘Z</span> ・ <span class="kfix">Esc</span></td><td>元に戻す ・ 選択解除</td></tr>
                 <tr><td><span class="kfix">1</span> / <span class="kfix">2</span></td><td>フィルムスタディのチームA / B</td></tr>
+                <tr><td><span class="kfix">J</span> / <span class="kfix">K</span> / <span class="kfix">L</span></td><td>遅くする / 止める / 速くする（止まっているときの L は再生）</td></tr>
+                <tr><td><span class="kfix">P</span></td><td>選択中のクリップを最初から再生</td></tr>
+                <tr><td>コードのキー</td><td>コードボタンを押すのと同じ（キーはコードリストの表で決める）</td></tr>
+                <tr><td>ラベルのキー</td><td>選択中（記録中）のクリップにラベルを付ける・外す（キーはラベルの欄で決める）</td></tr>
+                <tr><td colspan="2" class="muted small">キーが重なったときは「映像の操作 → コード → ラベル」の順に優先します。J/K/L・I/O・P にコードやラベルを割り当てると、そちらが優先されます。重なっているキーには「!」が付きます。</td></tr>
               </table>
             </div>
           </div>
@@ -204,6 +212,18 @@ S.views.settings = (() => {
     const km = { ...(S.db.settings.keymap || {}) };
     km[id] = { ...(km[id] || {}), [side]: combo };
     setSetting({ keymap: km });
+  }
+  /** 速さ・秒数を変える（自分だけの設定） */
+  function saveKeyValue(inp) {
+    const [id, what] = inp.dataset.kval.split(':');
+    const [lo, hi] = what === 'speed' ? SPEED_RANGE : SEC_RANGE;
+    const v = Math.round(clamp(parseFloat(inp.value) || 0, lo, hi) * 10) / 10;
+    if (!(parseFloat(inp.value) > 0)) { toast('0より大きい数を入れてください', 'err'); return render(); }
+    const km = { ...(S.db.settings.keymap || {}) };
+    km[id] = { ...(km[id] || {}), [what]: v };
+    setSetting({ keymap: km });
+    toast(what === 'speed' ? `${v}倍速にしました` : `${v}秒にしました`);
+    render();
   }
   function recordKey(btn) {
     const [id, side] = btn.dataset.krec.split(':');
@@ -296,7 +316,6 @@ S.views.settings = (() => {
   }
 
   // ---------------------------------------------------------------- コードリスト
-  const MODE_IN = { window: 'window', '前後': 'window', '押した位置の前後': 'window', toggle: 'toggle', '開始終了': 'toggle', '開始/終了': 'toggle', '開始/終了を押す': 'toggle' };
   const MODE_OUT = { window: '前後', toggle: '開始/終了' };
   const HEADER = ['名前', 'キー', '作り方', '前(秒)', '後(秒)', '色'];
 
@@ -305,24 +324,12 @@ S.views.settings = (() => {
       .map((r) => r.join('\t')).join('\n');
   }
 
-  /** 貼り付けた表（タブ区切り・カンマ区切り・名前だけでも可）を読む */
+  /** 貼り付けた表を読む（src/codetable.js）。読めない値・重なるキーは problems に入る */
   function parseTSV(text) {
-    const rows = [];
-    for (const raw of String(text || '').split(/\r?\n/)) {
-      if (!raw.trim()) continue;
-      const cells = (raw.includes('\t') ? raw.split('\t') : raw.split(/[,，]/)).map((x) => x.trim());
-      if (cells[0] === '名前') continue;
-      const [name, key = '', how = '', pre = '', post = '', color = ''] = cells;
-      if (!name) continue;
-      const k = String(key).toLowerCase().slice(0, 1);
-      const mode = MODE_IN[how] || 'window';
-      rows.push({
-        name: name.slice(0, 40), key: /^[a-z0-9]$/.test(k) ? k : '', mode,
-        pre: pre === '' || isNaN(+pre) ? 5 : clamp(+pre, 0, 120), post: post === '' || isNaN(+post) ? 3 : clamp(+post, 0, 120),
-        color: /^#[0-9a-f]{6}$/i.test(color) ? color : '',
-      });
-    }
-    return rows;
+    const reservedKeys = {};
+    for (const a of keymap()) for (const c of [a.back, a.fwd]) if (c && !c.includes('+')) reservedKeys[c] = `映像の操作「${a.label}」に使われているので、押してもこのコードになりません`;
+    for (const l of S.db.labels) if (l.key && !reservedKeys[l.key.toLowerCase()]) reservedKeys[l.key.toLowerCase()] = `ラベル「${l.name}」と重なっています（押すとコードが優先され、ラベルはキーで付けられなくなります）`;
+    return KFRCodeTable.parseCodeTable(text, { reservedKeys });
   }
 
   async function bulkEdit(lid, text) {
@@ -340,7 +347,15 @@ S.views.settings = (() => {
   }
 
   async function applyBulk(lid, text) {
-    const rows = parseTSV(text);
+    const { rows, problems } = parseTSV(text);
+    if (problems.length) {
+      // 黙って置き換えずに、何をどうするかを見せて選んでもらう
+      const r = await modal('表に直したほうがよいところがあります', `
+        <p class="muted small">このまま保存すると、下のように読み替えて保存します。</p>
+        <div class="aud">${problems.map((x) => `<div class="aud-r" style="grid-template-columns:64px 1fr"><span class="mono">${x.line}行目</span><span>${esc(x.what)}</span></div>`).join('')}</div>`,
+      [['back', '戻って直す', 'sec'], ['ok', 'このまま保存', '']], { width: 640 });
+      if (r.act === 'back' || r.act === 'cancel') return bulkEdit(lid, text);
+    }
     const cur = listCodes(lid);
     const left = [...cur];
     const updates = rows.map((row, i) => {
@@ -358,7 +373,7 @@ S.views.settings = (() => {
       del('codes', left.map((x) => x.id));
     }
     if (updates.length) put('codes', updates);
-    toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています）` : ''}`, dup.length ? 'err' : '', 5000);
+    toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています。押すと上の行のコードになります）` : ''}`, dup.length ? 'err' : '', 5000);
     render();
   }
 
@@ -426,6 +441,7 @@ S.views.settings = (() => {
           ? `<select class="sel sm" data-mrole>${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
           : `<span class="bdg sub">${ROLE[roleOf(p.email)]}</span>`}
       </div>`).join('')}</div>
+      ${admin ? `<div class="addrow"><button class="btn sm sec" data-acct="audit" title="誰が・いつ・何を変えたか（権限がなくて無視した変更も）">変更の記録を見る</button></div>` : ''}
       ${admin ? `<div class="addrow"><input type="text" class="inp" id="mEmail" placeholder="メールアドレス（先に権限を決めておく）"><select class="sel sm" id="mRole"><option value="coach">コーチ</option><option value="player">選手</option><option value="admin">管理者</option></select><button class="btn sm sec" data-acct="addMember">追加</button></div>` : ''}
       <p class="muted small">メンバーになるには、Google ドライブでチームのフォルダを共有（編集者）してもらい、このアプリでそのフォルダを選びます。権限を決めていない人は「選手」です。外すときは Google ドライブで共有を解除してください。</p>`;
   }
@@ -455,7 +471,7 @@ S.views.settings = (() => {
     const lid = curList();
     if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true });
     const cs = listCodes(lid);
-    put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'window', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 });
+    put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'toggle', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 }); // 新しいタグは「押して開始・もう一度押して終了」
     render(); $('#newCode').focus();
   }
   function addLabel(gid) {
@@ -507,6 +523,7 @@ S.views.settings = (() => {
 
   el.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.dataset.kval) return saveKeyValue(t);
     if (t.dataset.lsdef) {
       const m = t.dataset.lsdef;
       if (!t.checked) { t.checked = true; return toast('別のラベルセットで「既定」にすると切り替わります'); }
@@ -526,8 +543,14 @@ S.views.settings = (() => {
     }
     if (t.hasAttribute('data-mrole')) {
       const em = t.closest('[data-member]').dataset.member;
-      put('members', { id: em, role: t.value });
-      toast(`${ROLE[t.value]}に変更しました`);
+      const before = (get('members', em) || {}).role || 'player';
+      const role = t.value;
+      const what = { admin: 'メンバーの権限・トリミングの設定など、すべての操作ができるようになります', coach: 'コード・ラベル・FILM ROOM を編集でき、他の人のクリップも削除できるようになります', player: 'コード・ラベル・FILM ROOM の編集や、他の人のクリップの削除ができなくなります' }[role];
+      confirmBox(`${userName(em) || em} さんを「${ROLE[role]}」にしますか？`, `${what}。すぐにチーム全員の画面に反映されます（変更の記録に残ります）。`, `${ROLE[role]}にする`, role === 'admin' ? 'danger' : '').then((ok) => {
+        if (!ok) { t.value = before; return; }
+        put('members', { id: em, role });
+        toast(`${userName(em) || em} さんを${ROLE[role]}にしました`);
+      });
       return;
     }
     if (t.dataset.set) {
@@ -567,6 +590,7 @@ S.views.settings = (() => {
         const n = $('#stName').value.trim(); if (!n) return toast('名前を入力してください');
         return api.teamName(n).then(() => { S.myName = n; S.users[S.me] = n; renderAccount(); toast('名前を変更しました'); });
       }
+      if (a === 'audit') return openAuditLog();
       if (a === 'addMember') {
         const em = $('#mEmail').value.trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('メールアドレスを確認してください');

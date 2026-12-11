@@ -11,7 +11,8 @@ S.views.library = (() => {
   const pendingThumb = {};
 
   /** 実際に読み込んでみて、このアプリで再生できるか判定 */
-  function checkPlayable(file) {
+  /** このPCでそのまま再生できるか。30秒で分からなければ、映像の形式（H.264 なら再生できる）で決める */
+  function checkPlayable(file, vcodec = '') {
     return new Promise((resolve) => {
       const v = document.createElement('video');
       v.muted = true; v.preload = 'auto';
@@ -19,7 +20,7 @@ S.views.library = (() => {
       const fin = (ok) => { if (settled) return; settled = true; v.removeAttribute('src'); v.load(); resolve(ok); };
       v.addEventListener('loadeddata', () => fin(v.videoWidth > 0));
       v.addEventListener('error', () => fin(false));
-      setTimeout(() => fin(true), 30000); // クラウドからの取得待ちなどで遅いときは再生可能扱い
+      setTimeout(() => fin(/^(h264|avc)/i.test(vcodec || '')), 30000); // クラウドからの取得待ちなどで遅いとき。H.264 以外は変換する側に倒す
       v.src = fileUrl(file);
     });
   }
@@ -32,6 +33,8 @@ S.views.library = (() => {
     for (const e of r.errors) toast(`${e.file}: ${e.error}`, 'err', 6000);
     // 2本以上を一緒に選んだときは、1つの試合につなげるか聞く
     if (r.added.length > 1) {
+      const dups = r.added.filter((it) => (it.duplicateOf && game(it.duplicateOf)) || sameGame(it));
+      if (dups.length && !(await confirmBox('すでにチームにある映像が含まれています', `${dups.map((it) => it.title).join('、')} は、すでに追加されている映像と同じようです。このまま進めると、同じ映像が二重に入ります。`, 'このまま進める', ''))) return;
       const ch = await joinDialog(r.added);
       if (!ch) return;
       if (ch.join) { await addJoined(ch.items, ch.title); render(); return; }
@@ -40,11 +43,17 @@ S.views.library = (() => {
     for (const it of r.added) {
       if (it.duplicateOf && game(it.duplicateOf)) { toast(`${it.title} はすでに追加されています`); continue; }
       // 同じ映像がすでにチームにある（他の人が追加した）なら、このPCの元ファイルとして結び付けるだけ
-      const same = realGames().find((g) => g.originalSize === it.info.size && Math.abs((g.duration || 0) - it.info.duration) < 1);
+      const same = sameGame(it);
       if (same) {
-        setLocal(same.id, await api.linkGameFile(same.id, it.file));
-        toast(`「${same.title}」はすでにチームにあります。このPCの元ファイルで再生するようにしました。`, '', 6000);
-        continue;
+        const r2 = await modal('同じ試合の映像のようです', `<p>「${esc(it.title)}」は、チームにある「<b>${esc(same.title)}</b>」（${esc(same.date || '')}）と大きさ・長さが同じです。</p>
+          <p class="muted small">同じ試合なら、このPCではこのファイルで再生するように結び付けます（チームの記録は増えません）。別の試合なら、新しく追加します。</p>`,
+        [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', 'sec'], ['link', '同じ試合として結び付ける', '']]);
+        if (r2.act === 'link') {
+          setLocal(same.id, await api.linkGameFile(same.id, it.file));
+          toast(`「${same.title}」を、このPCの元ファイルで再生するようにしました。`, '', 6000);
+          continue;
+        }
+        if (r2.act !== 'new') continue;
       }
       await addGame(it);
       n++;
@@ -54,10 +63,13 @@ S.views.library = (() => {
     render();
   }
 
+  /** 大きさ（バイト）が同じで長さの差が1秒未満の、チームにある試合 */
+  function sameGame(it) { return realGames().find((g) => g.originalSize === it.info.size && Math.abs((g.duration || 0) - it.info.duration) < 1) || null; }
+
   async function addGame(it) {
     const id = rid();
     setLocal(id, await api.linkGameFile(id, it.file));
-    const playable = await checkPlayable(it.file);
+    const playable = await checkPlayable(it.file, it.info.vcodec);
     setLocal(id, { ...S.local.games[id], playable });
     if (it.thumb) pendingThumb[id] = it.thumb;
     put('games', {
@@ -350,9 +362,34 @@ S.views.library = (() => {
       </div>
       <label class="fld"><span>FILM ROOM のシリーズ名（共有時に自動で選択）</span><input type="text" name="series" value="${esc(g.series || '')}" placeholder="例：2026 春季リーグ"></label>
       <label class="fld"><span>メモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
-      <p class="muted small">${L.file ? `このPCの元ファイル: ${esc(L.file)}` : 'このPCには元ファイルがありません（チームのフォルダから再生します）'}</p>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
+      ${window.KFR_WEB ? '' : `<div class="dlbox">
+        <b>映像をこのMacに保存</b>
+        <p class="muted small">${L.savedFrom && L.fileOk
+          ? `このMacに保存してあります（${esc(shortPath(L.file))}）。読み込みを待たずに再生できます。`
+          : L.file && L.fileOk ? `このMacの元ファイルで再生しています（${esc(shortPath(L.file))}）。読み込みの待ちはありません。`
+          : 'いまは Google ドライブから少しずつ取り寄せて再生しています。<b>このMacに保存すると、読み込みの待ち時間がなくなります</b>（このMacの容量を使います）。'}</p>
+        <div class="addrow">${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">このMacから消す</button>'
+          : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">このMacに保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
+      </div>`}`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
+    if (r.act === 'save') return saveLocal(g);
+    if (r.act === 'unsave') return unsaveLocal(g);
     if (r.act !== 'ok') return;
     put('games', { id: g.id, title: r.vals.title.trim() || g.title, date: r.vals.date, opponent: r.vals.opponent.trim(), series: r.vals.series.trim(), memo: r.vals.memo });
+  }
+
+  /** 試合映像をこのMacに保存（読み込みの待ちをなくす） */
+  async function saveLocal(g) {
+    try {
+      toast(`「${g.title}」をこのMacに保存しています。上の進み具合で確かめられます`);
+      const v = await api.saveGameLocal({ id: g.id, rel: g.video.rel, title: g.title, jobId: startJob('このMacに保存') });
+      setLocal(g.id, v);
+      toast(`「${g.title}」をこのMacに保存しました。これからは待たずに再生できます`, '', 6000);
+      render();
+    } catch (e) { jobError(e); }
+  }
+  async function unsaveLocal(g) {
+    if (!(await confirmBox(`「${g.title}」をこのMacから消しますか？`, 'このMacに保存した映像だけを消します。チームのフォルダの映像はそのままで、これからは Google ドライブから取り寄せて再生します。', 'このMacから消す'))) return;
+    try { setLocal(g.id, await api.removeGameLocal(g.id)); toast('このMacから消しました'); render(); } catch (e) { toast(e.message, 'err', 6000); }
   }
 
   const canRemove = (g) => isCoach() || g.uploadedBy === S.me;
@@ -362,6 +399,11 @@ S.views.library = (() => {
     const L = S.local.games[g.id] || {};
     const v = g.video || {};
     const items = [];
+    // 分析のモードとトリミングは、ここからだけ変える（分析タブには出さない）
+    const cn = gameCuts(g).length;
+    items.push({ label: `分析の設定（モード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
+    if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
+    items.push({ sep: true });
     if (v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
     if (L.fileOk) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
@@ -369,6 +411,8 @@ S.views.library = (() => {
     if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
+    if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
+    if (a === 'trim') { await openTrimEditor(g.id); render(); return; }
     if (a === 'revealTeam') api.reveal(teamPath(v.rel));
     if (a === 'syncInfo') {
       const st = S.sync[v.rel] || {};

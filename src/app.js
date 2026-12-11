@@ -58,8 +58,15 @@ function boot(data) {
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || e.isComposing) return;            // モーダル表示中・日本語変換中
     if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
-    // ボタンにフォーカスが残っていても Space/Enter をショートカットとして扱う
-    if ((e.key === ' ' || e.key === 'Enter') && document.activeElement && document.activeElement.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.blur(); }
+    // Space は、どこを選んでいても「再生・停止」だけに使う（選んだボタンをもう一度押さない。利用者の指定）。
+    // Tab で選んだボタンは Return で押せる。マウスで押した後にフォーカスが残っているだけなら、Return もショートカット
+    const ae = document.activeElement;
+    const onCtl = ae && ae !== document.body && ae.matches && ae.matches('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
+    const kbd = onCtl && ae.matches(':focus-visible');
+    if (e.key === ' ' && onCtl) { e.preventDefault(); ae.blur(); }
+    else if (kbd && (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey && !e.altKey && !e.ctrlKey))) return;
+    if (onCtl && !kbd && e.key === 'Enter') { e.preventDefault(); ae.blur(); }
+    if (onCtl && !kbd && e.key === 'Tab') ae.blur();
     const v = S.views[S.tab];
     if (v && v.onKey) v.onKey(e);
   });

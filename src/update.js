@@ -24,6 +24,7 @@ function updateState(patch) {
 function updateBannerHTML() {
   const u = S.update;
   if (u.state !== 'available' && u.state !== 'downloading' && u.state !== 'installing') return '';
+  if (u.state === 'available' && u.dismissed && u.dismissed === u.latest) return ''; // 「あとで」を押した版はお知らせを出さない（設定には出す）
   const bar = (u.state === 'downloading' || u.state === 'installing')
     ? `<div class="upd-bar"><div class="job-bar"><i id="updBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updBarText" class="small">${esc(updateProgressText())}</span></div>`
     : '';
@@ -159,7 +160,7 @@ async function installUpdateNow() {
 async function dismissUpdateNow() {
   const v = S.update.latest;
   if (v) { try { await api.dismissUpdate(v); } catch (_) {} }
-  updateState({ state: 'uptodate', latest: '', notes: '', manifest: null });
+  updateState({ dismissed: v }); // 設定タブには「新しい版があります」と出し続ける（以前は「最新」と出ていた）
   if (S.tab === 'settings' && S.views.settings) S.views.settings.show();
 }
 

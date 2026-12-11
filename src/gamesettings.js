@@ -1,0 +1,194 @@
+'use strict';
+/*
+ * 試合ごとの「分析の設定」と「トリミング」の画面。
+ * 試合映像タブの各試合の「…」メニューからだけ開く（分析タブには出さない。利用者の指定）。
+ */
+
+/** フィルムスタディのチームボタンの作り方（試合に保存。なければこのPCの以前の設定、なければ「開始/終了」） */
+function studyHowOf(g, side) {
+  const p = gamePref(g.id);
+  return { how: g['studyHow' + side] || p.studyHow || 'toggle', pre: g['studyPre' + side] ?? p.studyPre ?? 8, post: g['studyPost' + side] ?? p.studyPost ?? 4 };
+}
+
+// ---------------------------------------------------------------- 分析の設定（モード・チーム・コードリスト・ラベルセット）
+async function openGameSettings(gid) {
+  const html = () => {
+    const g = game(gid); if (!g) return '<p class="muted">この試合は削除されました。</p>';
+    const m = gameMode(g);
+    const t = studyTeams(g);
+    const teamSel = (which, label, color) => {
+      const id = g[which + 'Id'] || '';
+      const legacy = !id && g[which] ? g[which] : '';
+      return `<label class="fld"><span>${color ? `<i class="dot" style="background:${color}"></i> ` : ''}${label}</span>
+        <select data-gs-team="${which}">
+          <option value="">${legacy ? esc(legacy) + '（未登録）' : '選んでください'}</option>
+          ${teamsSorted().map((x) => `<option value="${x.id}"${x.id === id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}
+          <option value="__new">＋ 新しいチームを登録…</option>
+        </select></label>`;
+    };
+    const lists = codeLists();
+    const howRows = ['A', 'B'].map((side) => {
+      const sh = studyHowOf(g, side);
+      return `<div class="howrow"><i class="dot" style="background:${esc(sideColor(g, side))}"></i><b>${esc(t[side])}</b>
+        <select class="sel sm" data-gs-sh="how:${side}"><option value="toggle"${sh.how === 'toggle' ? ' selected' : ''}>押して開始・もう一度押して終了</option><option value="window"${sh.how === 'window' ? ' selected' : ''}>押した位置の前後</option></select>
+        ${sh.how === 'window' ? `<span>前<input type="number" class="inp num" data-gs-sh="pre:${side}" min="0" max="60" step="0.5" value="${sh.pre}">秒 後<input type="number" class="inp num" data-gs-sh="post:${side}" min="0" max="60" step="0.5" value="${sh.post}">秒</span>` : ''}</div>`;
+    }).join('');
+    return `
+      <p class="muted small" style="margin-top:0">${esc(g.date || '')} ${esc(g.title)} ・ この試合の設定です（チームで共有）。</p>
+      <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      ${m === 'scout' ? teamSel('scoutTeam', 'スカウティングするチーム') : ''}
+      ${m === 'study' ? `<div class="row2">${teamSel('teamA', 'チームA', sideColor(g, 'A'))}${teamSel('teamB', 'チームB', sideColor(g, 'B'))}</div>
+        <div class="fld"><span>チームボタンの作り方</span>${howRows}</div>` : ''}
+      ${m !== 'study' ? `<label class="fld"><span>コードリスト</span><select data-gs-g="codeListId">${lists.map((l) => `<option value="${l.id}"${l.id === gameList(g) ? ' selected' : ''}>${esc(l.name)}（${listCodes(l.id).length}）</option>`).join('')}</select></label>` : ''}
+      <label class="fld"><span>ラベルセット</span><select data-gs-g="labelSetId"><option value="">モードの既定（${esc(labelSetName(modeLabelSet(m)))}）</option>${labelSets().map((s) => `<option value="${s.id}"${s.id === g.labelSetId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      ${m !== 'own' && !S.db.teams.length ? '<p class="muted small">チームは「設定」タブの「チーム」でまとめて登録できます。</p>' : ''}`;
+  };
+  await modal('分析の設定', `<div id="gsBody">${html()}</div>`, [['close', '閉じる', '']], {
+    width: 560,
+    onOpen: (ov) => {
+      const body = ov.querySelector('#gsBody');
+      const redraw = () => { body.innerHTML = html(); };
+      body.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-gs-mode]'); if (!b) return;
+        const g = game(gid); const m = b.dataset.gsMode;
+        if (!g || gameMode(g) === m) return;
+        const patch = { id: g.id, mode: m };
+        const byName = (n) => teamsSorted().find((t) => t.name === n);
+        if (m === 'scout' && !g.scoutTeamId && byName(g.opponent)) { patch.scoutTeamId = byName(g.opponent).id; patch.scoutTeam = g.opponent; }
+        if (m === 'study' && !g.teamAId && !g.teamBId && byName(g.opponent)) { patch.teamBId = byName(g.opponent).id; patch.teamB = g.opponent; }
+        put('games', patch);
+        toast(`「${MODES[m]}」にしました`);
+        redraw();
+      });
+      body.addEventListener('change', async (e) => {
+        const el = e.target; const g = game(gid); if (!g) return;
+        if (el.dataset.gsTeam) {
+          const which = el.dataset.gsTeam; let id = el.value;
+          if (id === '__new') {
+            const name = await promptBox('チームを登録', 'チーム名（例：明治大学）', which === 'scoutTeam' || which === 'teamB' ? g.opponent || '' : '');
+            if (!name) return redraw();
+            const hit = teamsSorted().find((t) => t.name === name);
+            id = hit ? hit.id : put('teams', { name, color: TEAM_PALETTE[S.db.teams.length % TEAM_PALETTE.length], order: S.db.teams.length })[0].id;
+          }
+          const t = teamById(id);
+          const n = S.db.clips.filter((c) => c.gameId === g.id && (which === 'scoutTeam' ? c.mode === 'scout' && !c.team : c.side === (which === 'teamA' ? 'A' : 'B'))).length;
+          put('games', { id: g.id, [which + 'Id']: id || '', [which]: t ? t.name : '' });
+          if (n) toast(`この試合のクリップ ${n}本のチームを「${t ? t.name : '未設定'}」にしました`);
+          return redraw();
+        }
+        if (el.dataset.gsG) { put('games', { id: g.id, [el.dataset.gsG]: el.value.trim() }); return redraw(); }
+        if (el.dataset.gsSh) {
+          const [f, side] = el.dataset.gsSh.split(':');
+          const v = f === 'how' ? el.value : clamp(parseFloat(el.value) || 0, 0, 60);
+          put('games', { id: g.id, ['study' + f[0].toUpperCase() + f.slice(1) + side]: v });
+          return redraw();
+        }
+      });
+    },
+  });
+}
+
+// ---------------------------------------------------------------- トリミング（管理者だけ。映像を見ながら決める）
+async function openTrimEditor(gid) {
+  if (!isAdmin()) return toast('トリミングは管理者だけが決められます', 'err');
+  const g0 = game(gid); if (!g0) return;
+  const st = { start: null, show: false, P: null };
+  const now = () => (st.P ? st.P.time : 0);
+  const dur = () => { const g = game(gid) || {}; return g.duration || (st.P && st.P.duration) || 0; };
+
+  function save(list) {
+    const d = dur();
+    const xs = list.map((c) => ({ s: clamp(+c.s || 0, 0, d), e: clamp(+c.e || 0, 0, d) }))
+      .map((c) => (c.s <= c.e ? c : { s: c.e, e: c.s })).filter((c) => c.e - c.s >= 1).sort((a, b) => a.s - b.s);
+    const out = [];
+    for (const c of xs) { const last = out[out.length - 1]; if (last && c.s <= last.e + 0.5) last.e = Math.max(last.e, c.e); else out.push({ ...c }); }
+    for (const c of out) { c.s = Math.round(c.s * 10) / 10; c.e = Math.round(c.e * 10) / 10; }
+    put('games', { id: gid, cuts: out });
+  }
+
+  const listHtml = () => {
+    const cs = gameCuts(game(gid));
+    const total = cs.reduce((a, c) => a + (c.e - c.s), 0);
+    const pend = st.start !== null;
+    return `
+      <div class="cutbtns">
+        ${pend ? `<button type="button" class="btn sm" data-tr="end">ここまでトリミング（${fmtTime(st.start)}〜）</button><button type="button" class="btn sec sm" data-tr="cancel">やめる</button>`
+          : '<button type="button" class="btn sec sm" data-tr="start" title="今の位置からトリミングを始めます。終わりの位置で「ここまでトリミング」を押します">ここからトリミング</button>'}
+        <button type="button" class="btn sec sm" data-tr="head" title="映像の最初から今の位置までをトリミングします">最初〜今の位置</button>
+        <button type="button" class="btn sec sm" data-tr="tail" title="今の位置から映像の最後までをトリミングします">今の位置〜最後</button>
+      </div>
+      <div class="ph" style="margin:10px 0 4px">トリミング <small>${cs.length ? `${cs.length}か所・計 ${fmtTime(total)}` : 'まだありません'}</small></div>
+      ${cs.length ? `<div class="cutlist">${cs.map((c, i) => `<div class="cutrow">
+        <span class="mono">${fmtTime(c.s)} 〜 ${fmtTime(c.e)}</span><small class="muted">${fmtTime(c.e - c.s)}</small><div class="hspacer"></div>
+        <button type="button" class="btn sec xs" data-tr="check:${i}" title="少し前から再生して、飛ばし方を確かめます">▶ 確かめる</button>
+        <button type="button" class="btn sec xs" data-tr="del:${i}" title="このトリミングを取り消します">✕</button></div>`).join('')}</div>` : ''}
+      <label class="ck sm"><input type="checkbox" data-tr-show${st.show ? ' checked' : ''}> トリミングした部分も表示する（この画面だけ）</label>`;
+  };
+  const barCss = () => { // シークバーの背景に、トリミングした部分を灰色で描く
+    const d = dur() || 1;
+    const cs = gameCuts(game(gid));
+    const stops = cs.map((c) => `transparent ${(c.s / d) * 100}%, rgba(120,120,135,.55) ${(c.s / d) * 100}%, rgba(120,120,135,.55) ${(c.e / d) * 100}%, transparent ${(c.e / d) * 100}%`).join(', ');
+    return stops ? `linear-gradient(90deg, ${stops})` : 'none';
+  };
+
+  await modal(`トリミング: ${g0.title}`, `
+    <p class="muted small" style="margin-top:0">ハーフタイム・タイムアウト・前後の余計な部分など、チームの全員が見るときに表示しない部分（トリミング）を決めます。映像のファイルやクリップはそのままです。</p>
+    <div class="vwrap tr-video"><video preload="auto"></video><div class="vmsg hidden"></div></div>
+    <div class="tr-ctl">
+      <button type="button" class="btn sec sm" data-tr="b5" title="5秒戻る">«5</button>
+      <button type="button" class="btn sm" data-tr="play" title="再生・停止（Space）">▶ / ❚❚</button>
+      <button type="button" class="btn sec sm" data-tr="f5" title="5秒進む">5»</button>
+      <input type="range" class="tr-bar" min="0" max="1000" step="1" value="0" aria-label="再生位置">
+      <span class="mono tr-time">0:00 / 0:00</span>
+    </div>
+    <div id="trList">${listHtml()}</div>`,
+  [['close', '閉じる', '']], {
+    width: 880,
+    onOpen: (ov) => {
+      const v = ov.querySelector('video'), bar = ov.querySelector('.tr-bar'), time = ov.querySelector('.tr-time'), box = ov.querySelector('#trList');
+      const P = new Player(v, { getCuts: () => (st.show ? null : gameCuts(game(gid))), onError: (g) => { const m = ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
+      st.P = P;
+      v.addEventListener('click', () => P.toggle());
+      attachScrub(ov.querySelector('.tr-video'), { getPlayer: () => P });
+      const redraw = () => { box.innerHTML = listHtml(); bar.style.backgroundImage = barCss(); };
+      const tick = () => { const d = dur(); time.textContent = `${fmtTime(now(), true)} / ${fmtTime(d)}`; if (!st.drag && d) bar.value = Math.round((now() / d) * 1000); };
+      v.addEventListener('timeupdate', tick); v.addEventListener('seeked', tick); v.addEventListener('loadedmetadata', () => { tick(); redraw(); });
+      bar.addEventListener('pointerdown', () => { st.drag = true; });
+      addEventListener('pointerup', () => { st.drag = false; });
+      bar.addEventListener('input', () => { P.clearRange(); v.currentTime = (bar.value / 1000) * dur(); });
+      setTimeout(() => bar.blur(), 60); // 開いたときにシークバーへフォーカスが行かないように（← → は映像の操作）
+      P.load(gid, (gameCuts(game(gid))[0] || {}).s === 0 ? gameCuts(game(gid))[0].e : 0);
+      redraw();
+      const act = (a) => {
+        const cs = gameCuts(game(gid)); const t = now(); const d = dur();
+        if (a === 'play') return P.toggle();
+        if (a === 'b5') return P.skip(-5);
+        if (a === 'f5') return P.skip(5);
+        if (a === 'start') { st.start = t; return redraw(); }
+        if (a === 'cancel') { st.start = null; return redraw(); }
+        if (a === 'end') {
+          const s = st.start; st.start = null;
+          if (Math.abs(t - s) < 1) { redraw(); return toast('開始と終わりが近すぎます。再生を進めてから「ここまでトリミング」を押してください'); }
+          save([...cs, { s, e: t }]); redraw(); return toast(`${fmtTime(Math.min(s, t))}〜${fmtTime(Math.max(s, t))} をトリミングしました`);
+        }
+        if (a === 'head') { if (t < 1) return toast('再生を進めてから押してください'); save([...cs, { s: 0, e: t }]); redraw(); return toast(`最初〜${fmtTime(t)} をトリミングしました`); }
+        if (a === 'tail') { if (d - t < 1) return toast('もう少し前の位置で押してください'); save([...cs, { s: t, e: d }]); redraw(); return toast(`${fmtTime(t)}〜最後 をトリミングしました`); }
+        const [k, i] = a.split(':'); const c = cs[+i]; if (!c) return;
+        if (k === 'del') { save(cs.filter((_, j) => j !== +i)); redraw(); return toast(`${fmtTime(c.s)}〜${fmtTime(c.e)} のトリミングを取り消しました`); }
+        if (k === 'check') { st.show = false; P.clearRange(); P.seek(c.s > 3 ? c.s - 3 : c.e).then(() => P.play()); redraw(); }
+      };
+      ov.addEventListener('click', (e) => { const b = e.target.closest('[data-tr]'); if (b) { b.blur(); act(b.dataset.tr); } });
+      ov.addEventListener('change', (e) => { if (e.target.matches('[data-tr-show]')) { st.show = e.target.checked; e.target.blur(); } });
+      // Space は再生・停止だけ（ボタンを押さない）
+      const onKey = (e) => {
+        if (!ov.isConnected) { document.removeEventListener('keydown', onKey, true); P.unload(); return; }
+        if (e.key === ' ' && !typing()) { e.preventDefault(); e.stopPropagation(); P.toggle(); }
+        if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typing() && document.activeElement !== bar) { e.preventDefault(); e.stopPropagation(); P.skip(e.key === 'ArrowLeft' ? -1 : 1); }
+      };
+      document.addEventListener('keydown', onKey, true);
+      st.onKey = onKey;
+    },
+  });
+  if (st.onKey) document.removeEventListener('keydown', st.onKey, true);
+  if (st.P) st.P.unload();
+}

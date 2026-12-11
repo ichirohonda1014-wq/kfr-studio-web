@@ -150,7 +150,39 @@
     } while (pageToken);
     return out;
   }
-  const readJson = async (id) => (await req('GET', `/drive/v3/files/${id}`, { params: { ...common, alt: 'media' }, raw: true })).json();
+  const readText = async (id) => (await req('GET', `/drive/v3/files/${id}`, { params: { ...common, alt: 'media' }, raw: true })).text();
+  const readJson = async (id) => JSON.parse(await readText(id));
+  const validRec = (d) => d && typeof d === 'object' && d.rec && typeof d.rec === 'object' && !Array.isArray(d.rec);
+
+  /*
+   * 記録の控え（Mac 版の lib/team.js と同じ考え方。改善提案書 P2-1）
+   *  - 自分の記録は、Google ドライブに書く前に、この iPad（ブラウザの保存場所 IndexedDB）にも控えを書く
+   *  - 自分の記録ファイルが壊れていたら上書きせず「<名前>.broken-<日時>」として残し、控えから戻す
+   *  - 通信の失敗などで読めないときは、開かずにエラーにする（空で上書きしない）
+   *  - 控えの方が新しければ（前回 Google ドライブに保存できなかった）控えを使う
+   */
+  const BK = (() => {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('kfr-backup', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('files');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const run = async (mode, fn) => {
+      const db = await open();
+      return new Promise((res, rej) => {
+        const t = db.transaction('files', mode); const q = fn(t.objectStore('files'));
+        t.oncomplete = () => res(q ? q.result : undefined); t.onerror = () => rej(t.error);
+      });
+    };
+    return {
+      get: (k) => run('readonly', (st) => st.get(k)).catch(() => null),
+      put: (k, v) => run('readwrite', (st) => st.put(JSON.parse(JSON.stringify(v)), k)).catch((e) => console.warn('backup', e)),
+    };
+  })();
+  const mineKey = () => `${H.folderId}|mine|${H.mineName}`;
+  const stampNow = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
   /** 同じ名前が複数あるとき（Google ドライブでは起こりうる）は、いちばん新しいものを使う */
   const newest = (list) => [...list].sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
   const stamp = (f) => `${f.modifiedTime}|${f.size}|${f.md5Checksum || ''}`;
@@ -159,6 +191,14 @@
     const boundary = 'kfr' + Math.random().toString(16).slice(2);
     const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parentId], mimeType: 'application/json' })}\r\n`
       + `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}\r\n--${boundary}--`;
+    const r = await req('POST', '/drive/v3/files', { upload: true, params: { ...common, uploadType: 'multipart', fields: 'id' }, body, headers: { 'Content-Type': `multipart/related; boundary=${boundary}` } });
+    return r.id;
+  }
+  /** 壊れていた記録ファイルを、中身そのままで別の名前で残す（.json で終わらないので読まれない） */
+  async function createRaw(parentId, name, text) {
+    const boundary = 'kfr' + Math.random().toString(16).slice(2);
+    const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parentId], mimeType: 'text/plain' })}\r\n`
+      + `--${boundary}\r\nContent-Type: text/plain\r\n\r\n${text}\r\n--${boundary}--`;
     const r = await req('POST', '/drive/v3/files', { upload: true, params: { ...common, uploadType: 'multipart', fields: 'id' }, body, headers: { 'Content-Type': `multipart/related; boundary=${boundary}` } });
     return r.id;
   }
@@ -195,11 +235,32 @@
     H.mineName = `${safe(me.email)}__${machineId()}.json`;
     const list = (await children(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.'));
     const mineF = newest(list.filter((f) => f.name === H.mineName));
-    let mine = null;
-    if (mineF) { try { mine = await readJson(mineF.id); } catch (_) {} H.mineId = mineF.id; }
-    if (!mine || typeof mine.rec !== 'object') mine = { v: 1, email: me.email, name: me.name, rec: {} };
+    let mine = null, note = null;
+    if (mineF) {
+      H.mineId = mineF.id;
+      let text;
+      try { text = await readText(mineF.id); } catch (e) {
+        throw new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`);
+      }
+      try { mine = JSON.parse(text); if (!validRec(mine)) throw new Error('形が違います'); } catch (_) {
+        mine = null;
+        const moved = `${H.mineName}.broken-${stampNow()}`;
+        try { await createRaw(H.dirIds.people, moved, text); } catch (e) {
+          throw new Error(`自分の記録ファイルが壊れていて、退避もできませんでした（${e.message}）。記録は書き換えていません。`);
+        }
+        note = { kind: 'broken', moved };
+      }
+    }
+    const bk = await BK.get(mineKey());
+    const bkOk = validRec(bk) ? bk : null;
+    if (!mine && bkOk) { mine = bkOk; note = note ? { ...note, restored: true } : { kind: 'missing', restored: true }; }
+    else if (mine && bkOk && (bkOk.updatedAt || 0) > (mine.updatedAt || 0)) { mine = bkOk; note = { kind: 'newer-local', restored: true }; }
+    else if (note) note.restored = false;
+    if (!mine) mine = { v: 1, email: me.email, name: me.name, rec: {} };
     mine.email = me.email; mine.name = me.name; mine.updatedAt = Date.now();
     H.mine = mine;
+    H.health = { saveError: '', savedAt: 0, mineNote: note, missing: {}, broken: {}, clock: {} };
+    await BK.put(mineKey(), mine);
     if (H.mineId) await updateJson(H.mineId, mine); else H.mineId = await createJson(H.dirIds.people, H.mineName, mine);
 
     // 全員のファイル（同じ名前が複数あれば新しいものを使う）
@@ -219,7 +280,7 @@
     H.pollTimer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else flush(); });
     LS.set('kfr.me', me);
-    return { dir: TEAM_DIR, team: H.team, files, mine: H.mineName, me };
+    return { dir: TEAM_DIR, team: H.team, files, mine: H.mineName, me, health: JSON.parse(JSON.stringify(H.health)) };
   }
 
   let polling = false, lastScan = 0;
@@ -261,6 +322,7 @@
     H.saving = true; H.dirty = false;
     try {
       H.mine.updatedAt = Date.now();
+      await BK.put(mineKey(), H.mine); // 先にこの iPad の控えへ
       await updateJson(H.mineId, H.mine);
       emit('saving', { pending: H.dirty, savedAt: Date.now() });
     } catch (e) {
@@ -304,6 +366,10 @@
 
     teamOpen: async ({ me }) => openTeam(me),
     teamWrite: async (patches) => write(patches),
+    // 画面の上の帯（記録の状態）から呼ばれるもの。Web 版は自分の記録の控えだけ（他の人の写しはまだない）
+    teamHealth: async () => JSON.parse(JSON.stringify(H.health || {})),
+    teamFlush: async () => { H.dirty = true; await flush(); return !H.dirty; },
+    teamDismissNote: async () => { if (H.health) { H.health.mineNote = null; emit('team:health', JSON.parse(JSON.stringify(H.health))); } return true; },
     teamName: async (name) => { if (H.mine) { H.mine.name = name; const m = LS.get('kfr.me', {}); LS.set('kfr.me', { ...m, name }); schedule(); } },
     teamMeta: async (key, value) => { if (H.mine && key === 'sync' && JSON.stringify(H.mine.sync) !== JSON.stringify(value)) { H.mine.sync = value; schedule(); } },
     teamClose: async () => { await flush(); clearInterval(H.pollTimer); },
