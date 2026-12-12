@@ -355,7 +355,7 @@
 
   // ---------------------------------------------------------------- 画面に渡す（Mac 版の window.api と同じ名前）
   window.KFR_WEB = {
-    fileUrl: (p) => { const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
+    fileUrl: (p) => { if (/^webfile:/.test(p || '')) return (LOCAL[p] || {}).url || ''; const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
     signIn, flush, poll, tokenOk, needToken, startSW, authError: () => H.authError || '',
     state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
     hasConfig: () => !!localStorage.getItem('kfr.clientId') && !!localStorage.getItem('kfr.folderId'),
@@ -373,10 +373,135 @@
     },
   };
 
+
+  // ---------------------------------------------------------------- この端末のファイル（試合映像・クリップの追加。利用者の指定でウェブ版でもできるように）
+  // ブラウザでそのまま再生できる映像だけを、変換せずに Google ドライブへアップロードする。
+  // 変換が必要な映像・複数のファイルをつなげるのは Mac 版だけ（そう案内する）。
+  const LOCAL = {};   // 'webfile:<番号>' → { file, url }
+  const THUMBS = {};  // 'webthumb:<番号>' → Blob（JPEG）
+  let localSeq = 0;
+  const JOBC = {};    // 中止を押した仕事
+  function addLocal(file) { const k = `webfile:${++localSeq}`; LOCAL[k] = { file, url: URL.createObjectURL(file) }; return k; }
+  function pickFiles() {
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.multiple = true; inp.accept = 'video/*,.mp4,.mov,.m4v';
+      inp.style.display = 'none'; document.body.appendChild(inp);
+      let fin = false;
+      const end = (list) => { if (fin) return; fin = true; inp.remove(); resolve(list); };
+      inp.addEventListener('change', () => end([...inp.files].map(addLocal)), { once: true });
+      inp.addEventListener('cancel', () => end([]), { once: true });
+      inp.click();
+    });
+  }
+  const sanitize = (s) => String(s || '').replace(/[\/\\:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 90) || 'clip';
+  const ymd = (ms) => { const d = new Date(ms || Date.now()), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+  /** ブラウザで再生できるか確かめ、長さ・大きさを読み、サムネイルを作る */
+  async function probeLocal(k) {
+    const L = LOCAL[k]; if (!L) throw new Error('ファイルが見つかりません');
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    const ok = await new Promise((res) => {
+      const to = setTimeout(() => res(false), 30000);
+      v.addEventListener('loadeddata', () => { clearTimeout(to); res(v.videoWidth > 0 && v.duration > 0); }, { once: true });
+      v.addEventListener('error', () => { clearTimeout(to); res(false); }, { once: true });
+      v.src = L.url;
+    });
+    if (!ok) throw new Error('このブラウザでは再生できない形式の映像です。Mac 版で追加してください（Mac 版は再生できる形に変換します）');
+    const info = {
+      duration: v.duration, width: v.videoWidth, height: v.videoHeight, fps: 0, vcodec: '', acodec: '',
+      hasAudio: v.audioTracks ? v.audioTracks.length > 0 : (v.mozHasAudio != null ? v.mozHasAudio : true),
+      size: L.file.size, format: (L.file.name.match(/\.([^.]+)$/) || ['', 'mp4'])[1].toLowerCase(),
+    };
+    let thumb = null;
+    try {
+      v.currentTime = Math.min(info.duration * 0.1, 600);
+      await new Promise((res) => { v.addEventListener('seeked', res, { once: true }); setTimeout(res, 8000); });
+      const c = document.createElement('canvas'); c.width = 480; c.height = Math.round(480 * info.height / info.width);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+      if (blob) { thumb = `webthumb:${++localSeq}`; THUMBS[thumb] = blob; }
+    } catch (_) {}
+    v.removeAttribute('src'); v.load();
+    return { file: k, info, thumb, cloudOnly: false, duplicateOf: null, inTeam: '', title: L.file.name.replace(/\.[^.]+$/, ''), date: ymd(L.file.lastModified), asIsPossible: true };
+  }
+  async function createFolder(parentId, name) {
+    const r = await req('POST', '/drive/v3/files', { params: { ...common, fields: 'id' }, body: JSON.stringify({ name, parents: [parentId], mimeType: FOLDER_MIME }), headers: { 'Content-Type': 'application/json' } });
+    return r.id;
+  }
+  /** 試合映像・クリップ素材・サムネイルのフォルダ（なければ作る） */
+  async function ensureDir(key) {
+    if (!H.dirIds[key]) H.dirIds[key] = await createFolder(H.folderId, DIRS[key]);
+    return H.dirIds[key];
+  }
+  /**
+   * 大きなファイルを、少しずつ（8MB ごと）Google ドライブへ送る（途切れても続きから送り直す）
+   * https://developers.google.com/drive/api/guides/manage-uploads#resumable
+   */
+  async function uploadBlob(parentId, name, blob, onProgress = () => {}, cancelled = () => false) {
+    await needToken();
+    const init = await fetch(`${DRIVE}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + H.token, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'application/octet-stream', 'X-Upload-Content-Length': String(blob.size) },
+      body: JSON.stringify({ name, parents: [parentId] }),
+    });
+    if (!init.ok) throw new Error(init.status === 403 ? 'Google ドライブで許可されていません（フォルダが「編集者」で共有されているか確かめてください）' : `アップロードを始められませんでした（${init.status}）`);
+    const loc = init.headers.get('Location') || init.headers.get('location');
+    if (!loc) throw new Error('アップロードを始められませんでした（Google ドライブから送り先が返ってきませんでした）');
+    const CH = 8 * 1024 * 1024; // 256KB の倍数
+    let off = 0;
+    while (off < blob.size || blob.size === 0) {
+      if (cancelled()) { fetch(loc, { method: 'DELETE' }).catch(() => {}); throw Object.assign(new Error('中止しました'), { cancelled: true }); }
+      const end = Math.min(off + CH, blob.size);
+      let r = null;
+      for (let tries = 0; ; tries++) {
+        try {
+          r = await fetch(loc, { method: 'PUT', headers: { 'Content-Range': blob.size ? `bytes ${off}-${end - 1}/${blob.size}` : 'bytes */0' }, body: blob.slice(off, end) });
+          if (r.status >= 500) throw new Error(String(r.status));
+          break;
+        } catch (e) {
+          if (tries >= 6) throw new Error('通信が切れて、アップロードを続けられませんでした。もう一度追加してください');
+          await new Promise((res) => setTimeout(res, 1500 * (tries + 1)));
+          // どこまで届いたかを聞いてから続ける
+          try {
+            const q = await fetch(loc, { method: 'PUT', headers: { 'Content-Range': `bytes */${blob.size}` } });
+            if (q.status === 200 || q.status === 201) { onProgress(1); return (await q.json()).id; }
+            const rg = q.headers.get('Range'); if (rg) off = +rg.split('-')[1] + 1;
+          } catch (_) {}
+        }
+      }
+      if (r.status === 200 || r.status === 201) { onProgress(1); return (await r.json()).id; }
+      if (r.status !== 308) throw new Error(`アップロードに失敗しました（${r.status}）`);
+      const rg = r.headers.get('Range');
+      off = rg ? +rg.split('-')[1] + 1 : end;
+      onProgress(blob.size ? off / blob.size : 1);
+    }
+    throw new Error('アップロードが終わりませんでした');
+  }
+  function job(id, patch) { if (id) emit('job', { id, ...patch }); }
+
+  // ---------------------------------------------------------------- 書き出し（再生しながら録画。webapp/record.js）
+  const recItem = (it, extra = {}) => ({ url: H.rel2id[it.rel] ? `media/${H.rel2id[it.rel]}` : '', start: it.start, end: it.end, title: it.title, telop: it.telop, ...extra });
+  async function recordJob(jobId, label, items, opts, name) {
+    if (!window.KFR_REC || !KFR_REC.supported()) throw new Error('このブラウザでは書き出しができません（Safari・Chrome の新しい版で開いてください）');
+    if (items.some((x) => !x.url)) throw new Error('映像がまだ Google ドライブに届いていないクリップがあります');
+    job(jobId, { state: 'running', ratio: 0, message: '再生しながら録画しています（この画面を開いたままにしてください）', label });
+    try {
+      const r = await KFR_REC.record(items, { ...opts, cancelled: () => !!JOBC[jobId], onProgress: (x, m) => job(jobId, { ratio: x, message: `録画中 ${Math.round(x * 100)}%  ${m || ''}` }) });
+      const file = sanitize(name) + r.ext;
+      KFR_REC.download(r.blob, file);
+      job(jobId, { state: 'done', ratio: 1, message: 'ダウンロードしました' });
+      return { output: file, size: r.blob.size };
+    } catch (e) {
+      job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
+      throw e;
+    }
+  }
+
   window.api = {
     env: { web: true },
     on: (ch, f) => { (H.listeners[ch] || (H.listeners[ch] = [])).push(f); },
-    localGet: async () => ({ games: {}, settings: settings(), paths: { root: '', exports: '', share: '', thumbs: '', app: '' }, font: false, free: null, version: window.KFR_WEB_VERSION || '', build: 'web' }),
+    localGet: async () => ({ games: {}, settings: settings(), paths: { root: '', exports: '', share: '', thumbs: '', app: '' }, font: true, free: null, version: window.KFR_WEB_VERSION || '', build: 'web' }),
     settings: async (patch) => { const s = { ...LS.get('kfr.settings', {}), ...patch }; LS.set('kfr.settings', s); return s; },
     setTheme: async (theme) => { const s = { ...LS.get('kfr.settings', {}), theme }; LS.set('kfr.settings', s); return theme; },
     diskFree: async () => null,
@@ -401,16 +526,64 @@
       return g && g.thumbRel && H.rel2id[g.thumbRel] ? `${TEAM_DIR}/${g.thumbRel}` : null;
     },
     openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
-    openPath: async () => { toast('iPad では開けません（Mac 版で開いてください）'); },
-    reveal: async () => { toast('iPad では開けません（Mac 版で開いてください）'); },
-    cancelJob: async () => {},
+    openPath: async () => { toast('ウェブ版では開けません（Mac 版で開いてください）'); },
+    reveal: async () => { toast('ダウンロードしました（ブラウザのダウンロード先に保存されています）', '', 5000); },
+    cancelJob: async (id) => { JOBC[id] = true; },
     checkUpdate: async () => ({ available: false, current: window.KFR_WEB_VERSION || '' }),
     dismissUpdate: async () => {}, installUpdate: notWeb,
 
-    // Mac 版だけの操作（映像の追加・書き出し・FILM ROOM へ送る など）
-    pickVideos: notWeb, pickDir: notWeb, pickSave: notWeb, pathForFile: () => '', startDrag: () => {},
-    probeGames: notWeb, linkGameFile: notWeb, relinkGame: notWeb, dropLocal: notWeb, gameThumb: notWeb,
-    addGame: notWeb, joinGames: notWeb, exportClips: notWeb, exportPlaylist: notWeb,
+    // 映像の追加（ブラウザで再生できる映像を、変換せずに Google ドライブへ）
+    pickVideos: () => pickFiles(),
+    pathForFile: (f) => (f && f.type && /^video\//.test(f.type) || /\.(mp4|mov|m4v)$/i.test((f && f.name) || '') ? addLocal(f) : ''),
+    probeGames: async (keys) => {
+      const added = [], errors = [];
+      for (const k of keys) {
+        try { added.push(await probeLocal(k)); } catch (e) { errors.push({ file: (LOCAL[k] && LOCAL[k].file.name) || '', error: e.message }); }
+      }
+      return { added, errors };
+    },
+    linkGameFile: async () => ({}),          // ウェブ版には「この端末の元ファイル」はない
+    gameThumb: async ({ gameId, thumb }) => {
+      const blob = THUMBS[thumb]; if (!blob) throw new Error('サムネイルがありません');
+      const name = `${gameId}.jpg`;
+      const id = await uploadBlob(await ensureDir('thumbs'), name, blob);
+      const rel = `${DIRS.thumbs}/${name}`; H.rel2id[rel] = id;
+      return { rel, local: URL.createObjectURL(blob) };
+    },
+    addGame: async ({ gameId, title, file, info, jobId, folder }) => {
+      const L = LOCAL[file]; if (!L) throw new Error('元のファイルが見つかりません。もう一度選んでください');
+      const key = folder === 'single' ? 'singles' : 'games';
+      const ext = ((L.file.name.match(/\.[^.]+$/) || ['.mp4'])[0]).toLowerCase();
+      const name = `${sanitize(title)} [${gameId}]${ext}`;
+      const label = `Google ドライブへ: ${title}`;
+      job(jobId, { state: 'running', ratio: 0, message: 'アップロード中 0%', label });
+      try {
+        const id = await uploadBlob(await ensureDir(key), name, L.file, (r) => {
+          job(jobId, { ratio: r, message: `アップロード中 ${Math.round(r * 100)}%（${(r * L.file.size / 1e9).toFixed(2)} / ${(L.file.size / 1e9).toFixed(2)}GB）` });
+          emit('gameadd', { gameId, phase: 'copy', ratio: r });
+        }, () => !!JOBC[jobId]);
+        const rel = `${DIRS[key]}/${name}`; H.rel2id[rel] = id;
+        job(jobId, { state: 'done', ratio: 1, message: 'アップロードしました' });
+        return { rel, size: L.file.size, transcoded: false, height: info.height, copied: true };
+      } catch (e) {
+        job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
+        throw e;
+      }
+    },
+    // 書き出し（再生しながら録画して、ブラウザのダウンロードに保存）
+    pickDir: async () => 'download',
+    pickSave: async (name) => name || 'プレイリスト',
+    exportClips: async ({ items, jobId }) => {
+      const outs = [];
+      for (const it of items) outs.push((await recordJob(jobId, `クリップ書き出し（${items.length}本）`, [recItem(it)], { preset: '1080p' }, it.title)).output);
+      return outs;
+    },
+    exportPlaylist: async ({ items, name, preset, gapSeconds, burnTitle, jobId }) =>
+      recordJob(jobId, `プレイリスト書き出し: ${name}`, items.map((it) => recItem(it, { burnTitle })), { preset, gapSeconds }, name),
+
+    // Mac 版だけの操作（変換が必要な映像・複数のファイルをつなげる・このMacの元ファイル）
+    startDrag: () => {}, relinkGame: notWeb, dropLocal: notWeb,
+    joinGames: async () => { throw new Error('複数の映像を1つの試合につなげるのは Mac 版だけです。Mac 版で追加してください'); },
 
   };
 })();

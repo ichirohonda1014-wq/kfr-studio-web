@@ -59,7 +59,10 @@ async function metaOf(id) {
   const j = await r.json();
   const n = String(j.name || '').toLowerCase();
   const guess = /\.jpe?g$/.test(n) ? 'image/jpeg' : /\.png$/.test(n) ? 'image/png' : /\.webp$/.test(n) ? 'image/webp' : /\.mov$/.test(n) ? 'video/quicktime' : 'video/mp4';
-  const m = { size: +j.size || 0, type: /^(video|image)\//.test(j.mimeType || '') ? j.mimeType : guess };
+  let type = /^(video|image)\//.test(j.mimeType || '') ? j.mimeType : guess;
+  // .mov（video/quicktime）は Chrome が再生しないので mp4 として渡す（中の形は同じで、Safari・Chrome とも再生できる）
+  if (type === 'video/quicktime') type = 'video/mp4';
+  const m = { size: +j.size || 0, type };
   S.meta.set(id, m);
   note(`ファイル ${j.name || id}: ${(m.size / 1e9).toFixed(2)}GB ${m.type}`);
   return m;

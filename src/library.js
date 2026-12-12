@@ -32,7 +32,8 @@ S.views.library = (() => {
     try { r = await api.probeGames(files); } catch (e) { return toast(e.message, 'err'); }
     for (const e of r.errors) toast(`${e.file}: ${e.error}`, 'err', 6000);
     // 2本以上を一緒に選んだときは、1つの試合につなげるか聞く
-    if (r.added.length > 1) {
+    if (r.added.length > 1 && window.KFR_WEB) toast('ウェブ版では、別々の試合として追加します（1つの試合につなげるのは Mac 版だけです）', '', 6000);
+    if (r.added.length > 1 && !window.KFR_WEB) {
       const dups = r.added.filter((it) => (it.duplicateOf && game(it.duplicateOf)) || sameGame(it));
       if (dups.length && !(await confirmBox('すでにチームにある映像が含まれています', `${dups.map((it) => it.title).join('、')} は、すでに追加されている映像と同じようです。このまま進めると、同じ映像が二重に入ります。`, 'このまま進める', ''))) return;
       const ch = await joinDialog(r.added);
@@ -47,7 +48,7 @@ S.views.library = (() => {
       if (same) {
         const r2 = await modal('同じ試合の映像のようです', `<p>「${esc(it.title)}」は、チームにある「<b>${esc(same.title)}</b>」（${esc(same.date || '')}）と大きさ・長さが同じです。</p>
           <p class="muted small">同じ試合なら、このPCではこのファイルで再生するように結び付けます（チームの記録は増えません）。別の試合なら、新しく追加します。</p>`,
-        [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', 'sec'], ['link', '同じ試合として結び付ける', '']]);
+        window.KFR_WEB ? [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', '']] : [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', 'sec'], ['link', '同じ試合として結び付ける', '']]);
         if (r2.act === 'link') {
           setLocal(same.id, await api.linkGameFile(same.id, it.file));
           toast(`「${same.title}」を、このPCの元ファイルで再生するようにしました。`, '', 6000);
@@ -77,7 +78,7 @@ S.views.library = (() => {
       duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps,
       vcodec: it.info.vcodec, hasAudio: it.info.hasAudio, originalSize: it.info.size,
       uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
-      video: { state: 'copying', transcoded: !it.asIsPossible || !playable },
+      video: { state: 'copying', transcoded: !it.asIsPossible || !playable, startedAt: Date.now() },
     });
     if (it.thumb) {
       api.gameThumb({ gameId: id, thumb: it.thumb })
@@ -211,6 +212,10 @@ S.views.library = (() => {
     for (const g of S.db.games) {
       const v = g.video || {};
       const L = S.local.games[g.id] || {};
+      if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'copying' && !live[g.id] && Date.now() - (v.startedAt || 0) > 10 * 60e3) {
+        put('games', { id: g.id, video: { ...v, state: 'failed', error: 'アップロードが途中で止まりました（ページを閉じたためなど）。消して、もう一度追加してください' } });
+        continue;
+      }
       if (g.uploadedBy !== S.me || v.state !== 'copying' || live[g.id] || !L.fileOk) continue;
       toast(`「${g.title}」のチームのフォルダへのコピーをやり直します`);
       startCopy(g.id, L.file, infoOf(g), L.playable);
@@ -271,14 +276,15 @@ S.views.library = (() => {
     el.innerHTML = `
       <div class="pagebar">
         <h2>試合映像</h2>
-        <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。${window.KFR_WEB ? '試合映像の追加は Mac 版で行います' : '複数のファイルを一緒に選ぶと1つの試合につなげられます'}</span>
+        <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。${window.KFR_WEB ? 'ブラウザで再生できる映像を、そのまま追加できます（変換・つなげるのは Mac 版）' : '複数のファイルを一緒に選ぶと1つの試合につなげられます'}</span>
         <div class="hspacer"></div>
         ${games.length ? viewToggle('library') : ''}
         <button class="btn" id="libAdd">＋ 試合映像を追加</button>
       </div>
       ${games.length ? (viewMode('library') === 'list' ? table(games, counts) : `<div class="ggrid">${games.map((g) => card(g, counts[g.id] || 0)).join('')}</div>`) : `
         <div class="empty big" id="libDrop">
-          ${window.KFR_WEB ? '<h3>まだ試合映像がありません</h3><p>試合映像は Mac 版の KEIO FILM ROOM Studio で追加します。追加されると、ここに表示されます。</p>' : `<h3>試合のフル映像をここにドラッグ＆ドロップ</h3>
+          ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov など、このブラウザで再生できるもの）を選ぶと、そのまま Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、この画面を開いたままにしてください。<br>再生できない形式の映像や、前半・後半などを1つにつなげたいときは Mac 版で追加してください。</p>
+          <button class="btn" id="libAdd2">ファイルを選ぶ</button>` : `<h3>試合のフル映像をここにドラッグ＆ドロップ</h3>
           <p>mp4 / mov / mts / mkv など。追加するとチームのフォルダ（Google ドライブ）にコピーされ、メンバー全員がクリップ作りやタグ付けをできるようになります。<br>大きさの上限はありません。前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。元のファイルはそのまま残ります。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
         </div>`}`;

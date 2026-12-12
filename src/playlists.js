@@ -390,7 +390,7 @@ S.views.playlists = (() => {
       </div>
       <label class="ck"><input type="checkbox" name="telop" ${nTitle || nCap ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> テロップを入れる（Aa を付けた行の「#番号 行名」${nTitle}行・キャプション ${nCap}本）</label>
       <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（テロップを入れるクリップは除く）</label>
-      <p class="muted small">元の試合映像から直接書き出すので、画質は落ちません。${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
+      <p class="muted small">${window.KFR_WEB ? '<b>ウェブ版は、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', '書き出し先を選ぶ…', '']]);
     if (r.act !== 'ok') return;
     if (!q.length) return toast('書き出すクリップがありません');

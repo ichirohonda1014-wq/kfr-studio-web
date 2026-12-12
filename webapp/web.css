@@ -7,8 +7,6 @@ html.web input, html.web textarea { -webkit-user-select: text; }
 html.web .auth { padding-top: max(20px, env(safe-area-inset-top)); }
 
 /* Mac 版だけの操作は出さない */
-html.web #libAdd, html.web #libAdd2, html.web #clUpload,
-html.web [data-a="export"], html.web [data-a="share"], html.web [data-s="share"], html.web [data-s="sharemany"],
 html.web [data-acct="finder"], html.web [data-acct="change"],
 html.web .st > section:has(#stFree), html.web .st > section:has([data-set="shareHeight"]),
 html.web #updateBanner { display: none !important; }

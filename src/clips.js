@@ -341,7 +341,7 @@ S.views.clips = (() => {
       put('games', {
         id: gid, kind: 'single', title, date: v.date || it.date, opponent: String(v.opponent || '').trim(),
         duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps, vcodec: it.info.vcodec, hasAudio: it.info.hasAudio,
-        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible },
+        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible, startedAt: Date.now() },
       }, { silent: true });
       put('clips', {
         gameId: gid, start: 0, end: it.info.duration, title, codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
@@ -445,6 +445,7 @@ S.views.clips = (() => {
     }
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'export') {
+      if (window.KFR_WEB && !(await confirmBox(`${ids.length}本を書き出しますか？`, `ウェブ版は、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');
       if (!dir) return;
       try {
