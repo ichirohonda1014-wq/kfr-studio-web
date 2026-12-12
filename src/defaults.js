@@ -31,9 +31,9 @@ const DEFAULTS = (() => {
   ].map(([name, color, exclusive], i) => ({ id: 'lg' + String(i + 1).padStart(2, '0'), name, color, exclusive, order: i }));
   const g = Object.fromEntries(labelGroups.map((x) => [x.name, x.id]));
   const labels = [
-    ['成功', '結果', 'a'], ['失敗', '結果', 's'],
-    ['2P', 'シュート', 'd'], ['3P', 'シュート', 'f'], ['レイアップ', 'シュート', 'g'],
-    ['Good', '評価', 'b'], ['要改善', '評価', 'x'],          // Z・V は「10秒 戻し / 送り」に使うので避ける
+    ['成功', '結果', 'g'], ['失敗', '結果', 'h'],          // A・S・D・F・Z・V は映像の操作に使うので避ける
+    ['2P', 'シュート', 'r'], ['3P', 'シュート', 't'], ['レイアップ', 'シュート', 'y'],
+    ['Good', '評価', 'b'], ['要改善', '評価', 'x'],
     ['自チーム', 'チーム', 'c'], ['相手', 'チーム', 'n'],
   ].map(([name, grp, key], i) => ({ id: 'lb' + String(i + 1).padStart(2, '0'), name, groupId: g[grp], key, order: i }));
   return { codes, labelGroups, labels };

@@ -869,12 +869,11 @@ S.views.analyze = (() => {
       const row = e.target.closest('[data-cid]');
       if (row) return (e.shiftKey || e.metaKey) ? select(row.dataset.cid, { add: true, scroll: false }) : select(row.dataset.cid, { play: true, scroll: false });
       const s = e.target.closest('[data-s]');
-      if (s && ['none', 'plmany', 'labelsmany', 'sharemany', 'delmany'].includes(s.dataset.s)) {
+      if (s && ['none', 'plmany', 'labelsmany', 'delmany'].includes(s.dataset.s)) {
         const ids = [...A.sel];
         if (s.dataset.s === 'none') return select(null);
         if (s.dataset.s === 'plmany') return addToPlaylistMenu(s, ids);
         if (s.dataset.s === 'labelsmany') return labelPicker(s, ids);
-        if (s.dataset.s === 'sharemany') return shareClips(ids);
         if (s.dataset.s === 'delmany') return deleteSel();
       }
       if (s) {
@@ -887,7 +886,6 @@ S.views.analyze = (() => {
           sNow: () => updateSel({ start: A.player.time }), eNow: () => updateSel({ end: A.player.time }),
           pl: () => addToPlaylistMenu(s, [c.id]),
           labels: () => labelPicker(s, [c.id]),
-          share: () => shareClips([c.id]),
           del: deleteSel,
         }[s.dataset.s] || (() => {}))();
       }
@@ -1041,7 +1039,7 @@ S.views.analyze = (() => {
     if (c === 'Meta+a') { e.preventDefault(); return selectAll(); }
     if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); return ids.length ? addToPlaylistMenu($('#anSel'), ids) : toast('先にクリップを選択してください'); }
     if (e.metaKey && e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) { e.preventDefault(); return resizeSplit(e.code === 'Comma' ? 40 : -40); }
-    if ((c === 'Tab' || c === 'Shift+Tab') && A.selId) { e.preventDefault(); return laneStep(c === 'Tab' ? 1 : -1); } // クリップを選んでいないときは、ふつうの Tab（ボタンの間を移る）
+    if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return laneStep(c === 'Tab' ? 1 : -1); } // 選んでいないときは、最初のレーンの最初（⇧Tab は最後）のクリップから
     if (c === 'Enter') { e.preventDefault(); return A.inPt !== null && A.outPt !== null ? makeFromIO() : openLaneEdit(); }
     if (c === 'Delete' || c === 'Backspace') { e.preventDefault(); return deleteSel(); }
     if (c === 'Escape') { A.inPt = A.outPt = null; renderIO(); if (A.selId || A.sel.size) select(null); renderList(); return; }

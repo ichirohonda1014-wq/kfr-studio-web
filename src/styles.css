@@ -69,8 +69,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .tab { position: absolute; inset: 0; display: none; overflow: auto; }
 .tab.on { display: block; }
 /* webview は非表示にすると再読み込みされることがあるため、画面外へ逃がして生かしておく */
-#tab-filmroom { display: block; visibility: hidden; transform: translateX(-200vw); }
-#tab-filmroom.on { visibility: visible; transform: none; }
 
 /* buttons & inputs */
 .btn { border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 700; background: var(--navy); color: #fff; white-space: nowrap; }
@@ -790,7 +788,11 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .stwrap .st > * { grid-column: 1 / -1; min-width: 0; }
 
 /* 上の切り替え（モード） */
-.tabs-lbl { align-self: center; font-size: 11px; font-weight: 800; color: var(--muted); padding: 0 6px 0 12px; letter-spacing: .04em; white-space: nowrap; }
+/* 「モード」: ボタンと見分けがつくよう、見出しの札にして区切り線を付ける */
+.tabs-lbl { align-self: stretch; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: var(--muted);
+  padding: 0 12px 0 10px; margin-right: 4px; border-right: 1px solid var(--line2); white-space: nowrap; pointer-events: none; }
+.tabs-lbl::before { content: ""; width: 12px; height: 12px; background: currentColor; opacity: .8;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='0' y='0' width='5' height='5' rx='1'/%3E%3Crect x='7' y='0' width='5' height='5' rx='1'/%3E%3Crect x='0' y='7' width='5' height='5' rx='1'/%3E%3Crect x='7' y='7' width='5' height='5' rx='1'/%3E%3C/svg%3E") center / contain no-repeat; }
 
 /* アプリ名: 字の間を詰め、太さをそろえる。「Studio」は金色の小さな札に */
 .brand { display: inline-flex; align-items: center; gap: 8px; font: 800 16px/1 -apple-system, "SF Pro Display", "Helvetica Neue", "Hiragino Sans", sans-serif; letter-spacing: .01em; text-transform: none; color: var(--text); }
@@ -798,3 +800,48 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
   background: linear-gradient(135deg, #F7D64A, #E2AE0A); -webkit-background-clip: border-box; background-clip: border-box; color: #14182A; -webkit-text-fill-color: #14182A; }
 .auth-brand { display: flex; align-items: center; gap: 8px; letter-spacing: .01em; font-size: 16px; }
 .auth-brand span { margin: 0; font: 800 11px/1 -apple-system, sans-serif; letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px 3px; border-radius: 5px; background: linear-gradient(135deg, #F7D64A, #E2AE0A); color: #14182A; }
+
+/* 右上の名前: カーソルを合わせると出るメニュー（プロフィール・設定の項目） */
+.acctwrap { position: relative; -webkit-app-region: no-drag; }
+.account .caret { font-style: normal; color: var(--muted); margin-left: 6px; font-size: 10px; }
+.acct-menu { display: none; position: absolute; right: 0; top: 100%; margin-top: 6px; min-width: 300px; z-index: 60; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; padding: 6px; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
+.acctwrap::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; } /* 名前からメニューへカーソルを動かしても閉じないように */
+.acctwrap:hover .acct-menu, .acctwrap.open .acct-menu { display: block; }
+.acct-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.acct-menu button small { color: var(--muted); font-size: 11px; font-weight: 500; }
+.acct-menu button:hover { background: var(--soft2); }
+.am-head { padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 2px; }
+.am-head b { font-size: 14px; }
+.am-head small { color: var(--muted); font-size: 11.5px; }
+.am-sep { height: 1px; background: var(--line); margin: 5px 4px; }
+.am-lbl { font-size: 10.5px; font-weight: 800; color: var(--muted); letter-spacing: .06em; padding: 4px 10px 2px; }
+
+/* キーバインド: 表は縦に並べ（横に並べると文字が重なる）、「キー ／ 操作 ／ 速さ・秒数」の3列に */
+.kgrid { display: flex; flex-direction: column; gap: 22px; }
+.ktbl { width: 100%; border-collapse: collapse; table-layout: auto; }
+.ktbl td { padding: 7px 8px; vertical-align: middle; white-space: normal; border-bottom: 1px solid var(--line); }
+.ktbl td:first-child { width: 1%; white-space: nowrap; padding-right: 18px; }
+.ktbl td b { display: block; font-size: 13px; }
+.ktbl td small { display: block; font-size: 11.5px; line-height: 1.4; }
+.ktbl td.kv { width: 1%; white-space: nowrap; text-align: right; }
+.ktbl .kval { margin: 0; }
+.ktbl .kval .num { width: 72px; }
+.hdr { position: relative; z-index: 70; } /* 右上の名前のメニューを画面の上に出す（サインイン画面 80・拡大表示 90・モーダル 100 よりは下） */
+
+/* 選手のモード: クリップは「ついで」なので小さく控えめに */
+.tabs button.minor { font-size: 12px; font-weight: 600; opacity: .75; padding-left: 12px; padding-right: 12px; }
+.tabs button.minor.on { opacity: 1; }
+.tabs button[hidden] { display: none; }
+
+/* クリップ一覧の列は、中身のある列だけ（clips.js が --clcols を決める） */
+#clGrid.list .lhead, #clGrid .ccard.lrow { grid-template-columns: var(--clcols, 88px 10px minmax(160px, 3fr) 58px); }
+
+/* 絞り込み: グループは最初たたんでおき、見出しを押すと開く */
+.fsec { display: block; margin-bottom: 4px; }
+.fsec .fl { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; color: var(--muted); padding: 6px 4px; border-radius: 6px; text-align: left; cursor: pointer; font-size: 11px; font-weight: 800; letter-spacing: .06em; }
+.fsec .fl:hover { background: var(--soft); color: var(--text); }
+.fcaret { font-style: normal; font-size: 9px; transition: transform .12s; }
+.fsec.open .fcaret { transform: rotate(90deg); }
+.fsel { margin-left: auto; background: var(--navy2); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 10.5px; letter-spacing: 0; }
+.fsec .fchips { display: none; flex-wrap: wrap; gap: 4px; padding: 2px 2px 8px; }
+.fsec.open .fchips { display: flex; }

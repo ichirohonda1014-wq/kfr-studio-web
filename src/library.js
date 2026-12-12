@@ -462,7 +462,6 @@ S.views.library = (() => {
   document.addEventListener('drop', (e) => {
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault();
-    if (S.tab === 'filmroom') return;
     const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
     if (files.length) { setTab('library'); importFiles(files); }
   });

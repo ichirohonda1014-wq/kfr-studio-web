@@ -4,7 +4,7 @@
 S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
-    games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
+    fopen: new Set(), games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, player: null, built: false, rate: 1, loop: false, auto: true,
   };
 
@@ -33,7 +33,7 @@ S.views.clips = (() => {
             <button data-p="back" title="3秒戻る (←)">↺3秒</button>
             <button data-p="loop">ループ</button>
             <button data-p="next" title="次のクリップ (Tab)">次 ▶</button>
-            <button data-p="zoom" title="拡大表示 (F)">⤢ 拡大</button>
+            <button data-p="zoom" title="拡大表示 (X)">⤢ 拡大</button>
           </div>
           <div class="pinfo" id="clInfo"><p class="muted small">クリップをクリックすると、ここで再生します。</p></div>
         </aside>
@@ -84,18 +84,28 @@ S.views.clips = (() => {
     const any = C.games.size || C.codes.size || C.labels.size || C.teams.size || C.owners.size || C.vis || C.q;
     const owners = [...new Set(S.db.clips.map((c) => c.createdBy || ''))].sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : userName(a).localeCompare(userName(b), 'ja')));
     const teams = [...new Set(S.db.clips.map(clipTeam).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
+    // 絞り込みは、クリップがあるものだけを出し、グループは最初はたたんでおく（押すと開く。利用者の指定）。
+    // 選んでいるものは、クリップが0本になっても出す（外せるように）
+    const keep = (on, n) => on || n > 0;
+    const secs = [];
+    const add = (k, title, items, sel) => { const chips = items.filter((x) => keep(x.on, x.n)); if (chips.length) secs.push({ k, title, chips, sel }); };
+    add('vis', '公開範囲', [['all', '全員に公開'], ['private', '🔒 自分だけ']].map(([v, n]) => ({ on: C.vis === v, attr: `data-fv="${v}"`, label: n, n: cnt((c) => (c.visibility || 'all') === v) })), C.vis ? 1 : 0);
+    add('owner', '作成者', owners.map((o) => ({ on: C.owners.has(o), attr: `data-fo="${esc(o)}"`, label: o === S.me ? '自分' : userName(o) || '不明', n: cnt((c) => (c.createdBy || '') === o) })), C.owners.size);
+    add('game', '試合', [...games.map((g) => ({ on: C.games.has(g.id), attr: `data-fg="${g.id}"`, label: `${g.date ? g.date.slice(5).replace('-', '/') + ' ' : ''}${g.title}`, n: cnt((c) => c.gameId === g.id) })),
+      { on: C.games.has('__single'), attr: 'data-fg="__single"', label: 'アップロードしたクリップ', n: nSingle }], C.games.size);
+    add('code', 'コード', [...sorted('codes').map((x) => ({ on: C.codes.has(x.id), attr: `data-fc="${x.id}"`, label: x.name, color: x.color, n: cnt((c) => c.codeId === x.id) })),
+      { on: C.codes.has(''), attr: 'data-fc=""', label: '（コードなし）', color: '#6E7891', n: cnt((c) => !c.codeId) }], C.codes.size);
+    add('team', 'チーム', teams.map((t) => ({ on: C.teams.has(t), attr: `data-ft="${esc(t)}"`, label: t, n: cnt((c) => clipTeam(c) === t) })), C.teams.size);
+    for (const g of groups) {
+      const ls = S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder);
+      add('lg:' + g.id, g.name, ls.map((l) => ({ on: C.labels.has(l.id), attr: `data-fl="${l.id}"`, label: l.name, color: g.color, n: cnt((c) => (c.labels || []).includes(l.id)) })), ls.filter((l) => C.labels.has(l.id)).length);
+    }
     $('#clFilter').innerHTML = `
       <div class="fh">絞り込み${any ? '<button class="link" data-clear>クリア</button>' : ''}</div>
-      <div class="fsec"><div class="fl">公開範囲</div>${[['', 'すべて'], ['all', '全員に公開'], ['private', '🔒 自分だけ']].map(([v, n]) => chip(C.vis === v, `data-fv="${v}"`, n, null, v ? cnt((c) => (c.visibility || 'all') === v) : S.db.clips.length)).join('')}</div>
-      <div class="fsec"><div class="fl">作成者</div>${owners.map((o) => chip(C.owners.has(o), `data-fo="${esc(o)}"`, o === S.me ? '自分' : userName(o) || '不明', null, cnt((c) => (c.createdBy || '') === o))).join('')}</div>
-      <div class="fsec"><div class="fl">試合</div>${games.map((g) => chip(C.games.has(g.id), `data-fg="${g.id}"`, `${g.date ? g.date.slice(5).replace('-', '/') + ' ' : ''}${g.title}`, null, cnt((c) => c.gameId === g.id))).join('')}${nSingle ? chip(C.games.has('__single'), 'data-fg="__single"', 'アップロードしたクリップ', null, nSingle) : ''}${games.length || nSingle ? '' : '<p class="muted small">なし</p>'}</div>
-      <div class="fsec"><div class="fl">コード</div>${sorted('codes').map((x) => chip(C.codes.has(x.id), `data-fc="${x.id}"`, x.name, x.color, cnt((c) => c.codeId === x.id))).join('')}
-        ${S.db.clips.some((c) => !c.codeId) ? chip(C.codes.has(''), 'data-fc=""', '（コードなし）', '#6E7891', cnt((c) => !c.codeId)) : ''}</div>
-      ${teams.length ? `<div class="fsec"><div class="fl">チーム</div>${teams.map((t) => chip(C.teams.has(t), `data-ft="${esc(t)}"`, t, null, cnt((c) => clipTeam(c) === t))).join('')}</div>` : ''}
-      ${groups.map((g) => {
-        const ls = S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder);
-        return ls.length ? `<div class="fsec"><div class="fl">${esc(g.name)}</div>${ls.map((l) => chip(C.labels.has(l.id), `data-fl="${l.id}"`, l.name, g.color, cnt((c) => (c.labels || []).includes(l.id)))).join('')}</div>` : '';
-      }).join('')}
+      ${secs.map((x) => `<div class="fsec${C.fopen.has(x.k) ? ' open' : ''}">
+        <button class="fl" data-fsec="${esc(x.k)}"><i class="fcaret">▸</i>${esc(x.title)}${x.sel ? `<b class="fsel">${x.sel}</b>` : ''}</button>
+        <div class="fchips">${x.chips.map((c) => chip(c.on, c.attr, c.label, c.color, c.n)).join('')}</div>
+      </div>`).join('') || '<p class="muted small">まだクリップがありません</p>'}
       <p class="muted small">コード・試合・チームは「どれか」、ラベルは「すべて」に一致するクリップを表示します。</p>`;
   }
 
@@ -112,20 +122,25 @@ S.views.clips = (() => {
   }
 
   /** リスト表示の1行 */
+  // 一覧の列。どのクリップでも空の列（チーム・期・位置・ラベル・メモ）は出さない（利用者の指定）。
+  // 空の列も「編集 ▾」→「情報を編集」で値を入れると出てくる
+  const COLS = [
+    { k: 'team', head: 'チーム', w: 'minmax(70px, 1fr)', has: (c) => !!clipTeam(c), cell: (c) => `<span class="small">${esc(clipTeam(c))}</span>` },
+    { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
+    { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
+    { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => `<span class="mono">${fmtDur(c.end - c.start)}</span>` },
+    { k: 'labels', head: 'ラベル', w: 'minmax(120px, 2fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>`; } },
+    { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${esc(c.note || '')}">${c.note ? '📝' : ''}</span>` },
+  ];
+  let shownCols = COLS;
   function row(c) {
     const g = game(c.gameId) || {};
-    const ls = (c.labels || []).map(label).filter(Boolean);
     const playing = C.queue[C.qi] === c.id;
     return `<div class="ccard lrow${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
       <div class="cthumb"><img data-clipthumb="${c.id}" alt=""></div>
       <i class="dot" style="background:${esc(clipColor(c))}"></i>
       <div class="ct2"><b>${lockIcon(c)}${esc(clipTitle(c))}</b>${isSingle(g) ? '' : `<small>${esc(gameLabel(g))}</small>`}</div>
-      <span class="small">${esc(clipTeam(c))}</span>
-      <span>${esc(c.period || '')}</span>
-      <span class="mono">${fmtTime(c.start)}</span>
-      <span class="mono">${fmtDur(c.end - c.start)}</span>
-      <div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>
-      <span class="small">${c.note ? '📝' : ''}</span>
+      ${shownCols.map((col) => col.cell(c)).join('')}
     </div>`;
   }
 
@@ -139,7 +154,9 @@ S.views.clips = (() => {
     const grid = $('#clGrid');
     const st = grid.scrollTop;
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
-    grid.innerHTML = L.length ? ('<div class="lhead"><span></span><span></span><span>タイトル・試合</span><span>チーム</span><span>期</span><span>位置</span><span>長さ</span><span>ラベル</span><span></span></div>' + L.map(row).join('')) :
+    shownCols = COLS.filter((col) => L.some(col.has));
+    grid.style.setProperty('--clcols', `88px 10px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
+    grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + L.map(row).join('')) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブで試合を再生しながらコードボタンを押すと、クリップが作られます。'}</p></div>`;
     grid.scrollTop = st;
     observeThumbs(grid);
@@ -190,7 +207,6 @@ S.views.clips = (() => {
       if (a === 'labels') { await labelPicker(b, [c.id]); return zoomInfo(); }
       if (a === 'edit') { await clipEditor({ ids: [c.id] }); return zoomInfo(); }
       if (a === 'pl') return addToPlaylistMenu(b, [c.id]);
-      if (a === 'share') { closeZoom(); return shareClips([c.id]); }
     });
   }
   async function zoomPlay() {
@@ -246,7 +262,7 @@ S.views.clips = (() => {
   function closeZoom() { const Z = C.zoom; if (!Z) return; Z.P.unload(); Z.ov.remove(); C.zoom = null; }
   function zoomKey(e) {
     const c = comboOf(e);
-    if (c === 'Escape' || c === 'f') { e.preventDefault(); return closeZoom(); }
+    if (c === 'Escape' || c === 'x') { e.preventDefault(); return closeZoom(); }
     if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return zoomStep(c === 'Tab' ? 1 : -1); }
     if (c === 'Meta+e') { e.preventDefault(); const id = C.zoom.ids[C.zoom.i]; return labelPicker(C.zoom.ov.querySelector('[data-zact=labels]'), [id]).then(zoomInfo); }
     handlePlayerKey(e, C.zoom.P, { keepRange: true });
@@ -285,7 +301,7 @@ S.views.clips = (() => {
         <label class="fld"><span>対戦相手（任意）</span><input type="text" name="opponent" placeholder="例：明治大学"></label>
         <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(create[0].date || '')}"></label></div>` : ''}
       ${!many ? `<div class="fld"><span>ラベル（いくつでも）</span><div class="lbtns ce-labels">${groups.map(([g, ls]) => ls.map((l) => `<label class="lchk" style="--c:${esc(g.color)}"><input type="checkbox" name="lb_${l.id}" ${labelsOf.has(l.id) ? 'checked' : ''}><span>${esc(l.name)}</span></label>`).join('')).join('') || '<span class="muted small">ラベルは「設定」タブで追加できます</span>'}</div></div>` : '<p class="muted small">ラベルはクリップタブの「ラベル」（⌘E）でまとめて付け外しできます。</p>'}
-      <label class="fld"><span>コーチのポイント（メモ）</span><textarea name="note" rows="3" placeholder="${many ? '（空欄なら変更しない）' : '選手に見てほしいこと'}">${esc(one ? one.note || '' : '')}</textarea></label>
+      <label class="fld"><span>キャプション（コーチのポイント。プレイリストで映像に小さい文字で出ます）</span><textarea name="note" rows="3" placeholder="${many ? '（空欄なら変更しない）' : '選手に見てほしいこと'}">${esc(one ? one.note || '' : '')}</textarea></label>
       ${create ? '<p class="muted small">ファイルはチームのフォルダの「クリップ素材」に置かれます（大きさの上限なし。再生できない形式は自動で変換）。あとから「情報を編集」でいつでも直せます。</p>' : ''}`,
     [['cancel', 'キャンセル', 'sec'], ['ok', create ? 'アップロード' : '保存', '']], { width: 620 });
     if (r.act !== 'ok') return null;
@@ -427,7 +443,6 @@ S.views.clips = (() => {
       if (v) return act(v, btn);
       return;
     }
-    if (a === 'share') return shareClips(ids);
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'export') {
       const dir = await api.pickDir('クリップの書き出し先');
@@ -470,11 +485,12 @@ S.views.clips = (() => {
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
       const a = t.closest('[data-a]'); if (a) return act(a.dataset.a, a);
       const tg = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
+      const fs = t.closest('[data-fsec]'); if (fs) { const k = fs.dataset.fsec; if (C.fopen.has(k)) C.fopen.delete(k); else C.fopen.add(k); return renderFilter(); }
       const fg = t.closest('[data-fg]'); if (fg) return tg(C.games, fg.dataset.fg);
       const fc = t.closest('[data-fc]'); if (fc) return tg(C.codes, fc.dataset.fc);
       const ft = t.closest('[data-ft]'); if (ft) return tg(C.teams, ft.dataset.ft);
       const fo = t.closest('[data-fo]'); if (fo) return tg(C.owners, fo.dataset.fo);
-      const fv = t.closest('[data-fv]'); if (fv) { C.vis = fv.dataset.fv; return render(); }
+      const fv = t.closest('[data-fv]'); if (fv) { C.vis = C.vis === fv.dataset.fv ? '' : fv.dataset.fv; return render(); } // もう一度押すと外す
       const fl = t.closest('[data-fl]'); if (fl) return tg(C.labels, fl.dataset.fl);
       if (t.closest('[data-clear]')) { C.games.clear(); C.codes.clear(); C.labels.clear(); C.teams.clear(); C.owners.clear(); C.vis = ''; C.q = ''; $('#clQ').value = ''; return render(); }
       const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate)); return; }
@@ -515,7 +531,7 @@ S.views.clips = (() => {
     if (c === 'Enter') { e.preventDefault(); if (C.sel.size) playQueue(selIds(), 0); return; }
     if (c === 'Escape') { C.sel.clear(); render(); return; }
     if (c === 'Delete' || c === 'Backspace') { if (C.sel.size) { e.preventDefault(); act('del'); } return; }
-    if (c === 'f') { const id = C.queue[C.qi] || [...C.sel][0]; if (id) { e.preventDefault(); openZoom(id); } return; }
+    if (c === 'x') { const id = C.queue[C.qi] || [...C.sel][0]; if (id) { e.preventDefault(); openZoom(id); } return; } // F は早送りなので X
     handlePlayerKey(e, C.player, { keepRange: true });
   }
 

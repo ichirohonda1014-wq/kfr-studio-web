@@ -238,7 +238,7 @@
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
     const top = await children(folderId);
     const dir = (n) => (top.find((f) => f.mimeType === FOLDER_MIME && f.name === n) || {}).id || '';
-    H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs), fr: dir(DIRS.fr) };
+    H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs) };
     if (!H.dirIds.data) throw new Error('チームのフォルダではないようです（「データ」フォルダがありません）');
     const dataItems = await children(H.dirIds.data);
     const teamFile = newest(dataItems.filter((f) => f.name === 'チーム.json'));
@@ -411,6 +411,6 @@
     pickVideos: notWeb, pickDir: notWeb, pickSave: notWeb, pathForFile: () => '', startDrag: () => {},
     probeGames: notWeb, linkGameFile: notWeb, relinkGame: notWeb, dropLocal: notWeb, gameThumb: notWeb,
     addGame: notWeb, joinGames: notWeb, exportClips: notWeb, exportPlaylist: notWeb,
-    sharePrepare: notWeb, shareRead: notWeb, shareRemove: async () => {}, frSave: notWeb, frDelete: notWeb,
+
   };
 })();

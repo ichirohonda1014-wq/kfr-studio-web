@@ -34,7 +34,9 @@ S.views.settings = (() => {
     ['keys', 'キーバインド', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
-  function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} return ST_MENU.some(([k]) => k === v) ? v : 'admin'; }
+  // ウェブ版には「データ系」（このPCの保存場所）がないので出さない
+  const menuItems = () => ST_MENU.filter(([k]) => !(window.KFR_WEB && k === 'data'));
+  function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} const m = menuItems(); return m.some(([k]) => k === v) ? v : (isAdmin() ? 'admin' : m.find(([k]) => k !== 'admin')[0]); }
 
   function render() {
     const s = S.db.settings;
@@ -53,7 +55,7 @@ S.views.settings = (() => {
       <div class="stwrap">
       <nav class="stmenu" aria-label="設定のメニュー">
         <div class="ph">設定</div>
-        ${ST_MENU.map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"><b>${n}</b><small>${d}</small></button>`).join('')}
+        ${menuItems().filter(([k]) => k !== 'admin' || isAdmin()).map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"><b>${n}</b><small>${d}</small></button>`).join('')}
       </nav>
       <div class="st${coach ? '' : ' ro'}" data-show="${cur}">
         <section class="panel" data-sg="admin">
@@ -152,14 +154,6 @@ S.views.settings = (() => {
           <p class="muted small">映像やタイムラインの上で2本指を右へ動かすと進み、左へ動かすと戻ります。速く動かすほど大きく動きます。</p>
         </section>
 
-        <section class="panel" data-sg="data" hidden data-off="filmroom">
-          <div class="ph">FILM ROOM 共有 <small>このPCの設定</small></div>
-          <div class="row2">
-            <label class="fld"><span>FILM ROOM に送るクリップの解像度（容量の上限はありません）</span><select class="sel" data-set="shareHeight">${[[720, '720p（推奨・軽い）'], [1080, '1080p'], [0, '元の映像のまま']].map(([h, n]) => `<option value="${h}"${+(s.shareHeight ?? 720) === h ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
-          </div>
-          <p class="muted small">FILM ROOM の「カテゴリー」「対象」と同じ名前のコード・ラベル・チーム名は、送るときに自動で選択されます。一致しないものはタグとして入ります。</p>
-        </section>
-
         <section class="panel" data-sg="data">
           <div class="ph">このPCの保存場所</div>
           <p class="small">ライブラリ: <code>${esc(S.paths.root)}</code> <button class="link" data-open="root">開く</button></p>
@@ -171,7 +165,7 @@ S.views.settings = (() => {
           <p class="small">KEIO FILM ROOM Studio <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
           <p class="muted small">慶應義塾体育会バスケットボール部の試合映像を分析・クリップ化・共有するアプリです。データはチームの Google ドライブのフォルダに保存されます。</p>
         </section>
-        ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
+        ${window.KFR_WEB ? '' : updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
         <section class="panel wide" data-sg="keys">
           <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（このMacに保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
@@ -179,12 +173,12 @@ S.views.settings = (() => {
             <div>
               <h4>映像プレイヤー</h4>
               <table class="tbl ktbl">
-                <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td>再生・一時停止</td></tr>
-                <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td>微小シーク（ほぼコマ送り）</td></tr>
+                <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td colspan="2"><b>再生・一時停止</b></td></tr>
+                <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td colspan="2"><b>微小シーク</b><small class="muted">ほぼコマ送り</small></td></tr>
                 <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
-                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.label)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.label)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
-                  <td><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍速` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label>
-                  <small class="muted">${k.speed ? `短く押すと${k.speed}秒とび、押し続けると${k.speed < 1 ? 'ゆっくり（スロー）' : 'その速さで'}進み・戻ります` : '押すたびにとびます'}</small></td></tr>`).join('')}
+                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
+                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押し続けると ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。短く押すと ${k.speed}秒とぶ` : '押すたびにとぶ'}</small></td>
+                  <td class="kv"><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label></td></tr>`).join('')}
               </table>
               <p class="muted small">「倍速」の操作は、短く押すとその数字の秒数だけとび、押し続けるとその速さで進み（戻り）ます。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
             </div>
@@ -213,7 +207,7 @@ S.views.settings = (() => {
         </section>
       </div>
       </div>`;
-    $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur || x.dataset.off === 'filmroom'; });
+    $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
   }
@@ -568,7 +562,7 @@ S.views.settings = (() => {
       const em = t.closest('[data-member]').dataset.member;
       const before = (get('members', em) || {}).role || 'player';
       const role = t.value;
-      const what = { admin: 'メンバーの権限・トリミングの設定など、すべての操作ができるようになります', coach: 'コード・ラベル・FILM ROOM を編集でき、他の人のクリップも削除できるようになります', player: 'コード・ラベル・FILM ROOM の編集や、他の人のクリップの削除ができなくなります' }[role];
+      const what = { admin: 'メンバーの権限・トリミングの設定など、すべての操作ができるようになります', coach: 'コード・ラベルを編集でき、他の人のクリップも削除できるようになります', player: 'コード・ラベルの編集や、他の人のクリップの削除ができなくなります' }[role];
       confirmBox(`${userName(em) || em} さんを「${ROLE[role]}」にしますか？`, `${what}。すぐにチーム全員の画面に反映されます（変更の記録に残ります）。`, `${ROLE[role]}にする`, role === 'admin' ? 'danger' : '').then((ok) => {
         if (!ok) { t.value = before; return; }
         put('members', { id: em, role });
@@ -644,5 +638,7 @@ S.views.settings = (() => {
 
   onChange((w) => { if (S.tab === 'settings' && ['teams', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'members', 'role', 'games', 'fr_config'].includes(w) && !el.contains(document.activeElement)) render(); });
 
-  return { show: render };
+  /** 右上の名前のメニューから、設定の項目を指定して開く */
+  function openSection(k) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (S.tab === 'settings') render(); else setTab('settings'); }
+  return { show: render, open: openSection, menu: menuItems };
 })();

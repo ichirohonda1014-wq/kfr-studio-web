@@ -14,7 +14,7 @@
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="src/styles.css">
 <link rel="stylesheet" href="webapp/web.css">
-<script>window.KFR_WEB_VERSION = '1.12.0-web-20261212-1301';</script>
+<script>window.KFR_WEB_VERSION = '1.13.0-web-20261212-1333';</script>
 </head>
 <body>
 <header class="hdr">
@@ -24,11 +24,10 @@
     <button data-tab="analyze">分析</button>
     <button data-tab="clips">クリップ</button>
     <button data-tab="playlists">プレイリスト</button>
-    <button data-tab="settings">設定</button>
   </nav>
   <div class="hspacer"></div>
   <div class="jobs" id="jobs"></div>
-  <button class="account" id="account"></button>
+  <div class="acctwrap" id="acctWrap"><button class="account" id="account" aria-haspopup="menu"></button><div class="acct-menu" id="acctMenu" role="menu"></div></div>
 </header>
 
 <div id="updateBanner" class="hidden"></div>
@@ -39,7 +38,6 @@
   <section class="tab" id="tab-analyze"></section>
   <section class="tab" id="tab-clips"></section>
   <section class="tab" id="tab-playlists"></section>
-  <section class="tab" id="tab-filmroom"></section>
   <section class="tab" id="tab-settings"></section>
 </main>
 
@@ -59,7 +57,6 @@
 <script src="src/analyze.js"></script>
 <script src="src/clips.js"></script>
 <script src="src/playlists.js"></script>
-<script src="src/filmroom.js"></script>
 <script src="src/update.js"></script>
 <script src="src/settings.js"></script>
 <script src="webapp/start.js"></script>

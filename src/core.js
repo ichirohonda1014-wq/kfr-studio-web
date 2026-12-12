@@ -61,7 +61,7 @@ const visHelp = (v) => (v === 'private'
   ? '自分だけ: 他のメンバーの画面には出ません。ただしチームのフォルダの記録には残るので、完全な秘密ではありません。FILM ROOM に送ると全員に見えます。'
   : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).length)}人）が見られます。`);
 /** 公開範囲を変えたときのお知らせ */
-const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません（FILM ROOM に送ると全員に見えます）。' : 'チームの全員が見られます。'}`, '', 6000);
+const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません。' : 'チームの全員が見られます。'}`, '', 6000);
 const defaultVisibility = () => ((S.db && S.db.settings) || {}).defaultVisibility === 'private' ? 'private' : 'all';
 const lockIcon = (x) => (isPrivate(x) ? '<span class="lock" title="自分だけ（他のメンバーには表示されません）">🔒</span>' : '');
 const userName = (email) => (email === S.me ? '自分' : S.users[email] || (email ? String(email).split('@')[0] : ''));
@@ -416,19 +416,24 @@ function toggleLabel(c, labelId, force) {
 // ------------------------------------------------------------------ キー操作（PlayCut と同じ割り当て。設定で変更できる）
 
 /** 変更できる操作と初期値（このPCの設定 keymap に保存。キーも速さ・秒数も各自で変えられる） */
+// 初期設定（2026-12-12 利用者の指定で刷新）: A/F 押し続けで早戻し・早送り、S/D 押し続けでスロー戻し・スロー送り、Z/V 5秒、Space 再生・停止（固定）。
+// 書いていないものは残すかを見直して: ←/→ スロー（前からの操作）、⌘←/→ 6倍・⌥←/→ 10倍（長い試合を大きく動かす）、⇧←/→ 1秒、⇧Z/⇧V 10秒。
+// 前の版の 3倍（⌘←/→）は A/F と同じなのでなくし、⌘←/→ を 6倍にした。
 const KEY_ACTIONS = [
-  { id: 'shuttle05', speed: 0.5, back: 'ArrowLeft', fwd: 'ArrowRight' },
-  { id: 'shuttle3', speed: 3, back: 'Meta+ArrowLeft', fwd: 'Meta+ArrowRight' },
-  { id: 'shuttle6', speed: 6, back: 'Meta+Shift+ArrowLeft', fwd: 'Meta+Shift+ArrowRight' },
-  { id: 'shuttle10', speed: 10, back: 'Alt+ArrowLeft', fwd: 'Alt+ArrowRight' },
-  { id: 'seek1', sec: 1, back: '', fwd: '' },          // 以前の ←/→。今はキーなし（設定で割り当てられる）
-  { id: 'seek10', sec: 10, back: 'z', fwd: 'v' },
+  { id: 'fast', speed: 3, back: 'a', fwd: 'f', name: '早戻し / 早送り' },
+  { id: 'slow', speed: 0.5, back: 's', fwd: 'd', name: 'スロー戻し / スロー送り' },
+  { id: 'seek5', sec: 5, back: 'z', fwd: 'v', name: '5秒 戻し / 送り' },
+  { id: 'shuttle05', speed: 0.5, back: 'ArrowLeft', fwd: 'ArrowRight', name: 'スロー（矢印）' },
+  { id: 'shuttle6', speed: 6, back: 'Meta+ArrowLeft', fwd: 'Meta+ArrowRight', name: '6倍で早戻し / 早送り' },
+  { id: 'shuttle10', speed: 10, back: 'Alt+ArrowLeft', fwd: 'Alt+ArrowRight', name: '10倍で早戻し / 早送り' },
+  { id: 'seek1', sec: 1, back: 'Shift+ArrowLeft', fwd: 'Shift+ArrowRight', name: '1秒 戻し / 送り' },
+  { id: 'seek10', sec: 10, back: 'Shift+z', fwd: 'Shift+v', name: '10秒 戻し / 送り' },
 ];
 const SPEED_RANGE = [0.1, 16];
 const SEC_RANGE = [0.1, 600];
 /** 操作の説明（速さ・秒数から作る） */
 function keyActionLabel(a) {
-  if (a.speed) return `${a.speed}倍速（短く押すと${a.speed}秒とぶ・押し続けると${a.speed < 1 ? 'スロー' : '早送り'}）`;
+  if (a.speed) return `${a.speed}倍（押し続けると${a.speed < 1 ? 'スロー' : '早送り・早戻し'}）`;
   return `${a.sec}秒 戻し / 送り`;
 }
 function keymap() {

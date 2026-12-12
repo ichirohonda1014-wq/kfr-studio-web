@@ -446,7 +446,6 @@ S.views.playlists = (() => {
     if (act === 'b5' && L.player) L.player.scrubBy(-5, { clampToRange: true });
     if (act === 'f5' && L.player) L.player.scrubBy(5, { clampToRange: true });
     if (act === 'export') exportPl(pl);
-    if (act === 'share') shareClips(queue().map((x) => x.cid));
     if (act === 'delpl') {
       if (!deletable('playlists', [pl.id]).length) return;
       if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません。')) { L.now = null; del('playlists', [pl.id]); }
