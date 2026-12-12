@@ -173,7 +173,6 @@ S.views.playlists = (() => {
           <span class="muted" id="plStat"></span>
           <div class="hspacer"></div>
           <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
-          <button class="btn sm sec" data-a="share">FILM ROOMへ送る</button>
           <button class="btn sm danger" data-a="delpl">削除</button>
         </div>
         <div class="plbody cs">
@@ -199,7 +198,7 @@ S.views.playlists = (() => {
             <div class="plnotes">
               <div class="ph">キャプション <small class="muted" id="plNoteWhere"></small></div>
               <textarea class="inp plcap" id="plCap" rows="3" placeholder="クリップを再生すると書けます" disabled></textarea>
-              <p class="muted small">ここに書いた文字は、再生中の映像の左下にテロップ（クリップのタイトルより小さい文字）で出ます。分析タブ・クリップタブの「キャプション」と同じもので、FILM ROOM に送るときにも使われます。</p>
+              <p class="muted small">ここに書いた文字は、再生中の映像の左下にテロップ（クリップのタイトルより小さい文字）で出ます。分析タブ・クリップタブの「キャプション」と同じものです。</p>
             </div>
           </div>
           <div class="vsplit" id="plVSplit" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>

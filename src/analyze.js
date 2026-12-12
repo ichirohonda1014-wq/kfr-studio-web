@@ -406,7 +406,6 @@ S.views.analyze = (() => {
         <div class="selacts wrap">
           <button class="btn sm" data-s="plmany" title="⌘⌥V">プレイリストへ</button>
           <button class="btn sm sec" data-s="labelsmany" title="⌘E">ラベルをまとめて編集</button>
-          <button class="btn sm sec" data-s="sharemany">FILM ROOMへ</button>
           <div class="hspacer"></div>
           <button class="btn sm danger" data-s="delmany" title="Delete キーでも削除できます">削除</button>
         </div>
@@ -425,11 +424,10 @@ S.views.analyze = (() => {
         ${c.createdBy === S.me ? `<select class="sel sm" data-f="visibility" title="${esc(visHelp(c.visibility || 'all'))}">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(c.visibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>` : ''}
         <select class="sel sm${mode() === 'study' && !c.period ? ' hidden' : ''}" data-f="period" title="期">${['', ...PERIODS].map((p) => `<option value="${p}"${(c.period || '') === p ? ' selected' : ''}>${p || '期なし'}</option>`).join('')}</select>
       </div>` : ''}
-      <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。FILM ROOM に送るときにも使われます）" ${off}>${esc(c ? c.note || '' : '')}</textarea>
+      <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。プレイリストで再生すると映像に小さい文字で出ます）" ${off}>${esc(c ? c.note || '' : '')}</textarea>
       <div class="chips">${ls.map((l) => `<span class="chip">${esc(l.name)}<button data-unlabel="${l.id}">×</button></span>`).join('')}<button class="link" data-s="labels" ${off} title="⌘E">＋ ラベルを編集</button></div>
       <div class="selacts">
         <button class="btn sm sec" data-s="pl" ${off} title="⌘⌥V">プレイリストへ</button>
-        <button class="btn sm sec" data-s="share" ${off}>FILM ROOMへ</button>
         <div class="hspacer"></div>
         <button class="btn sm danger" data-s="del" ${off} title="Delete キーでも削除できます（⌘Z で元に戻せます）">削除</button>
       </div>`;

@@ -360,7 +360,6 @@ S.views.library = (() => {
         <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(g.date || '')}"></label>
         <label class="fld"><span>対戦相手</span><input type="text" name="opponent" value="${esc(g.opponent || '')}" placeholder="例：明治大学"></label>
       </div>
-      <label class="fld"><span>FILM ROOM のシリーズ名（共有時に自動で選択）</span><input type="text" name="series" value="${esc(g.series || '')}" placeholder="例：2026 春季リーグ"></label>
       <label class="fld"><span>メモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
       ${window.KFR_WEB ? '' : `<div class="dlbox">
         <b>映像をこのMacに保存</b>
@@ -374,7 +373,7 @@ S.views.library = (() => {
     if (r.act === 'save') return saveLocal(g);
     if (r.act === 'unsave') return unsaveLocal(g);
     if (r.act !== 'ok') return;
-    put('games', { id: g.id, title: r.vals.title.trim() || g.title, date: r.vals.date, opponent: r.vals.opponent.trim(), series: r.vals.series.trim(), memo: r.vals.memo });
+    put('games', { id: g.id, title: r.vals.title.trim() || g.title, date: r.vals.date, opponent: r.vals.opponent.trim(), memo: r.vals.memo });
   }
 
   /** 試合映像をこのMacに保存（読み込みの待ちをなくす） */

@@ -28,9 +28,9 @@ S.views.settings = (() => {
   // 設定のメニュー（押した項目の欄だけを右に出す。選んだ項目はこのMacに覚える）
   const ST_MENU = [
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
-    ['lists', 'コードリスト・ラベルリスト・チームリスト', '分析で押すボタン・クリップに付ける説明・チーム'],
+    ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
     ['ui', 'UI', '見た目（テーマ）・公開範囲の初期値・2本指の操作'],
-    ['data', 'データ系', 'FILM ROOM に送る解像度・このPCの保存場所'],
+    ['data', 'データ系', 'このPCの保存場所'],
     ['keys', 'キーバインド', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
@@ -66,7 +66,7 @@ S.views.settings = (() => {
             <button class="btn sm sec" data-acct="web">Google ドライブで共有設定を開く</button>
             <button class="btn sm sec" data-acct="change">フォルダを変更…</button>
           </div>
-          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、Google ドライブ（パソコン版）の同期でメンバーのPCに届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定と FILM ROOM の編集はコーチ・管理者ができます。</p>
+          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、Google ドライブ（パソコン版）の同期でメンバーのPCに届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定はコーチ・管理者ができます。</p>
         </section>
         <section class="panel" data-sg="admin">
           <div class="ph">メンバー <small>${isAdmin() ? '権限を決められます（管理者）' : '権限の変更は管理者が行います'}</small></div>
@@ -152,7 +152,7 @@ S.views.settings = (() => {
           <p class="muted small">映像やタイムラインの上で2本指を右へ動かすと進み、左へ動かすと戻ります。速く動かすほど大きく動きます。</p>
         </section>
 
-        <section class="panel" data-sg="data">
+        <section class="panel" data-sg="data" hidden data-off="filmroom">
           <div class="ph">FILM ROOM 共有 <small>このPCの設定</small></div>
           <div class="row2">
             <label class="fld"><span>FILM ROOM に送るクリップの解像度（容量の上限はありません）</span><select class="sel" data-set="shareHeight">${[[720, '720p（推奨・軽い）'], [1080, '1080p'], [0, '元の映像のまま']].map(([h, n]) => `<option value="${h}"${+(s.shareHeight ?? 720) === h ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -213,7 +213,7 @@ S.views.settings = (() => {
         </section>
       </div>
       </div>`;
-    $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
+    $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur || x.dataset.off === 'filmroom'; });
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
   }

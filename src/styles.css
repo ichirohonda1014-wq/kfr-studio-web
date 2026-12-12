@@ -784,4 +784,17 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .stm.on b { color: var(--text); }
 .stwrap .st { flex: 1; min-width: 0; overflow-y: auto; align-content: start; }
 .st > [hidden] { display: none !important; }
-.st[data-show="ui"], .st[data-show="data"], .st[data-show="about"], .st[data-show="admin"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* 設定: 欄は横に並べず、上から順に縦に並べる（幅は右の欄いっぱいに合わせる） */
+.stwrap .st { grid-template-columns: minmax(0, 1fr); }
+.stwrap .st > * { grid-column: 1 / -1; min-width: 0; }
+
+/* 上の切り替え（モード） */
+.tabs-lbl { align-self: center; font-size: 11px; font-weight: 800; color: var(--muted); padding: 0 6px 0 12px; letter-spacing: .04em; white-space: nowrap; }
+
+/* アプリ名: 字の間を詰め、太さをそろえる。「Studio」は金色の小さな札に */
+.brand { display: inline-flex; align-items: center; gap: 8px; font: 800 16px/1 -apple-system, "SF Pro Display", "Helvetica Neue", "Hiragino Sans", sans-serif; letter-spacing: .01em; text-transform: none; color: var(--text); }
+.brand span { margin: 0; font: 800 11px/1 -apple-system, "SF Pro Text", sans-serif; font-style: normal; letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px 3px; border-radius: 5px;
+  background: linear-gradient(135deg, #F7D64A, #E2AE0A); -webkit-background-clip: border-box; background-clip: border-box; color: #14182A; -webkit-text-fill-color: #14182A; }
+.auth-brand { display: flex; align-items: center; gap: 8px; letter-spacing: .01em; font-size: 16px; }
+.auth-brand span { margin: 0; font: 800 11px/1 -apple-system, sans-serif; letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px 3px; border-radius: 5px; background: linear-gradient(135deg, #F7D64A, #E2AE0A); color: #14182A; }

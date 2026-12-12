@@ -4,7 +4,7 @@
 S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
-    games: new Set(), codes: new Set(), labels: new Set(), periods: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
+    games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, player: null, built: false, rate: 1, loop: false, auto: true,
   };
 
@@ -52,7 +52,6 @@ S.views.clips = (() => {
   function matches(c) {
     if (C.games.size && !C.games.has(c.gameId) && !(C.games.has('__single') && isSingle(game(c.gameId)))) return false;
     if (C.codes.size && !C.codes.has(c.codeId || '')) return false;
-    if (C.periods.size && !C.periods.has(c.period || '')) return false;
     if (C.teams.size && !C.teams.has(clipTeam(c))) return false;
     if (C.owners.size && !C.owners.has(c.createdBy || '')) return false;
     if (C.vis && (c.visibility || 'all') !== C.vis) return false;
@@ -82,7 +81,7 @@ S.views.clips = (() => {
     const games = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const nSingle = S.db.clips.filter((c) => isSingle(game(c.gameId))).length;
     const groups = sorted('labelGroups');
-    const any = C.games.size || C.codes.size || C.labels.size || C.periods.size || C.teams.size || C.owners.size || C.vis || C.q;
+    const any = C.games.size || C.codes.size || C.labels.size || C.teams.size || C.owners.size || C.vis || C.q;
     const owners = [...new Set(S.db.clips.map((c) => c.createdBy || ''))].sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : userName(a).localeCompare(userName(b), 'ja')));
     const teams = [...new Set(S.db.clips.map(clipTeam).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
     $('#clFilter').innerHTML = `
@@ -93,12 +92,11 @@ S.views.clips = (() => {
       <div class="fsec"><div class="fl">コード</div>${sorted('codes').map((x) => chip(C.codes.has(x.id), `data-fc="${x.id}"`, x.name, x.color, cnt((c) => c.codeId === x.id))).join('')}
         ${S.db.clips.some((c) => !c.codeId) ? chip(C.codes.has(''), 'data-fc=""', '（コードなし）', '#6E7891', cnt((c) => !c.codeId)) : ''}</div>
       ${teams.length ? `<div class="fsec"><div class="fl">チーム</div>${teams.map((t) => chip(C.teams.has(t), `data-ft="${esc(t)}"`, t, null, cnt((c) => clipTeam(c) === t))).join('')}</div>` : ''}
-      <div class="fsec"><div class="fl">期</div>${['1Q', '2Q', '3Q', '4Q', 'OT'].map((p) => chip(C.periods.has(p), `data-fp="${p}"`, p, null, cnt((c) => c.period === p))).join('')}</div>
       ${groups.map((g) => {
         const ls = S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder);
         return ls.length ? `<div class="fsec"><div class="fl">${esc(g.name)}</div>${ls.map((l) => chip(C.labels.has(l.id), `data-fl="${l.id}"`, l.name, g.color, cnt((c) => (c.labels || []).includes(l.id)))).join('')}</div>` : '';
       }).join('')}
-      <p class="muted small">コード・試合・チーム・期は「どれか」、ラベルは「すべて」に一致するクリップを表示します。</p>`;
+      <p class="muted small">コード・試合・チームは「どれか」、ラベルは「すべて」に一致するクリップを表示します。</p>`;
   }
 
   function renderActs(L) {
@@ -107,13 +105,7 @@ S.views.clips = (() => {
       <b>${n}本を選択中</b>
       <button class="btn sm" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="pl">プレイリストへ</button>
-      <button class="btn sm sec" data-a="label">ラベル</button>
-      <button class="btn sm sec" data-a="vis">公開範囲</button>
-      <button class="btn sm sec" data-a="edit">情報を編集</button>
-      <button class="btn sm sec" data-a="share">FILM ROOMへ送る</button>
-      <button class="btn sm sec" data-a="export">mp4で書き出し</button>
-      ${n === 1 ? '<button class="btn sm sec" data-a="analyze">分析で開く</button>' : ''}
-      <button class="btn sm danger" data-a="del">削除</button>
+      <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
       <span class="muted">${L.length}本のクリップ ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
       <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
@@ -127,13 +119,13 @@ S.views.clips = (() => {
     return `<div class="ccard lrow${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
       <div class="cthumb"><img data-clipthumb="${c.id}" alt=""></div>
       <i class="dot" style="background:${esc(clipColor(c))}"></i>
-      <div class="ct2"><b>${lockIcon(c)}${esc(clipTitle(c))}</b><small>${esc(gameLabel(g))} ・ ${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))}</small></div>
+      <div class="ct2"><b>${lockIcon(c)}${esc(clipTitle(c))}</b>${isSingle(g) ? '' : `<small>${esc(gameLabel(g))}</small>`}</div>
       <span class="small">${esc(clipTeam(c))}</span>
       <span>${esc(c.period || '')}</span>
       <span class="mono">${fmtTime(c.start)}</span>
       <span class="mono">${fmtDur(c.end - c.start)}</span>
       <div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>
-      <span class="small">${c.note ? '📝 ' : ''}${c.sharedAt ? '<b class="bdg ok">FILM ROOM済</b>' : ''}</span>
+      <span class="small">${c.note ? '📝' : ''}</span>
     </div>`;
   }
 
@@ -246,7 +238,6 @@ S.views.clips = (() => {
         <button class="btn sm sec" data-zact="labels">ラベルを編集</button>
         <button class="btn sm sec" data-zact="edit">情報を編集</button>
         <button class="btn sm sec" data-zact="pl">プレイリストへ</button>
-        <button class="btn sm sec" data-zact="share">FILM ROOMへ</button>
       </div>
       <p class="muted small">Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ 2本指で横に動かすと前後 ／ Esc 閉じる</p>`;
     $$('[data-zrate]', Z.ov).forEach((b) => b.classList.toggle('on', +b.dataset.zrate === Z.rate));
@@ -422,6 +413,20 @@ S.views.clips = (() => {
       if (mine.length < ids.length) toast(`他の人が作った${ids.length - mine.length}本はそのままです`);
       return;
     }
+    if (a === 'more') { // 細かい操作はここにまとめる（上のボタンを少なくする。利用者の指定）
+      const v = await popMenu(btn, [
+        { head: `${ids.length}本` },
+        { label: 'ラベルを編集（⌘E）', value: 'label' },
+        { label: '公開範囲を変える', value: 'vis' },
+        { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
+        { label: 'mp4で書き出し', value: 'export' },
+        ...(ids.length === 1 ? [{ label: '分析で開く', value: 'analyze' }] : []),
+        { sep: true },
+        { label: '削除', value: 'del' },
+      ]);
+      if (v) return act(v, btn);
+      return;
+    }
     if (a === 'share') return shareClips(ids);
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'export') {
@@ -467,12 +472,11 @@ S.views.clips = (() => {
       const tg = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
       const fg = t.closest('[data-fg]'); if (fg) return tg(C.games, fg.dataset.fg);
       const fc = t.closest('[data-fc]'); if (fc) return tg(C.codes, fc.dataset.fc);
-      const fp = t.closest('[data-fp]'); if (fp) return tg(C.periods, fp.dataset.fp);
       const ft = t.closest('[data-ft]'); if (ft) return tg(C.teams, ft.dataset.ft);
       const fo = t.closest('[data-fo]'); if (fo) return tg(C.owners, fo.dataset.fo);
       const fv = t.closest('[data-fv]'); if (fv) { C.vis = fv.dataset.fv; return render(); }
       const fl = t.closest('[data-fl]'); if (fl) return tg(C.labels, fl.dataset.fl);
-      if (t.closest('[data-clear]')) { C.games.clear(); C.codes.clear(); C.labels.clear(); C.periods.clear(); C.teams.clear(); C.owners.clear(); C.vis = ''; C.q = ''; $('#clQ').value = ''; return render(); }
+      if (t.closest('[data-clear]')) { C.games.clear(); C.codes.clear(); C.labels.clear(); C.teams.clear(); C.owners.clear(); C.vis = ''; C.q = ''; $('#clQ').value = ''; return render(); }
       const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate)); return; }
       const p = t.closest('[data-p]');
       if (p) {
