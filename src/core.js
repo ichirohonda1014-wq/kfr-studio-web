@@ -216,7 +216,7 @@ const onChange = (fn) => S.listeners.push(fn);
  * コード・ラベル・FILM ROOM はコーチ・管理者の記録だけ、メンバーの権限は管理者の記録だけを採用する。
  */
 // 合成の決まりは src/merge.js（自動テストと共有）
-const { TEAM_COLLS, COACH_ONLY, coachRole, lc } = window.KFRMerge;
+const { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, coachRole, lc } = window.KFRMerge;
 const TEAM = { team: null, files: {}, mine: '', snap: {}, timer: 0 };
 const computeRoles = () => KFRMerge.computeRoles(TEAM.team, TEAM.files);
 const mergeTeam = () => KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me);
@@ -278,10 +278,12 @@ function newestTs(k, flds) {
 
 function permissionDenied(coll) {
   if (COACH_ONLY.has(coll) && !isCoach()) {
-    toast(['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
+    toast(['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
+      : ['sharePages', 'shares'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
     return true;
   }
   if (coll === 'members' && !isAdmin()) { toast('メンバーの権限は管理者だけが変更できます', 'err', 5000); return true; }
+  if (ADMIN_COLLS.has(coll) && !isAdmin()) { toast('この設定は管理者だけが変更できます', 'err', 5000); return true; }
   return false;
 }
 
@@ -960,7 +962,8 @@ document.addEventListener('click', async (e) => {
  * 全員の記録ファイルから「誰が・いつ・何を変えたか」を並べる。権限がなくて無視した変更も別に出す。
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
-  labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM' };
+  labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',

@@ -1,0 +1,61 @@
+/* 選手ページ（サインインなし・スマホ向け）。古い Android・LINE の中のブラウザでも動くよう、新しすぎる書き方は使わない */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; background: #0E1320; color: #EEF1F7; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+body { min-height: 100vh; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.p-msg { padding: 40px 20px; text-align: center; color: #A9B2C7; line-height: 1.8; }
+.p-msg b { color: #EEF1F7; display: block; font-size: 18px; margin-bottom: 6px; }
+.p-msg .p-btn { margin-top: 14px; }
+
+/* 一覧 */
+.p-head { padding: 18px 16px 10px; border-bottom: 1px solid #222A3D; }
+.p-brand { font-size: 12px; letter-spacing: .12em; color: #E5322D; font-weight: 700; }
+.p-name { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.p-list { padding: 8px 12px 40px; }
+.p-bundle { display: block; width: 100%; text-align: left; background: #161D2E; border: 1px solid #222A3D; border-radius: 12px; padding: 14px; margin: 10px 0; }
+.p-bundle:active { background: #1D2639; }
+.p-bundle .t { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.p-bundle .m { margin-top: 6px; color: #C9D0DE; font-size: 14px; white-space: pre-wrap; }
+.p-bundle .s { margin-top: 8px; color: #8C96AD; font-size: 12px; }
+.p-new { background: #E5322D; color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 99px; font-weight: 700; }
+.p-done { color: #3DD68C; font-size: 15px; }
+.p-empty { color: #8C96AD; text-align: center; padding: 40px 10px; }
+
+/* 再生 */
+.p-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #0A0E19; }
+.p-top .back { font-size: 15px; padding: 8px 10px; border-radius: 8px; background: #1D2639; white-space: nowrap; }
+.p-top .ttl { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-top .cnt { color: #A9B2C7; font-size: 13px; white-space: nowrap; text-align: right; }
+.p-stage { position: relative; background: #000; }
+.p-stage video { display: block; width: 100%; max-height: 62vh; background: #000; }
+.p-cover { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
+.p-cover button { width: 84px; height: 84px; border-radius: 50%; background: rgba(229, 50, 45, .92); font-size: 34px; color: #fff; }
+.p-cover .p-wait { color: #fff; font-size: 14px; background: rgba(0, 0, 0, .6); padding: 8px 14px; border-radius: 8px; }
+.p-point { background: #121A2B; border-left: 4px solid #E5322D; padding: 10px 12px; min-height: 22px; }
+.p-point .it { font-weight: 700; font-size: 15px; }
+.p-point .nt { color: #DDE3EE; font-size: 15px; margin-top: 3px; white-space: pre-wrap; line-height: 1.5; }
+.p-point .lbl { font-size: 10px; letter-spacing: .12em; color: #E5322D; font-weight: 700; }
+.p-bar { padding: 12px 14px 4px; }
+.p-bar input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: #E5322D; }
+.p-time { display: flex; justify-content: space-between; color: #A9B2C7; font-size: 12px; font-variant-numeric: tabular-nums; }
+.p-ctl { display: flex; gap: 8px; padding: 6px 12px; }
+.p-ctl button { flex: 1; height: 54px; border-radius: 12px; background: #1D2639; font-size: 16px; font-weight: 700; }
+.p-ctl button.main { background: #E5322D; color: #fff; font-size: 22px; }
+.p-ctl button:disabled { opacity: .35; }
+.p-ctl button.on { background: #2B3A5C; box-shadow: inset 0 0 0 2px #6E8BFF; }
+.p-speed { display: flex; gap: 6px; padding: 6px 12px; }
+.p-speed button { flex: 1; height: 44px; border-radius: 10px; background: #161D2E; border: 1px solid #222A3D; font-size: 15px; font-weight: 700; }
+.p-speed button.on { background: #E5322D; border-color: #E5322D; color: #fff; }
+.p-msgbox { margin: 8px 12px 0; padding: 10px 12px; border-radius: 10px; background: #161D2E; color: #C9D0DE; font-size: 14px; white-space: pre-wrap; }
+.p-items { padding: 8px 12px 40px; }
+.p-items .h { color: #8C96AD; font-size: 12px; margin: 10px 2px 6px; }
+.p-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 12px; border-radius: 10px; background: #121A2B; margin: 6px 0; font-size: 14px; }
+.p-item.cur { background: #2B1A20; box-shadow: inset 0 0 0 2px #E5322D; }
+.p-item .n { color: #8C96AD; width: 22px; text-align: right; font-variant-numeric: tabular-nums; }
+.p-item .x { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-item .d { color: #8C96AD; font-size: 12px; }
+.p-item .ok { color: #3DD68C; width: 16px; }
+.p-end { padding: 18px 14px; text-align: center; }
+.p-btn { display: inline-block; padding: 12px 18px; border-radius: 10px; background: #1D2639; font-weight: 700; margin: 4px; }
+.p-btn.red { background: #E5322D; color: #fff; }
+.p-diag { margin: 10px 12px; padding: 10px 12px; border-radius: 10px; background: #0A0E19; color: #A9B2C7; font: 12px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }

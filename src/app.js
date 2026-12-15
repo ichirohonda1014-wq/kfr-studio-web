@@ -20,9 +20,9 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  * 権限ごとの「モード」の並び（利用者の指定）
  * - 選手: 試合映像・プレイリストを主に。クリップは「ついで」に見たい人向けに、右の端に小さく。分析のボタンは出さない
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
- * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）
+ * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
-const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
@@ -31,7 +31,7 @@ function applyRoleModes() {
   for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k); b.classList.toggle('minor', player && k === 'clips'); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
-  setTab(S.tab || 'library');
+  setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
 }
 function renderAccount() {
   $('#account').innerHTML = `<span class="who">${esc(S.myName || S.me)}<small>${ROLE_NAME[S.role] || ''}</small><i class="caret">▾</i></span>`;

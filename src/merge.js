@@ -14,14 +14,18 @@
  *   - 試合・クリップ・プレイリストの削除（と、削除の取り消し）は、作った人かコーチ・管理者の操作だけ有効。
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
  *   - 試合映像の「トリミング」（games の cuts）は管理者の記録だけ
+ *   - 選手ページ・まとめ（sharePages / shares）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
  *   - ファイル名（<メール>__<PC>.json）と中のメールアドレスが食い違うファイルは、まるごと無視する
  *   - 無視した変更は rejected に入れて返す（管理者の「変更の記録」に出す）
  */
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
-    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config'];
-  const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config']);
+    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig'];
+  const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config',
+    'sharePages', 'shares']);
+  /** 管理者だけが書けるコレクション（members は権限の計算で別に扱う） */
+  const ADMIN_COLLS = new Set(['shareConfig']);
   const coachRole = (r) => r === 'coach' || r === 'admin';
   const lc = (s) => String(s || '').toLowerCase();
   /** 削除できる人が決まっているコレクション */
@@ -92,6 +96,7 @@
         if (!TEAM_COLLS.includes(coll)) continue;
         if (COACH_ONLY.has(coll) && !coach) { reject(file, a, k, '', 'coach', lastTs(f)); continue; }
         if (coll === 'members' && !admins.has(a)) { reject(file, a, k, '', 'members', lastTs(f)); continue; }
+        if (ADMIN_COLLS.has(coll) && !admins.has(a)) { reject(file, a, k, '', 'admin', lastTs(f)); continue; }
         const r = acc[k] || (acc[k] = {});
         for (const [fld, e] of Object.entries(f)) {
           if (!Array.isArray(e)) continue;
@@ -158,7 +163,7 @@
     return { db, roles, owner, rejected, users: Object.fromEntries(Object.entries(users).map(([e, x]) => [e, x.name])) };
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam };
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);

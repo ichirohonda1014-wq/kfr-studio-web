@@ -14,7 +14,7 @@
   const DRIVE = MOCK || 'https://www.googleapis.com';
   const SCOPE = 'https://www.googleapis.com/auth/drive';
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
-  const DIRS = { data: 'データ', people: 'メンバー', games: '試合映像', singles: 'クリップ素材', thumbs: 'サムネイル', fr: 'FILM ROOM' };
+  const DIRS = { data: 'データ', people: 'メンバー', games: '試合映像', singles: 'クリップ素材', thumbs: 'サムネイル', fr: 'FILM ROOM', pages: '選手ページ', shareMedia: '共有用' };
   const TEAM_DIR = '/kfr-team';                           // 画面側の S.team.dir（実際のパスはない）
   const POLL_MS = 20000;
 
@@ -225,7 +225,7 @@
   /** 映像・画像のフォルダの中身を覚える（相対パス → ファイルID） */
   async function scanMedia() {
     const map = {};
-    for (const key of ['games', 'singles', 'thumbs', 'fr']) {
+    for (const key of ['games', 'singles', 'thumbs', 'fr', 'shareMedia']) {
       const id = H.dirIds[key]; if (!id) continue;
       for (const f of await children(id)) if (f.mimeType !== FOLDER_MIME) map[`${DIRS[key]}/${f.name}`] = f.id;
     }
@@ -238,7 +238,7 @@
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
     const top = await children(folderId);
     const dir = (n) => (top.find((f) => f.mimeType === FOLDER_MIME && f.name === n) || {}).id || '';
-    H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs) };
+    H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs), pages: dir(DIRS.pages), shareMedia: dir(DIRS.shareMedia) };
     if (!H.dirIds.data) throw new Error('チームのフォルダではないようです（「データ」フォルダがありません）');
     const dataItems = await children(H.dirIds.data);
     const teamFile = newest(dataItems.filter((f) => f.name === 'チーム.json'));
@@ -425,6 +425,49 @@
     v.removeAttribute('src'); v.load();
     return { file: k, info, thumb, cloudOnly: false, duplicateOf: null, inTeam: '', title: L.file.name.replace(/\.[^.]+$/, ''), date: ymd(L.file.lastModified), asIsPossible: true };
   }
+  // ---------------------------------------------------------------- 選手への共有（サインインなしの選手ページ）
+  // ウェブ版は、公開用のファイルと、そこで使う映像だけを1つずつ「リンクを知っている全員（閲覧者）」にする（フォルダごとは公開しない）
+  const PUBLIC_DONE = new Set();
+  async function makePublic(id) {
+    if (PUBLIC_DONE.has(id)) return;
+    try {
+      await req('POST', `/drive/v3/files/${id}/permissions`, { params: { ...common, fields: 'id' },
+        body: JSON.stringify({ type: 'anyone', role: 'reader', allowFileDiscovery: false }), headers: { 'Content-Type': 'application/json' } });
+    } catch (e) {
+      if (e.status === 403) {
+        const why = (/"reason":\s*"([^"]+)"/.exec(e.detail || '') || [])[1] || '不明';
+        throw Object.assign(new Error('Google ドライブで「リンクを知っている全員」に公開できませんでした。チームのフォルダの持ち主のアカウント（大学・会社のアカウントなど）の設定で、外への公開が禁止されている可能性があります。'
+          + `（Google の理由: ${why}）`), { code: 'nopublic' });
+      }
+      throw e;
+    }
+    PUBLIC_DONE.add(id);
+  }
+  async function sharePublish({ rel, payload }) {
+    await scanMedia(); // アップロードしたばかりの映像も見つけられるように
+    const { payload: out, missing } = KFRShare.withIds(payload, H.rel2id);
+    if (missing.length) throw new Error(`映像がまだ Google ドライブにありません（${missing.length}本）。アップロード・コピーが終わってから、もう一度押してください`);
+    for (const id of new Set(KFRShare.payloadRels(out))) await makePublic(id);
+    if (!H.dirIds.pages) H.dirIds.pages = await createFolder(H.folderId, DIRS.pages);
+    const name = rel.split('/').pop();
+    const ex = newest((await children(H.dirIds.pages)).filter((f) => f.name === name));
+    let fileId;
+    if (ex) { fileId = ex.id; await updateJson(fileId, out); } else fileId = await createJson(H.dirIds.pages, name, out);
+    await makePublic(fileId);
+    return { fileId, count: KFRShare.payloadRels(out).length };
+  }
+  /** URL を作り直すとき: 前の公開用のファイルの公開をやめて、「データ」の中へ移す（消さない） */
+  async function shareUnpublish({ rel }) {
+    if (!H.dirIds.pages) return false;
+    const name = rel.split('/').pop();
+    const ex = newest((await children(H.dirIds.pages)).filter((f) => f.name === name));
+    if (!ex) return false;
+    await req('DELETE', `/drive/v3/files/${ex.id}/permissions/anyoneWithLink`, { params: common, raw: true }).catch(() => {});
+    await req('PATCH', `/drive/v3/files/${ex.id}`, { params: { ...common, addParents: H.dirIds.data, removeParents: H.dirIds.pages, fields: 'id' },
+      body: JSON.stringify({ name: name.replace(/\.json$/, '') + '-' + Date.now() + '.json' }), headers: { 'Content-Type': 'application/json' } });
+    PUBLIC_DONE.delete(ex.id);
+    return true;
+  }
   async function createFolder(parentId, name) {
     const r = await req('POST', '/drive/v3/files', { params: { ...common, fields: 'id' }, body: JSON.stringify({ name, parents: [parentId], mimeType: FOLDER_MIME }), headers: { 'Content-Type': 'application/json' } });
     return r.id;
@@ -584,6 +627,9 @@
     // Mac 版だけの操作（変換が必要な映像・複数のファイルをつなげる・このMacの元ファイル）
     startDrag: () => {}, relinkGame: notWeb, dropLocal: notWeb,
     joinGames: async () => { throw new Error('複数の映像を1つの試合につなげるのは Mac 版だけです。Mac 版で追加してください'); },
+    sharePublish, shareUnpublish,
+    shareCut: async () => { throw new Error('クリップだけを切り出して送るのは Mac 版だけです。Mac 版で送るか、「クリップだけ送る」を外してください'); },
+    shareLite: async () => { throw new Error('軽い版を作るのは Mac 版だけです'); },
 
   };
 })();

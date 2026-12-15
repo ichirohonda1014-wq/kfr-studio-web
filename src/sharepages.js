@@ -1,0 +1,377 @@
+'use strict';
+/*
+ * 「選手に送る」モード（コーチ・管理者だけ）。
+ * クリップ・プレイリスト・試合まるごとを「まとめ」（題名＋ひとこと）にして「選手ページ」に入れ、LINE で送るリンクを作る。
+ * 選手はサインインなしで webapp/p.html を開いて見る（引き継ぎ文書の KEIO FILM ROOM の共有のしかたを、Studio のしくみに合わせたもの）。
+ *
+ * 記録（docs/データ仕様書.md 第8節）
+ *   sharePages: { name, gen, fileId, publishedAt, pubHash }      … 選手ページ。gen は URL を作り直した回数
+ *   shares:     { pageId, title, message, lite, cut, items: [{ k: 'clip'|'game', id, rel? }], sentAt } … まとめ
+ *   shareConfig/main: { apiKey, viewerUrl }                        … 管理者だけ
+ *   games.shareLite: { state, rel }                                … 選手用の軽い版（Mac 版で作る）
+ * 公開用のファイルの中身は src/share.js（buildPayload）。書き出しは api.sharePublish（Mac: main.js、Web: webapp/host.js）
+ */
+S.views.share = (() => {
+  const el = $('#tab-share');
+  const Z = { page: '', retry: {} };
+  const SH = window.KFRShare;
+  const cfg = () => get('shareConfig', 'main') || {};
+  const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const curPage = () => get('sharePages', Z.page) || pages()[0] || null;
+  const PROBLEM = { gone: '消えた', video: '映像がまだない' };
+
+  /** 中身が変わったかを見るための短い印（公開した後に変更があるか） */
+  function hashOf(payload) {
+    const s = JSON.stringify({ ...payload, updatedAt: 0 });
+    let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36) + ':' + s.length;
+  }
+  const payloadOf = (pageId) => SH.buildPayload(S.db, pageId, { clipTitle });
+  const linkOf = (page, bundleId) => (page && page.fileId ? SH.viewerLink(cfg(), page.fileId, bundleId) : '');
+  const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); toast('コピーしました'); } catch (_) { toast('コピーできませんでした。文を選んでコピーしてください', 'err'); }
+  }
+
+  // ------------------------------------------------------------ 公開（公開用のファイルを書き出す）
+  /**
+   * 選手ページの公開用のファイルを書き出す。Google ドライブに届いていない映像があるときは、少しずつ時間をおいてやり直す（このアプリを開いている間）
+   */
+  async function publish(pageId, { quiet = false, attempt = 0 } = {}) {
+    clearTimeout(Z.retry[pageId]); delete Z.retry[pageId];
+    const page = get('sharePages', pageId); if (!page) return false;
+    let payload;
+    try { payload = payloadOf(pageId); } catch (e) { toast(e.message, 'err'); return false; }
+    const later = (why) => {
+      if (attempt >= 40) { toast(`公開できませんでした: ${why}`, 'err', 8000); render(); return false; }
+      Z.retry[pageId] = setTimeout(() => publish(pageId, { quiet: true, attempt: attempt + 1 }), 15000);
+      if (!quiet) toast('Google ドライブに映像が届くのを待っています。届いたら自動で公開します（このアプリを開いたままにしてください）', '', 7000);
+      render();
+      return false;
+    };
+    try {
+      const r = await api.sharePublish({ rel: SH.pageFileRel(page), payload });
+      if (r.pending) return later('公開用のファイルが Google ドライブに届きませんでした');
+      const moved = page.fileId && page.fileId !== r.fileId;
+      put('sharePages', { id: pageId, fileId: r.fileId, publishedAt: Date.now(), pubHash: hashOf(payload) });
+      if (moved) toast('選手ページのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
+      else if (!quiet) toast('選手ページを公開しました');
+      else toast(`「${page.name}」を公開しました`);
+      return true;
+    } catch (e) {
+      if (/まだ|アップロード中|届いて/.test(e.message || '') && attempt < 40) return later(e.message);
+      toast(e.message || '公開できませんでした', 'err', 10000);
+      render();
+      return false;
+    }
+  }
+  const waiting = (pageId) => !!Z.retry[pageId];
+  function pubState(page) {
+    if (waiting(page.id)) return { t: 'Google ドライブに映像が届くのを待っています…', k: 'warn' };
+    if (!page.fileId) return { t: 'まだ公開していません', k: 'warn' };
+    let now = ''; try { now = hashOf(payloadOf(page.id)); } catch (_) {}
+    if (now && now !== page.pubHash) return { t: '公開した後に変更があります（「公開し直す」を押すと選手の画面に反映されます）', k: 'warn' };
+    return { t: `公開中（${new Date(page.publishedAt || 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）`, k: '' };
+  }
+
+  /** 軽い版・切り出しが必要なら作る（Mac 版だけ）。終わったら公開し直す */
+  async function prepareMedia(sh) {
+    const jobs = [];
+    if (sh.cut) {
+      const need = sh.items.map((it, i) => ({ it, i })).filter(({ it }) => it.k === 'clip' && !it.rel && get('clips', it.id));
+      if (need.length) {
+        const list = need.map(({ it, i }) => {
+          const c = get('clips', it.id); const g = game(c.gameId);
+          return { gameId: g.id, rel: gameRel(g), start: c.start, end: c.end, title: clipTitle(c), out: `${SH.SHARE_DIR}/${sh.id}-${i}.mp4`, i };
+        });
+        jobs.push(api.shareCut({ items: list, jobId: startJob('送るクリップを切り出し') }).then(() => {
+          const cur = get('shares', sh.id); if (!cur) return;
+          const items = cur.items.map((it, i) => { const m = list.find((x) => x.i === i); return m && it.id === sh.items[i].id ? { ...it, rel: m.out } : it; });
+          put('shares', { id: sh.id, items });
+        }));
+      }
+    }
+    if (sh.lite) {
+      const gids = new Set();
+      for (const it of sh.items) {
+        const g = it.k === 'game' ? game(it.id) : game((get('clips', it.id) || {}).gameId);
+        if (g && !(g.shareLite && g.shareLite.state === 'ready') && gameRel(g)) gids.add(g.id);
+      }
+      for (const gid of gids) {
+        const g = game(gid);
+        const out = `${SH.SHARE_DIR}/${gid}-720p.mp4`;
+        jobs.push(api.shareLite({ gameId: gid, rel: gameRel(g), out, duration: g.duration, title: g.title, jobId: startJob('選手用の軽い版') })
+          .then(() => put('games', { id: gid, shareLite: { state: 'ready', rel: out, at: Date.now() } })));
+      }
+    }
+    if (!jobs.length) return;
+    const rs = await Promise.allSettled(jobs);
+    const bad = rs.find((r) => r.status === 'rejected');
+    if (bad) jobError(bad.reason);
+    await publish(sh.pageId, { quiet: true });
+  }
+
+  // ------------------------------------------------------------ 画面
+  function render() {
+    if (!el.classList.contains('on')) return;
+    const list = pages();
+    const page = curPage();
+    if (page) Z.page = page.id;
+    el.innerHTML = `
+      <div class="sp">
+        <aside class="sp-pages">
+          <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 新規</button></div>
+          ${list.map((p) => `<button class="plrow${page && p.id === page.id ? ' on' : ''}" data-page="${esc(p.id)}"><b>${esc(p.name || '（名前なし）')}</b>
+            <small>${SH.pageShares(S.db, p.id).length}件のまとめ${p.fileId ? '' : ' ・ 未公開'}</small></button>`).join('')}
+          <p class="muted small sp-help">選手ページ＝選手に送るリンク1つ分です（例: 全員・ガード・1年生）。選手はサインインなしで、送ったものだけを見られます。</p>
+          ${isAdmin() ? '<button class="btn sec sm" id="spCfg" style="width:100%">⚙ 選手への共有の設定</button>' : ''}
+        </aside>
+        <div class="sp-main">${page ? pageHtml(page) : emptyHtml()}</div>
+      </div>`;
+  }
+  function emptyHtml() {
+    return `<div class="empty big"><h3>選手にクリップを送る</h3>
+      <p>クリップ・プレイリスト・試合まるごとを「まとめ」にして、選手ページに入れます。<br>選手は LINE で届いたリンクを開くだけで、サインインなしで見られます。</p>
+      <button class="btn" id="spNew2">＋ 選手ページを作る</button></div>`;
+  }
+  function pageHtml(page) {
+    const c = cfg();
+    const st = pubState(page);
+    const link = linkOf(page);
+    const shares = SH.pageShares(S.db, page.id);
+    return `
+      <div class="sp-head">
+        <div><h2>${esc(page.name || '（名前なし）')}</h2><div class="small ${st.k ? 'sp-warn' : 'muted'}">${esc(st.t)}</div></div>
+        <div class="hspacer"></div>
+        <button class="btn sec sm" data-pa="publish">${page.fileId ? '公開し直す' : '公開する'}</button>
+        <button class="btn sec sm" data-pa="menu">…</button>
+      </div>
+      ${!c.apiKey ? `<div class="sp-note">リンクを作るには、管理者が「⚙ 選手への共有の設定」で Google の鍵を入れる必要があります。まとめは先に作っておけます。</div>` : ''}
+      ${link ? `<div class="sp-link"><span class="small muted">このページのリンク（届いたまとめが新しい順に並びます）</span>
+        <div class="sp-linkrow"><input class="inp" readonly value="${esc(link)}"><button class="btn sec sm" data-pa="copy">コピー</button><button class="btn sm" data-pa="line">LINEで送る</button></div></div>` : ''}
+      <div class="sp-bar"><button class="btn" data-pa="new">＋ まとめを作って送る</button></div>
+      ${shares.length ? shares.map((sh) => shareCard(page, sh)).join('') : '<div class="empty sm">まだ何も送っていません。</div>'}`;
+  }
+  function shareCard(page, sh) {
+    const items = SH.resolveItems(sh, S.db, { clipTitle });
+    const bad = items.filter((x) => x.problem);
+    const total = SH.totalSec(items);
+    const d = new Date(sh.sentAt || sh.createdAt || 0);
+    return `<div class="sp-card">
+      <div class="sp-card-h"><b>${esc(sh.title || '（題名なし）')}</b>
+        ${sh.lite ? '<span class="bdg sub">軽い版</span>' : ''}${sh.cut ? '<span class="bdg sub">クリップだけ</span>' : ''}
+        <div class="hspacer"></div><span class="small muted">${d.getMonth() + 1}/${d.getDate()} ・ ${items.length - bad.length}本 ・ ${SH.fmtLen(total)}</span></div>
+      ${sh.message ? `<div class="sp-card-m">${esc(sh.message)}</div>` : ''}
+      <div class="sp-card-i">${items.map((x, i) => `<span class="${x.problem ? 'bdg err' : 'bdg sub'}" title="${x.problem ? esc(PROBLEM[x.problem] || '') : ''}">${i + 1}. ${esc(x.title)}${x.kind === 'game' ? '（試合）' : ''}${x.problem ? ` ・ ${esc(PROBLEM[x.problem] || '')}` : ''}</span>`).join('')}</div>
+      ${bad.length ? `<div class="small sp-warn">送れないものが ${bad.length}本 あります（選手の画面には出ません）</div>` : ''}
+      <div class="sp-card-f">
+        <button class="btn sm" data-sa="send" data-id="${esc(sh.id)}">LINEで送る</button>
+        <button class="btn sec sm" data-sa="edit" data-id="${esc(sh.id)}">編集</button>
+        <button class="btn danger sm" data-sa="del" data-id="${esc(sh.id)}">取り消す</button>
+      </div></div>`;
+  }
+
+  // ------------------------------------------------------------ 選手ページの操作
+  async function newPage() {
+    const name = await promptBox('新しい選手ページ', '名前（例: 全員・ガード・1年生。選手の画面の一番上に出ます）', '');
+    if (!name) return;
+    const [p] = put('sharePages', { name, gen: 0 });
+    Z.page = p.id; render();
+  }
+  async function pageMenu(anchor, page) {
+    const v = await popMenu(anchor, [
+      { label: '名前を変更', value: 'rename' },
+      { label: 'URL を作り直す（前のリンクを使えなくする）', value: 'reissue' },
+      { sep: true },
+      { label: 'この選手ページを削除', value: 'delete' },
+    ]);
+    if (v === 'rename') {
+      const name = await promptBox('選手ページの名前', '名前', page.name || '');
+      if (name) { put('sharePages', { id: page.id, name }); if (page.fileId) publish(page.id, { quiet: true }); }
+    }
+    if (v === 'reissue') {
+      const ok = await confirmBox('URL を作り直しますか？', '前のリンクは使えなくなります（LINE で転送されたリンクも開けなくなります）。作り直したら、選手に新しいリンクを送ってください。', '作り直す', '');
+      if (!ok) return;
+      try { if (page.fileId) await api.shareUnpublish({ rel: SH.pageFileRel(page) }); } catch (e) { toast(e.message, 'err', 6000); return; }
+      put('sharePages', { id: page.id, gen: (page.gen || 0) + 1, fileId: '', pubHash: '', publishedAt: 0 });
+      await publish(page.id);
+    }
+    if (v === 'delete') {
+      const ok = await confirmBox(`「${page.name}」を削除しますか？`, '選手のリンクは使えなくなります。中のまとめも消えます（クリップ・試合映像は消えません）。');
+      if (!ok) return;
+      try { if (page.fileId) await api.shareUnpublish({ rel: SH.pageFileRel(page) }); } catch (e) { toast(e.message, 'err', 6000); return; }
+      del('shares', SH.pageShares(S.db, page.id).map((s) => s.id));
+      del('sharePages', [page.id]);
+      Z.page = ''; render();
+    }
+  }
+  async function sendBox(page, sh) {
+    const link = linkOf(page, sh && sh.id);
+    if (!link) { toast(cfg().apiKey ? 'まだ公開できていません。「公開する」を押してください' : 'リンクを作るには、管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 7000); return; }
+    const text = SH.lineText({ share: sh, url: link });
+    const r = await modal('選手に送る', `
+      <p class="muted small">この文を LINE で送ってください。選手はリンクを開くとすぐ${sh ? 'このまとめ' : '一覧'}を見られます（サインインなし）。</p>
+      <textarea class="inp sp-text" readonly rows="5">${esc(text)}</textarea>
+      <p class="muted small">リンクを知っている人は誰でも見られます（転送されたら転送先も）。困ったときは「…」→「URL を作り直す」。</p>`,
+    [['cancel', '閉じる', 'sec'], ['copy', 'コピー', 'sec'], ['line', 'LINEで送る', '']], { width: 520 });
+    if (r.act === 'copy') copy(text);
+    if (r.act === 'line') api.openExternal(lineUrl(text));
+  }
+
+  // ------------------------------------------------------------ まとめを作る・直す
+  function sourceRows(kind, q) {
+    q = String(q || '').trim().toLowerCase();
+    const hit = (s) => !q || String(s || '').toLowerCase().includes(q);
+    if (kind === 'clip') {
+      return [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .filter((c) => hit(clipTitle(c)) || hit(gameLabel(game(c.gameId))) || hit(c.note)).slice(0, 300)
+        .map((c) => ({ k: 'clip', id: c.id, t: clipTitle(c), s: `${gameLabel(game(c.gameId))} ・ ${fmtDur(c.end - c.start)}`, lock: isPrivate(c) }));
+    }
+    if (kind === 'playlist') {
+      return S.db.playlists.filter((p) => hit(p.name)).map((p) => ({ k: 'playlist', id: p.id, t: p.name || '（名前なし）', s: `${(p.items || []).filter((id) => get('clips', id)).length}本`, lock: isPrivate(p) }));
+    }
+    return realGames().filter((g) => hit(g.title) || hit(g.opponent)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      .map((g) => ({ k: 'game', id: g.id, t: g.title || '試合', s: `${g.date || ''} ・ ${fmtTime(g.duration || 0)}${gameRel(g) ? '' : ' ・ 映像がまだない'}` }));
+  }
+  async function editShare(page, sh) {
+    const isNew = !sh;
+    let items = sh ? sh.items.map((x) => ({ ...x })) : [];
+    let kind = 'clip';
+    const web = !!window.KFR_WEB;
+    const itemsHtml = () => {
+      const res = SH.resolveItems({ id: 'x', items, lite: false }, S.db, { clipTitle });
+      return items.length ? res.map((x, i) => `<div class="sp-it${x.problem ? ' bad' : ''}"><span class="n">${i + 1}</span><span class="t">${esc(x.title)}${x.kind === 'game' ? ' <small class="muted">（試合まるごと）</small>' : ''}${x.problem ? ` <small class="sp-warn">${esc(PROBLEM[x.problem])}</small>` : ''}</span>
+        <small class="muted">${x.e != null ? fmtDur(x.e - x.s) : ''}</small>
+        <button class="x" data-up="${i}" title="上へ">↑</button><button class="x" data-dn="${i}" title="下へ">↓</button><button class="x" data-rm="${i}" title="外す">×</button></div>`).join('')
+        + `<div class="small muted sp-total">合計 ${SH.fmtLen(SH.totalSec(res))}</div>`
+        : '<div class="empty sm">右から、送るクリップ・プレイリスト・試合を「＋」で足してください（足した順に再生されます）。</div>';
+    };
+    const r = await modal(isNew ? `まとめを作って「${page.name}」に送る` : 'まとめを直す', `
+      <div class="sp-ed">
+        <div class="sp-ed-l">
+          <label class="fld"><span>題名（選手の画面とLINEの文に出ます）</span><input type="text" name="title" maxlength="60" value="${esc((sh && sh.title) || '')}" placeholder="例: 昨日のDF 5本"></label>
+          <label class="fld"><span>ひとこと</span><textarea name="message" rows="2" maxlength="400" placeholder="例: 2本目の寄りの速さを見ておいて">${esc((sh && sh.message) || '')}</textarea></label>
+          <div class="sp-opts">
+            <label><input type="checkbox" name="lite"${sh && sh.lite ? ' checked' : ''}${web ? ' disabled' : ''}> 軽い版で送る（720p。スマホの通信量が少ない。Mac 版で作成）</label>
+            <label><input type="checkbox" name="cut"${sh && sh.cut ? ' checked' : ''}${web ? ' disabled' : ''}> クリップだけ送る（送る範囲だけ切り出す。元の試合映像は渡さない。Mac 版で作成）</label>
+            ${web ? '<div class="small muted">この2つは Mac 版だけでできます。</div>' : ''}
+          </div>
+          <div class="ph" style="margin-top:8px">送るもの（この順に再生）</div>
+          <div id="spItems" class="sp-items">${itemsHtml()}</div>
+        </div>
+        <div class="sp-ed-r">
+          <div class="seg" id="spKind"><button data-k="clip" class="on">クリップ</button><button data-k="playlist">プレイリスト</button><button data-k="game">試合まるごと</button></div>
+          <input class="inp" id="spQ" placeholder="さがす（題名・試合・キャプション）" style="width:100%;margin:8px 0">
+          <div id="spSrc" class="sp-src"></div>
+        </div>
+      </div>
+      <p class="muted small">キャプション（クリップのメモ）は、選手の画面で動画のすぐ下に出ます。</p>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', isNew ? '選手ページに入れて送る' : '保存して公開し直す', '']], {
+      width: 980,
+      onOpen: (ov) => {
+        const src = $('#spSrc', ov), list = $('#spItems', ov), qEl = $('#spQ', ov);
+        const drawSrc = () => {
+          const rows = sourceRows(kind, qEl.value);
+          src.innerHTML = rows.length ? rows.map((x) => `<div class="sp-srow"><div class="t">${x.lock ? '🔒 ' : ''}${esc(x.t)}<small class="muted">${esc(x.s)}</small></div><button class="btn sm sec" data-add="${esc(x.id)}" data-k="${x.k}">＋</button></div>`).join('')
+            : '<div class="empty sm">見つかりません</div>';
+        };
+        const drawItems = () => { list.innerHTML = itemsHtml(); };
+        $('#spKind', ov).addEventListener('click', (e) => {
+          const b = e.target.closest('[data-k]'); if (!b) return;
+          kind = b.dataset.k; $$('#spKind button', ov).forEach((x) => x.classList.toggle('on', x === b)); drawSrc();
+        });
+        qEl.addEventListener('input', drawSrc);
+        src.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-add]'); if (!b) return;
+          if (b.dataset.k === 'playlist') {
+            const p = get('playlists', b.dataset.add);
+            const ids = (p && p.items || []).filter((id) => get('clips', id));
+            items.push(...ids.map((id) => ({ k: 'clip', id })));
+            toast(`「${p.name}」の ${ids.length}本 を足しました`);
+          } else items.push({ k: b.dataset.k, id: b.dataset.add });
+          drawItems();
+        });
+        list.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-up],[data-dn],[data-rm]'); if (!b) return;
+          const i = +(b.dataset.up ?? b.dataset.dn ?? b.dataset.rm);
+          if (b.dataset.rm != null) items.splice(i, 1);
+          else { const j = b.dataset.up != null ? i - 1 : i + 1; if (j < 0 || j >= items.length) return; [items[i], items[j]] = [items[j], items[i]]; }
+          drawItems();
+        });
+        drawSrc();
+      },
+    });
+    if (r.act !== 'ok') return;
+    const title = String(r.vals.title || '').trim();
+    if (!items.length) { toast('送るものがありません', 'err'); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items }); }
+    const priv = items.filter((it) => it.k === 'clip' && isPrivate(get('clips', it.id))).length;
+    if (priv && !(await confirmBox('「自分だけ」のクリップが入っています', `${priv}本は「自分だけ」のクリップです。選手ページに入れると、リンクを開いた選手に見えます。送りますか？`, '送る', ''))) return;
+    // 前の切り出しは、範囲を変えていなければそのまま使う
+    const keepRel = (it) => (sh && sh.cut && r.vals.cut ? (sh.items.find((x) => x.k === it.k && x.id === it.id && x.rel) || {}).rel : undefined);
+    const rec = {
+      id: sh ? sh.id : undefined, pageId: page.id, title: title || '（題名なし）', message: String(r.vals.message || '').trim(),
+      lite: !!r.vals.lite, cut: !!r.vals.cut,
+      items: items.map((it) => { const rel = it.k === 'clip' ? keepRel(it) : undefined; return rel ? { k: it.k, id: it.id, rel } : { k: it.k, id: it.id }; }),
+      sentAt: (sh && sh.sentAt) || Date.now(), updatedAt: Date.now(),
+    };
+    const [saved] = put('shares', rec);
+    render();
+    if (!cfg().apiKey) { toast('まとめを保存しました。管理者が鍵を設定したら、リンクを作れます', '', 7000); return; }
+    const ok = await publish(page.id);
+    prepareMedia(saved);
+    if (ok && isNew) sendBox(get('sharePages', page.id), saved);
+  }
+
+  // ------------------------------------------------------------ 管理者: 共有の設定
+  async function configBox() {
+    const c = cfg();
+    const r = await modal('選手への共有の設定（管理者）', `
+      <label class="fld"><span>Google の鍵（API キー）</span><input type="text" name="apiKey" value="${esc(c.apiKey || '')}" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>選手ページの場所（ふつうは変えません）</span><input type="text" name="viewerUrl" value="${esc(c.viewerUrl || SH.DEFAULT_VIEWER)}" spellcheck="false"></label>
+      <div class="sp-steps small">
+        <b>はじめに一度だけ（管理者）</b>
+        <ol>
+          <li>Google Cloud のプロジェクト「KEIO FILM ROOM」で「Google Drive API」用の API キーを作る。キーの制限: 使える API を Google Drive API だけに、ウェブサイトを選手ページの場所（github.io）だけにする。</li>
+          <li>Mac 版から送るとき: Google ドライブで、チームのフォルダの「選手ページ」「共有用」「試合映像」「クリップ素材」を「リンクを知っている全員（閲覧者）」にする（ウェブ版から送るときは、使うファイルだけを自動で公開します）。</li>
+          <li>ウェブ版を公開し直す（選手ページ p.html を一緒に公開します）。</li>
+        </ol>
+        <p class="muted">鍵はチームの記録にだけ保存し、公開するページには入れません（選手に送るリンクの # の後ろで渡します）。</p>
+      </div>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 620 });
+    if (r.act !== 'ok') return;
+    put('shareConfig', { id: 'main', apiKey: String(r.vals.apiKey || '').trim(), viewerUrl: String(r.vals.viewerUrl || '').trim() || SH.DEFAULT_VIEWER });
+    toast('保存しました'); render();
+  }
+
+  // ------------------------------------------------------------ 操作の受け取り
+  el.addEventListener('click', async (e) => {
+    const t = e.target;
+    if (t.closest('#spNew, #spNew2')) return newPage();
+    if (t.closest('#spCfg')) return configBox();
+    const pr = t.closest('[data-page]'); if (pr) { Z.page = pr.dataset.page; return render(); }
+    const page = curPage(); if (!page) return;
+    const pa = t.closest('[data-pa]');
+    if (pa) {
+      const a = pa.dataset.pa;
+      if (a === 'publish') { if (!cfg().apiKey) return toast('管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 6000); return publish(page.id); }
+      if (a === 'menu') return pageMenu(pa, page);
+      if (a === 'copy') return copy(linkOf(page));
+      if (a === 'line') return api.openExternal(lineUrl(`${page.name ? page.name + 'の' : ''}選手ページ\n${linkOf(page)}`));
+      if (a === 'new') return editShare(page, null);
+    }
+    const sa = t.closest('[data-sa]');
+    if (sa) {
+      const sh = get('shares', sa.dataset.id); if (!sh) return;
+      if (sa.dataset.sa === 'send') { if (page.fileId && pubState(page).k) await publish(page.id, { quiet: true }); return sendBox(get('sharePages', page.id), sh); }
+      if (sa.dataset.sa === 'edit') return editShare(page, sh);
+      if (sa.dataset.sa === 'del') {
+        if (!(await confirmBox(`「${sh.title}」を取り消しますか？`, '選手ページから消えます（クリップ・試合映像は消えません）。'))) return;
+        del('shares', [sh.id]); render();
+        if (page.fileId) publish(page.id, { quiet: true });
+      }
+    }
+  });
+  onChange((w) => { if (['sharePages', 'shares', 'shareConfig', 'clips', 'games', 'playlists', 'role'].includes(w)) render(); });
+
+  return { show: render, hide() {} };
+})();
