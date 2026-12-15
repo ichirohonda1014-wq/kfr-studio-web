@@ -456,6 +456,8 @@
     await makePublic(fileId);
     return { fileId, count: KFRShare.payloadRels(out).length };
   }
+  /** 選手がこの選手ページを開けるか、鍵だけで確かめる（このページの場所から聞くので、鍵の「ウェブサイトの制限」にそのまま合う） */
+  const shareCheck = ({ apiKey, fileId }) => KFRShare.checkAccess({ apiKey, fileId, fetchFn: (u, o) => fetch(u, o), base: DRIVE });
   /** URL を作り直すとき: 前の公開用のファイルの公開をやめて、「データ」の中へ移す（消さない） */
   async function shareUnpublish({ rel }) {
     if (!H.dirIds.pages) return false;
@@ -627,7 +629,7 @@
     // Mac 版だけの操作（変換が必要な映像・複数のファイルをつなげる・このMacの元ファイル）
     startDrag: () => {}, relinkGame: notWeb, dropLocal: notWeb,
     joinGames: async () => { throw new Error('複数の映像を1つの試合につなげるのは Mac 版だけです。Mac 版で追加してください'); },
-    sharePublish, shareUnpublish,
+    sharePublish, shareUnpublish, shareCheck,
     shareCut: async () => { throw new Error('クリップだけを切り出して送るのは Mac 版だけです。Mac 版で送るか、「クリップだけ送る」を外してください'); },
     shareLite: async () => { throw new Error('軽い版を作るのは Mac 版だけです'); },
 

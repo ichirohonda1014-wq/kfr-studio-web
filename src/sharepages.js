@@ -13,7 +13,7 @@
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: '', retry: {} };
+  const Z = { page: '', retry: {}, access: {}, accTimer: {} };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -54,6 +54,7 @@ S.views.share = (() => {
       if (r.pending) return later('公開用のファイルが Google ドライブに届きませんでした');
       const moved = page.fileId && page.fileId !== r.fileId;
       put('sharePages', { id: pageId, fileId: r.fileId, publishedAt: Date.now(), pubHash: hashOf(payload) });
+      verify(pageId);
       if (moved) toast('選手ページのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
       else if (!quiet) toast('選手ページを公開しました');
       else toast(`「${page.name}」を公開しました`);
@@ -66,11 +67,50 @@ S.views.share = (() => {
     }
   }
   const waiting = (pageId) => !!Z.retry[pageId];
+
+  /**
+   * 選手が本当に開けるかを、選手と同じ形（鍵だけ）で確かめる。結果はこのPCの画面だけに出す（記録には残さない）。
+   * Mac 版は Google ドライブへのアップロードが終わるまで開けないので、「まだ」のあいだは少しずつ時間をおいてやり直す
+   */
+  async function verify(pageId, attempt = 0) {
+    clearTimeout(Z.accTimer[pageId]); delete Z.accTimer[pageId];
+    const page = get('sharePages', pageId); const c = cfg();
+    if (!page || !page.fileId || !c.apiKey || !api.shareCheck) { delete Z.access[pageId]; return; }
+    const fileId = page.fileId;
+    Z.access[pageId] = { state: 'checking', fileId };
+    render();
+    let r;
+    try { r = await api.shareCheck({ apiKey: c.apiKey, viewerUrl: c.viewerUrl, fileId }); } catch (_) { r = { ok: false, reason: 'other' }; }
+    if ((get('sharePages', pageId) || {}).fileId !== fileId) return; // 確かめている間に URL を作り直した
+    if (!r.ok && ['private', 'net'].includes(r.reason) && attempt < 12) {
+      Z.access[pageId] = { state: 'checking', fileId, wait: true };
+      Z.accTimer[pageId] = setTimeout(() => verify(pageId, attempt + 1), 10000);
+      render();
+      return;
+    }
+    Z.access[pageId] = { state: r.ok ? 'ok' : 'bad', reason: r.reason, bad: r.bad, fileId, at: Date.now() };
+    if (!r.ok && SH.ACCESS_TEXT[r.reason]) toast(SH.ACCESS_TEXT[r.reason], 'err', 12000);
+    render();
+  }
+  function accessState(page) {
+    const a = Z.access[page.id];
+    if (!a || a.fileId !== page.fileId) {
+      // この画面を開いてから、まだ確かめていない公開中のページは、一度だけ確かめる
+      if (page.fileId && cfg().apiKey && !Z.accTimer[page.id]) Z.accTimer[page.id] = setTimeout(() => verify(page.id), 0);
+      return null;
+    }
+    if (a.state === 'checking') return { t: a.wait ? '選手が開けるか確かめています（Google ドライブへのアップロードを待っています）…' : '選手が開けるか確かめています…', k: '' };
+    if (a.state === 'bad') return { t: SH.ACCESS_TEXT[a.reason] || '選手が開けません', k: 'warn' };
+    return { t: '選手が開けることを確かめました', k: '' };
+  }
   function pubState(page) {
     if (waiting(page.id)) return { t: 'Google ドライブに映像が届くのを待っています…', k: 'warn' };
     if (!page.fileId) return { t: 'まだ公開していません', k: 'warn' };
     let now = ''; try { now = hashOf(payloadOf(page.id)); } catch (_) {}
+    const acc = accessState(page);
+    if (acc && acc.k) return acc;
     if (now && now !== page.pubHash) return { t: '公開した後に変更があります（「公開し直す」を押すと選手の画面に反映されます）', k: 'warn' };
+    if (acc) return { t: `公開中（${new Date(page.publishedAt || 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}） ・ ${acc.t}`, k: '' };
     return { t: `公開中（${new Date(page.publishedAt || 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）`, k: '' };
   }
 
@@ -181,10 +221,12 @@ S.views.share = (() => {
   async function pageMenu(anchor, page) {
     const v = await popMenu(anchor, [
       { label: '名前を変更', value: 'rename' },
+      ...(page.fileId ? [{ label: '選手が開けるか確かめる', value: 'check' }] : []),
       { label: 'URL を作り直す（前のリンクを使えなくする）', value: 'reissue' },
       { sep: true },
       { label: 'この選手ページを削除', value: 'delete' },
     ]);
+    if (v === 'check') { await verify(page.id); const a = Z.access[page.id]; if (a && a.state === 'ok') toast('選手が開けることを確かめました'); }
     if (v === 'rename') {
       const name = await promptBox('選手ページの名前', '名前', page.name || '');
       if (name) { put('sharePages', { id: page.id, name }); if (page.fileId) publish(page.id, { quiet: true }); }

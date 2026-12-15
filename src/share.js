@@ -128,6 +128,54 @@
     return lines.join('\n');
   }
 
+  /**
+   * 選手がこの選手ページを開けるか、選手と同じ形（鍵だけ・サインインなし）で確かめる。
+   * 公開用のファイルを読み、中の映像も先頭の1バイトだけ読んでみる。
+   * fetchFn: fetch。base: Google ドライブの場所（開発用のまねのとき替える）。referer: Mac 版だけ渡す（鍵の「ウェブサイトの制限」に合わせて、選手ページの場所から来た形にする）
+   * 返す: { ok, reason, bad }  reason は accessReason のどれか
+   */
+  async function checkAccess({ apiKey, fileId, fetchFn, referer = '', base = 'https://www.googleapis.com' }) {
+    if (!apiKey || !fileId) return { ok: false, reason: 'nokey', bad: 0 };
+    const url = (id) => `${String(base).replace(/\/$/, '')}/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
+    const get = async (id, range) => {
+      const headers = {};
+      if (range) headers.Range = 'bytes=0-0';
+      if (referer) headers.Referer = referer;
+      let r;
+      try { r = await fetchFn(url(id), { headers, cache: 'no-store' }); } catch (_) { return { reason: 'net' }; }
+      if (r.ok) return { r };
+      let why = '';
+      try { why = ((await r.json()).error.errors || [])[0].reason || ''; } catch (_) {}
+      return { reason: accessReason(r.status, why) };
+    };
+    const page = await get(fileId, false);
+    if (page.reason) return { ok: false, reason: page.reason, bad: 1 };
+    let json;
+    try { json = await page.r.json(); } catch (_) { return { ok: false, reason: 'other', bad: 1 }; }
+    let bad = 0; let reason = '';
+    for (const id of payloadRels(json)) {
+      const m = await get(id, true);
+      if (m.reason) { bad++; reason = reason || m.reason; }
+    }
+    return { ok: !bad, reason, bad };
+  }
+  /** Google の答え → 理由（download: 共有ドライブのダウンロード禁止／private: 公開されていない・まだ届いていない／key: 鍵／net／other） */
+  function accessReason(status, why) {
+    if (why === 'cannotDownloadFile') return 'download';
+    if (status === 404 || why === 'notFound') return 'private';
+    if (status === 400 || /key|referer|forbidden|blocked/i.test(why)) return 'key';
+    return 'other';
+  }
+  /** 理由ごとの、コーチに見せる文 */
+  const ACCESS_TEXT = {
+    download: '選手が映像を開けません。共有ドライブの設定で、閲覧者のダウンロードが禁止されています（管理者が Google ドライブで「共有ドライブの設定」→「閲覧者と閲覧者（コメント可）にダウンロード、印刷、コピーを許可」をオンにしてください）',
+    private: '選手がまだ開けません。Google ドライブへのアップロードが終わっていないか、「選手ページ」「試合映像」「共有用」のフォルダが「リンクを知っている全員」になっていません（Mac 版から送るときは、管理者がこの3つのフォルダを公開しておきます）',
+    key: '選手が開けません。Google の鍵が正しくないか、鍵の使える場所の制限が合っていません（管理者が「⚙ 選手への共有の設定」を確かめてください）',
+    net: 'インターネットにつながらないため、選手が開けるか確かめられませんでした',
+    other: '選手が開けるか確かめられませんでした（Google ドライブの答えがいつもと違います）',
+    nokey: '',
+  };
+
   const fmtLen = (sec) => { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60); const s = sec % 60; return m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : m ? `${m}分${s ? s + '秒' : ''}` : `${s}秒`; };
   /** まとめの合計の長さ（秒。飛ばす部分は除く） */
   function totalSec(items) {
@@ -139,7 +187,7 @@
     return t;
   }
 
-  const KFRShare = { FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, totalSec, fmtLen, gameMediaRel };
+  const KFRShare = { FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
