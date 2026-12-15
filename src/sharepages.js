@@ -51,6 +51,7 @@ S.views.share = (() => {
     try {
       const r = await api.sharePublish({ rel: SH.pageFileRel(page), payload });
       Z.wait[pageId] = r.waiting || 0;
+      if (r.broken && r.broken.length) repairBroken(pageId, r.broken);
       if (r.pending) { again(); render(); return false; }
       const moved = page.fileId && page.fileId !== r.fileId;
       // 届いていないものがあるうちは、「公開した後に変更あり」と出さないよう、印は全部届いてから付ける
@@ -66,6 +67,16 @@ S.views.share = (() => {
       toast(e.message || '公開できませんでした', 'err', 10000);
       render();
       return false;
+    }
+  }
+  /** 送る用の映像が空だった（前に切り出しに失敗した）クリップは、印を外して作り直す（Mac 版） */
+  function repairBroken(pageId, rels) {
+    if (window.KFR_WEB) return;
+    for (const sh of SH.pageShares(S.db, pageId)) {
+      if (!sh.items.some((it) => it.rel && rels.includes(it.rel))) continue;
+      const items = sh.items.map((it) => (it.rel && rels.includes(it.rel) ? (({ rel, ...rest }) => rest)(it) : it));
+      const [saved] = put('shares', { id: sh.id, items });
+      if (saved) prepareMedia(saved);
     }
   }
   const waiting = (pageId) => !!Z.retry[pageId];
