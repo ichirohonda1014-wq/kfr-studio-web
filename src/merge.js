@@ -14,6 +14,7 @@
  *   - 試合・クリップ・プレイリストの削除（と、削除の取り消し）は、作った人かコーチ・管理者の操作だけ有効。
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
  *   - 試合映像の「トリミング」（games の cuts）は管理者の記録だけ
+ *   - クリップの「止める印」（clips の marks）はコーチ・管理者の記録だけ
  *   - 選手ページ・まとめ（sharePages / shares）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
  *   - ファイル名（<メール>__<PC>.json）と中のメールアドレスが食い違うファイルは、まるごと無視する
@@ -32,6 +33,8 @@
   const GUARDED_DEL = new Set(['games', 'clips', 'playlists']);
   /** 管理者だけが決められる項目 */
   const ADMIN_FIELDS = { games: new Set(['cuts']) };
+  /** コーチ・管理者だけが決められる項目（クリップの「止める印」） */
+  const COACH_FIELDS = { clips: new Set(['marks']) };
   /** ファイル名に使うメールアドレスの形（lib/team.js・webapp/host.js の safe と同じ） */
   const safeName = (s) => lc(s).replace(/[^\w@.+-]/g, '_');
   const MAX_REJECTED = 500;
@@ -101,6 +104,7 @@
         for (const [fld, e] of Object.entries(f)) {
           if (!Array.isArray(e)) continue;
           if (ADMIN_FIELDS[coll] && ADMIN_FIELDS[coll].has(fld) && !admins.has(a)) { reject(file, a, k, fld, 'admin', e[1]); continue; }
+          if (COACH_FIELDS[coll] && COACH_FIELDS[coll].has(fld) && !coach) { reject(file, a, k, fld, 'coach', e[1]); continue; }
           if (fld === 'createdBy') { // 「作った人」は本人が書いたものだけ。一番早いもの
             if (lc(e[0]) !== a) { reject(file, a, k, fld, 'creator', e[1]); continue; }
             if (!r.createdBy || e[1] < r.createdBy[1]) r.createdBy = [e[0], e[1], a];
@@ -163,7 +167,7 @@
     return { db, roles, owner, rejected, users: Object.fromEntries(Object.entries(users).map(([e, x]) => [e, x.name])) };
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam };
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);

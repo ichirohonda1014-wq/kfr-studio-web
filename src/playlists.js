@@ -215,6 +215,7 @@ S.views.playlists = (() => {
         </div>`;
       L.player = new Player($('#plVideo'), { onError: (g) => { const m = $('#plMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
       const v = $('#plVideo');
+      KFRMarks.attachMarks(L.player, v.parentElement, () => (L.now ? KFRMarks.marksIn(get('clips', L.now.cid)) : []));
       v.addEventListener('loadeddata', () => $('#plMsg').classList.add('hidden'));
       v.addEventListener('loadedmetadata', placeTelop);
       new ResizeObserver(placeTelop).observe(v.parentElement);

@@ -17,6 +17,8 @@
   const DEFAULT_VIEWER = 'https://ichirohonda1014-wq.github.io/kfr-studio-web/p.html';
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
+  // 止める印（src/marks.js）。Mac のメインの処理・テストは require、画面は先に読み込んだもの
+  const KM = (typeof module === 'object' && module.exports) ? require('./marks.js') : root.KFRMarks;
   const byId = (list) => new Map((list || []).map((o) => [o.id, o]));
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const readyRel = (v) => (v && v.state === 'ready' && v.rel ? v.rel : '');
@@ -59,14 +61,15 @@
       const g = games.get(c.gameId);
       const title = it.title || clipTitle(c);
       const note = it.note != null ? it.note : (c.note || '');
+      const mk = (cut) => { const m = KM ? KM.forShare(c, cut) : []; return m.length ? { marks: m } : {}; };
       if (it.rel) { // 送るために切り出したファイル（範囲はそのファイルの全体）
-        out.push({ key, kind: 'clip', title, note, rel: it.rel, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [] });
+        out.push({ key, kind: 'clip', title, note, rel: it.rel, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [], ...mk(true) });
         return;
       }
       if (share.cut) return out.push({ key, kind: 'clip', title, note, rel: '', s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [], problem: g ? 'preparing' : 'gone' });
       const rel = gameMediaRel(g, !!share.lite);
       const s = num(c.start); const e = Math.max(s + 0.1, num(c.end, s + 0.1));
-      out.push({ key, kind: 'clip', title, note, rel, s, e, skip: [], ...(rel ? {} : { problem: g ? 'video' : 'gone' }) });
+      out.push({ key, kind: 'clip', title, note, rel, s, e, skip: [], ...mk(false), ...(rel ? {} : { problem: g ? 'video' : 'gone' }) });
     });
     return out;
   }
@@ -91,6 +94,7 @@
       at: num(sh.sentAt || sh.createdAt),
       items: resolveItems(sh, db, opts).filter((x) => !x.problem).map((x) => ({
         key: x.key, kind: x.kind, title: x.title, note: x.note, src: x.rel, s: x.s, e: x.e, ...(x.skip && x.skip.length ? { skip: x.skip } : {}),
+        ...(x.marks && x.marks.length ? { marks: x.marks } : {}),
       })),
     })).filter((b) => b.items.length);
     return { app: 'kfr-share', v: 1, name: page.name || '', updatedAt: opts.now || Date.now(), bundles };

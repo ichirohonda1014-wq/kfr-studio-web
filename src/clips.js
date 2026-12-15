@@ -42,6 +42,7 @@ S.views.clips = (() => {
     $('#clVideo').addEventListener('loadeddata', () => $('#clMsg').classList.add('hidden'));
     $('#clVideo').addEventListener('click', () => C.player.toggle());
     attachScrub($('#clVideo').parentElement, { getPlayer: () => C.player, clampToRange: true });
+    C.marks = KFRMarks.attachMarks(C.player, $('#clVideo').parentElement, () => KFRMarks.marksIn(get('clips', (C.queue || [])[C.qi])));
     bind();
     C.built = true;
     attachSplitter($('#clVSplit1'), $('#clFilter'), { key: 'kfr.split.clFilter', min: 180, max: () => 460 });
@@ -189,6 +190,7 @@ S.views.clips = (() => {
     v.addEventListener('loadeddata', () => ov.querySelector('.vmsg').classList.add('hidden'));
     v.addEventListener('click', () => P.toggle());
     attachScrub(ov.querySelector('.zv-video'), { getPlayer: () => P, clampToRange: true });
+    KFRMarks.attachMarks(P, ov.querySelector('.zv-video'), () => (C.zoom ? KFRMarks.marksIn(get('clips', C.zoom.ids[C.zoom.i])) : []));
     C.zoom = { ov, P, ids, i: Math.max(0, ids.indexOf(id)), rate: C.rate, loop: C.loop };
     zoomPlay();
     ov.addEventListener('click', async (e) => {
@@ -206,6 +208,7 @@ S.views.clips = (() => {
       if (!c) return;
       if (a === 'labels') { await labelPicker(b, [c.id]); return zoomInfo(); }
       if (a === 'edit') { await clipEditor({ ids: [c.id] }); return zoomInfo(); }
+      if (a === 'marks') { Z.P.pause(); await openMarkEditor(c.id); return zoomInfo(); }
       if (a === 'pl') return addToPlaylistMenu(b, [c.id]);
     });
   }
@@ -229,6 +232,12 @@ S.views.clips = (() => {
       return `<button class="zv-pl" data-openpl="${p.id}" title="このプレイリストを開く">${lockIcon(p)}${esc(p.name)}${i >= 0 && rows.length > 1 ? `<small>#${i + 1} ${esc(rows[i].name || '')}</small>` : ''}</button>`;
     }).join('');
   }
+  /** このクリップの止める印の数（ないときは何も出さない） */
+  function markLine(c, zoom) {
+    const n = KFRMarks.marksIn(c).length;
+    const fix = !isCoach() ? '' : zoom ? ' <button class="link" data-zact="marks">直す</button>' : ` <button class="link" data-a="marks1" data-cid="${c.id}">直す</button>`;
+    return n ? `<div class="small muted mk-line">⏸ 止める印 ${n}か所${fix}</div>` : '';
+  }
   function zoomInfo() {
     const Z = C.zoom; if (!Z) return;
     const c = get('clips', Z.ids[Z.i]);
@@ -250,9 +259,11 @@ S.views.clips = (() => {
       </div>
       <div class="tags zv-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('') || '<em class="muted small">ラベルなし</em>'}</div>
       ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
+      ${markLine(c, true)}
       <div class="zv-acts">
         <button class="btn sm sec" data-zact="labels">ラベルを編集</button>
         <button class="btn sm sec" data-zact="edit">情報を編集</button>
+        ${isCoach() ? '<button class="btn sm sec" data-zact="marks">止める印・描画</button>' : ''}
         <button class="btn sm sec" data-zact="pl">プレイリストへ</button>
       </div>
       <p class="muted small">Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ 2本指で横に動かすと前後 ／ Esc 閉じる</p>`;
@@ -393,6 +404,7 @@ S.views.clips = (() => {
       <div class="muted small">${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}<br>${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)}〜${fmtTime(c.end)}（${fmtDur(c.end - c.start)}）</div>
       <div class="tags pl-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('')}<button class="link" data-a="editlabels" data-cid="${c.id}">＋ ラベルを編集</button><button class="link" data-a="editinfo" data-cid="${c.id}">情報を編集</button></div>
       ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
+      ${markLine(c)}
       <label class="ck"><input type="checkbox" id="clAuto" ${C.auto ? 'checked' : ''}> 終わったら次のクリップへ</label>`;
     $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate));
     $('[data-p="loop"]', el).classList.toggle('on', C.loop);
@@ -417,6 +429,7 @@ S.views.clips = (() => {
     if (a === 'pl') return addToPlaylistMenu(btn, ids);
     if (a === 'label') return labelMenu(btn);
     if (a === 'edit') return clipEditor({ ids });
+    if (a === 'marks1') return openMarkEditor(btn.dataset.cid).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'editinfo') return clipEditor({ ids: [btn.dataset.cid] }).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'editlabels') return labelPicker(btn, [btn.dataset.cid]).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'vis') {
@@ -435,6 +448,7 @@ S.views.clips = (() => {
         { label: 'ラベルを編集（⌘E）', value: 'label' },
         { label: '公開範囲を変える', value: 'vis' },
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
+        ...(ids.length === 1 && isCoach() ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
         { label: 'mp4で書き出し', value: 'export' },
         ...(ids.length === 1 ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
@@ -444,6 +458,7 @@ S.views.clips = (() => {
       return;
     }
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
+    if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
       if (window.KFR_WEB && !(await confirmBox(`${ids.length}本を書き出しますか？`, `ウェブ版は、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');

@@ -872,7 +872,8 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .sp-ed-r { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sp-opts { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; margin-bottom: 4px; }
 .sp-items { max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
-.sp-it { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; font-size: 12.5px; }
+.sp-it { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; font-size: 12.5px; }
+.sp-it .sp-it-note { flex: 1 0 calc(100% - 32px); margin-left: 26px; padding: 3px 7px; font-size: 12px; }
 .sp-it:nth-child(odd) { background: var(--soft); }
 .sp-it.bad { opacity: .7; }
 .sp-it .n { width: 20px; text-align: right; color: var(--muted); }
@@ -892,3 +893,31 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .smore { margin-top: 10px; }
 .smore summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 .smore .sbtns { margin-top: 8px; }
+
+/* ---- 止める印・描画（src/marks.js・src/markeditor.js） ---- */
+.mk-ov { position: absolute; inset: 0; z-index: 4; pointer-events: none; container-type: inline-size; }
+.mk-ov.hidden { display: none; }
+.mk-ov svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mk-text { position: absolute; left: 2%; top: 3%; max-width: 62%; padding: .35em .6em; border-radius: 6px; background: rgba(10, 14, 25, .72); color: #fff;
+  font-size: clamp(11px, 1.7cqw, 22px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid #E5322D; }
+.mk-go { position: absolute; right: 2%; bottom: 4%; pointer-events: auto; padding: 5px 12px; border-radius: 99px; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-weight: 700; font-size: 12px; cursor: pointer; }
+.mk-stop { position: absolute; right: 8px; top: 8px; z-index: 5; padding: 3px 9px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 14, 25, .6); color: rgba(255, 255, 255, .55); font-size: 11px; cursor: pointer; }
+.mk-stop.on { color: #fff; border-color: #E5322D; background: rgba(229, 50, 45, .55); }
+.mk-stop.hidden { display: none; }
+.mk-line { margin: 4px 0; }
+.mke { display: flex; gap: 14px; align-items: stretch; }
+.mke-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mke-r { width: 300px; display: flex; flex-direction: column; gap: 8px; }
+.mke-video { flex: none; aspect-ratio: 16/9; min-height: 0; }
+.mke-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.mke-svg.on { pointer-events: auto; cursor: crosshair; }
+.mke-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mke-colors { display: flex; gap: 5px; }
+.mke-colors button { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.mke-colors button.on { border-color: var(--text, #fff); box-shadow: 0 0 0 2px var(--bg, #000); }
+.mke-list { flex: 1; overflow: auto; max-height: 52vh; display: flex; flex-direction: column; gap: 6px; }
+.mke-row { padding: 6px; border-radius: 8px; background: var(--soft); border: 1px solid transparent; }
+.mke-row.on { border-color: #E5322D; }
+.mke-rh { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.mke-row textarea { width: 100%; resize: vertical; font-size: 12.5px; }
+.mke-hint { margin-left: auto; }

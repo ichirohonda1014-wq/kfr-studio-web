@@ -130,6 +130,61 @@
     Array.prototype.forEach.call(app.querySelectorAll('[data-b]'), function (el) { el.onclick = function () { setHash({ b: el.getAttribute('data-b') }); }; });
   }
 
+  // ------------------------------------------------------------ 止める印（コーチのコメント・描画。src/marks.js と同じ決まり）
+  // 「⏸ 止める」がオンなら、再生中に印の時刻を通ったら止まり、押すまで止まったまま。オフなら止まらない（コメントだけ一瞬出す）。
+  // 最初はオン。切り替えたらこの端末が覚える。シークで飛び越えたときは止まらない。
+  function stopOn() { return ls('kfrp.stop') !== '0'; }
+  function shapesSvg(shapes, w, h) {
+    var sw = Math.max(2, w * 0.007), out = '', f = function (n) { return Math.round(n * 10) / 10; };
+    var px = function (s) { return { x1: s.x1 * w, y1: s.y1 * h, x2: s.x2 * w, y2: s.y2 * h }; };
+    var rad = function (p) { return Math.sqrt((p.x2 - p.x1) * (p.x2 - p.x1) + (p.y2 - p.y1) * (p.y2 - p.y1)); };
+    var spots = (shapes || []).filter(function (s) { return s.k === 'spot'; });
+    if (spots.length) {
+      out += '<defs><mask id="pspot"><rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff"/>' +
+        spots.map(function (s) { var p = px(s); return '<circle cx="' + f(p.x1) + '" cy="' + f(p.y1) + '" r="' + f(rad(p)) + '" fill="#000"/>'; }).join('') +
+        '</mask></defs><rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#000" opacity="0.6" mask="url(#pspot)"/>';
+    }
+    (shapes || []).forEach(function (s) {
+      var p = px(s), c = esc(s.c || '#ffd400');
+      if (s.k === 'spot') { out += '<circle cx="' + f(p.x1) + '" cy="' + f(p.y1) + '" r="' + f(rad(p)) + '" fill="none" stroke="' + c + '" stroke-width="' + f(sw * 0.5) + '"/>'; return; }
+      if (s.k === 'circle') { out += '<circle cx="' + f(p.x1) + '" cy="' + f(p.y1) + '" r="' + f(rad(p)) + '" fill="none" stroke="' + c + '" stroke-width="' + f(sw) + '"/>'; return; }
+      var ang = Math.atan2(p.y2 - p.y1, p.x2 - p.x1), hd = Math.max(sw * 3.2, w * 0.025);
+      var bx = p.x2 - Math.cos(ang) * hd * 0.8, by = p.y2 - Math.sin(ang) * hd * 0.8;
+      out += '<line x1="' + f(p.x1) + '" y1="' + f(p.y1) + '" x2="' + f(bx) + '" y2="' + f(by) + '" stroke="' + c + '" stroke-width="' + f(sw) + '" stroke-linecap="round"/>' +
+        '<polygon points="' + f(p.x2) + ',' + f(p.y2) + ' ' + f(p.x2 - Math.cos(ang - 0.45) * hd) + ',' + f(p.y2 - Math.sin(ang - 0.45) * hd) + ' ' + f(p.x2 - Math.cos(ang + 0.45) * hd) + ',' + f(p.y2 - Math.sin(ang + 0.45) * hd) + '" fill="' + c + '"/>';
+    });
+    return out;
+  }
+  function markHide() { if (!P) return; clearTimeout(P.mkT); var o = document.getElementById('pMk'); if (o) { o.innerHTML = ''; o.style.display = 'none'; } }
+  function markShow(m, stopped) {
+    var o = document.getElementById('pMk'); if (!o) return;
+    var v = P.v, w = v.videoWidth || 1600, h = v.videoHeight || 900;
+    o.innerHTML = (stopped && m.shapes && m.shapes.length ? '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' + shapesSvg(m.shapes, w, h) + '</svg>' : '') +
+      (m.text ? '<div class="p-mk-t">' + esc(m.text) + '</div>' : '') +
+      (stopped ? '<button class="p-mk-go" id="pMkGo">▶ 続ける</button>' : '');
+    o.style.display = '';
+    var g = document.getElementById('pMkGo'); if (g) g.onclick = function () { play(); };
+    clearTimeout(P.mkT); if (!stopped) { var me = P; P.mkT = setTimeout(function () { if (P === me) markHide(); }, 2500); }
+  }
+  /** 再生中に、前に見た位置から今の位置までの間に印があれば止める */
+  function markCheck() {
+    var v = P.v, t = v.currentTime, prev = P.mkPrev, it = cur();
+    P.mkPrev = t;
+    if (v.paused || v.seeking || !(t > prev) || t - prev > 0.75 || !it.marks) return;
+    for (var i = 0; i < it.marks.length; i++) {
+      var m = it.marks[i];
+      if (m.t > prev && m.t <= t) {
+        if (stopOn()) { v.pause(); markShow(m, true); } else if (m.text) markShow(m, false);
+        return;
+      }
+    }
+  }
+  function markStopBtn() {
+    var b = document.getElementById('pStop'); if (!b) return;
+    var it = cur(); b.style.display = it && it.marks && it.marks.length ? '' : 'none';
+    b.className = 'p-stop' + (stopOn() ? ' on' : '');
+  }
+
   // ------------------------------------------------------------ 再生（1画面に1本）
   function openBundle(b) {
     markSeen('open:' + b.id);
@@ -141,10 +196,10 @@
 
   function startPlayer(o) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now() };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0 };
     app.innerHTML =
       '<div class="p-top">' + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><div class="cnt" id="pCnt"></div></div>' +
-      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div></div>' +
+      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div></div>' +
       '<div class="p-point"><div class="lbl">COACH\'S POINT</div><div class="it" id="pTitle"></div><div class="nt" id="pNote"></div></div>' +
       '<div class="p-bar"><input type="range" id="pSeek" min="0" max="1" step="0.05" value="0"><div class="p-time"><span id="pNow">0:00</span><span id="pLen">0:00</span></div></div>' +
       '<div class="p-ctl"><button id="pPrev" aria-label="前へ">⏮</button><button id="pBack3">↺ 3秒</button><button class="main" id="pPlay" aria-label="再生・停止">▶</button><button id="pLoop">ループ</button><button id="pNext" aria-label="次へ">⏭</button></div>' +
@@ -162,6 +217,7 @@
     $('pPrev').onclick = function () { if (v.currentTime - cur().s > 2 || P.i === 0) v.currentTime = cur().s; else setItem(P.i - 1, true); };
     $('pNext').onclick = function () { if (P.i < P.items.length - 1) setItem(P.i + 1, true); };
     $('pLoop').onclick = function () { P.loop = !P.loop; $('pLoop').classList.toggle('on', P.loop); };
+    $('pStop').onclick = function () { ls('kfrp.stop', stopOn() ? '0' : '1'); markStopBtn(); if (!stopOn() && !v.paused) markHide(); };
     $('pSpeed').onclick = function (e) { var b = e.target.closest('[data-r]'); if (!b) return; P.rate = +b.getAttribute('data-r'); ls('kfrp.rate', P.rate); applyRate(); };
     var seek = $('pSeek'); P.dragging = false;
     seek.oninput = function () { P.dragging = true; v.currentTime = +seek.value; showTime(); };
@@ -220,6 +276,7 @@
     document.getElementById('pEnd').innerHTML = '';
     document.getElementById('pTitle').textContent = it.title || '';
     document.getElementById('pNote').textContent = it.note || '';
+    markHide(); markStopBtn();
     document.getElementById('pCnt').textContent = (i + 1) + ' / ' + P.items.length;
     document.getElementById('pPrev').disabled = false;
     document.getElementById('pNext').disabled = i >= P.items.length - 1;
@@ -264,6 +321,7 @@
     var v = P.v, it = cur(), t = v.currentTime, e = endOf(it);
     (it.skip || []).forEach(function (c) { if (t >= c.s && t < c.e - 0.05) { v.currentTime = c.e; t = c.e; } });
     if (t < (it.s || 0) - 0.3 && !v.seeking) v.currentTime = it.s || 0;
+    markCheck();
     var len = e - (it.s || 0);
     if (len > 0 && (t - (it.s || 0)) / len >= 0.8) { if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
     if (e && t >= e - 0.04 && !P.dragging && !P.ended) onEnd();
@@ -291,6 +349,8 @@
       cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(loop);
     }
     if (ev === 'pause') { playBtn.textContent = '▶'; cancelAnimationFrame(P.raf); }
+    if (ev === 'playing' || ev === 'seeking') markHide();
+    if (ev === 'seeked' || ev === 'playing') P.mkPrev = v.currentTime;
     if (ev === 'waiting' || ev === 'loadstart') { clearTimeout(P.waitT); P.waitT = setTimeout(function () { if (P && (P.v.readyState < 3)) showCover('wait'); }, 600); }
     if (ev === 'canplay') { clearTimeout(P.waitT); if (!P.started) showCover('play'); else if (!v.paused) showCover(''); }
     if (ev === 'error') { clearTimeout(P.waitT); clearTimeout(P.dogT); showCover('error'); probe(P.src); }

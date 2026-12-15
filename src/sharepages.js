@@ -305,11 +305,13 @@ S.views.share = (() => {
     let items = sh ? sh.items.map((x) => ({ ...x })) : [];
     let kind = 'clip';
     const web = !!window.KFR_WEB;
+    const itemCaption = (it) => { const c = it.k === 'clip' && get('clips', it.id); return c ? String(c.note || '').replace(/\s+/g, ' ').slice(0, 40) : ''; };
     const itemsHtml = () => {
       const res = SH.resolveItems({ id: 'x', items, lite: false }, S.db, { clipTitle });
       return items.length ? res.map((x, i) => `<div class="sp-it${x.problem ? ' bad' : ''}"><span class="n">${i + 1}</span><span class="t">${esc(x.title)}${x.kind === 'game' ? ' <small class="muted">（試合まるごと）</small>' : ''}${x.problem ? ` <small class="sp-warn">${esc(PROBLEM[x.problem])}</small>` : ''}</span>
         <small class="muted">${x.e != null ? fmtDur(x.e - x.s) : ''}</small>
-        <button class="x" data-up="${i}" title="上へ">↑</button><button class="x" data-dn="${i}" title="下へ">↓</button><button class="x" data-rm="${i}" title="外す">×</button></div>`).join('')
+        <button class="x" data-up="${i}" title="上へ">↑</button><button class="x" data-dn="${i}" title="下へ">↓</button><button class="x" data-rm="${i}" title="外す">×</button>
+        ${x.problem === 'gone' ? '' : `<input class="inp sp-it-note" data-note="${i}" maxlength="200" value="${esc(items[i].note || '')}" placeholder="${esc(itemCaption(items[i]) ? `コーチの一言（空ならキャプション: ${itemCaption(items[i])}）` : 'コーチの一言（このまとめだけ）')}">`}</div>`).join('')
         + `<div class="small muted sp-total">合計 ${SH.fmtLen(SH.totalSec(res))}</div>`
         : '<div class="empty sm">右から、送るクリップ・プレイリスト・試合を「＋」で足してください（足した順に再生されます）。</div>';
     };
@@ -332,7 +334,7 @@ S.views.share = (() => {
           <div id="spSrc" class="sp-src"></div>
         </div>
       </div>
-      <p class="muted small">キャプション（クリップのメモ）は、選手の画面で動画のすぐ下に出ます。</p>`,
+      <p class="muted small">クリップごとの「コーチの一言」は、選手の画面で動画のすぐ下に出ます（このまとめだけ。空ならクリップのキャプションが出ます）。</p>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', isNew ? '選手ページに入れて送る' : '保存して公開し直す', '']], {
       width: 980,
       onOpen: (ov) => {
@@ -358,6 +360,7 @@ S.views.share = (() => {
           } else items.push({ k: b.dataset.k, id: b.dataset.add });
           drawItems();
         });
+        list.addEventListener('input', (e) => { const f = e.target.closest('[data-note]'); if (f) items[+f.dataset.note].note = f.value; });
         list.addEventListener('click', (e) => {
           const b = e.target.closest('[data-up],[data-dn],[data-rm]'); if (!b) return;
           const i = +(b.dataset.up ?? b.dataset.dn ?? b.dataset.rm);
@@ -383,7 +386,10 @@ S.views.share = (() => {
     const rec = {
       id: sh ? sh.id : undefined, pageId: page.id, title: title || '（題名なし）', message: String(r.vals.message || '').trim(),
       lite: !web && !!r.vals.lite, cut,
-      items: items.map((it) => { const rel = it.k === 'clip' ? keepRel(it) : undefined; return rel ? { k: it.k, id: it.id, rel } : { k: it.k, id: it.id }; }),
+      items: items.map((it) => {
+        const rel = it.k === 'clip' ? keepRel(it) : undefined; const note = String(it.note || '').trim();
+        return { k: it.k, id: it.id, ...(rel ? { rel } : {}), ...(note ? { note } : {}) };
+      }),
       sentAt: (sh && sh.sentAt) || Date.now(), updatedAt: Date.now(),
     };
     const [saved] = put('shares', rec);
