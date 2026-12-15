@@ -445,8 +445,8 @@
   }
   async function sharePublish({ rel, payload }) {
     await scanMedia(); // アップロードしたばかりの映像も見つけられるように
-    const { payload: out, missing } = KFRShare.withIds(payload, H.rel2id);
-    if (missing.length) throw new Error(`映像がまだ Google ドライブにありません（${missing.length}本）。アップロード・コピーが終わってから、もう一度押してください`);
+    // まだ Google ドライブに無い映像は、今回は外して公開し、あとで足す
+    const { payload: out, missing, waiting } = KFRShare.withIds(payload, H.rel2id, { dropMissing: true });
     for (const id of new Set(KFRShare.payloadRels(out))) await makePublic(id);
     if (!H.dirIds.pages) H.dirIds.pages = await createFolder(H.folderId, DIRS.pages);
     const name = rel.split('/').pop();
@@ -454,7 +454,7 @@
     let fileId;
     if (ex) { fileId = ex.id; await updateJson(fileId, out); } else fileId = await createJson(H.dirIds.pages, name, out);
     await makePublic(fileId);
-    return { fileId, count: KFRShare.payloadRels(out).length };
+    return { fileId, missing, waiting };
   }
   /** 選手がこの選手ページを開けるか、鍵だけで確かめる（このページの場所から聞くので、鍵の「ウェブサイトの制限」にそのまま合う） */
   const shareCheck = ({ apiKey, fileId }) => KFRShare.checkAccess({ apiKey, fileId, fetchFn: (u, o) => fetch(u, o), base: DRIVE });

@@ -13,12 +13,12 @@
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: '', retry: {}, access: {}, accTimer: {} };
+  const Z = { page: '', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {} };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const curPage = () => get('sharePages', Z.page) || pages()[0] || null;
-  const PROBLEM = { gone: '消えた', video: '映像がまだない' };
+  const PROBLEM = { gone: '消えた', video: '映像がまだない', preparing: '切り出し中' };
 
   /** 中身が変わったかを見るための短い印（公開した後に変更があるか） */
   function hashOf(payload) {
@@ -35,38 +35,46 @@ S.views.share = (() => {
 
   // ------------------------------------------------------------ 公開（公開用のファイルを書き出す）
   /**
-   * 選手ページの公開用のファイルを書き出す。Google ドライブに届いていない映像があるときは、少しずつ時間をおいてやり直す（このアプリを開いている間）
+   * 選手ページの公開用のファイルを書き出す。
+   * Google ドライブにまだ届いていない映像（大きい試合映像・切り出したばかりのクリップ）は、今回は外して公開し、
+   * 届いたら自動で公開し直して足す（このアプリを開いている間。時間の上限はない。最初の10分は15秒ごと、その後は1分ごと）
    */
-  async function publish(pageId, { quiet = false, attempt = 0 } = {}) {
+  async function publish(pageId, { quiet = false, startedAt = 0 } = {}) {
     clearTimeout(Z.retry[pageId]); delete Z.retry[pageId];
     const page = get('sharePages', pageId); if (!page) return false;
     let payload;
     try { payload = payloadOf(pageId); } catch (e) { toast(e.message, 'err'); return false; }
-    const later = (why) => {
-      if (attempt >= 40) { toast(`公開できませんでした: ${why}`, 'err', 8000); render(); return false; }
-      Z.retry[pageId] = setTimeout(() => publish(pageId, { quiet: true, attempt: attempt + 1 }), 15000);
-      if (!quiet) toast('Google ドライブに映像が届くのを待っています。届いたら自動で公開します（このアプリを開いたままにしてください）', '', 7000);
-      render();
-      return false;
+    const t0 = startedAt || Date.now();
+    const again = () => {
+      Z.retry[pageId] = setTimeout(() => publish(pageId, { quiet: true, startedAt: t0 }), Date.now() - t0 < 10 * 60000 ? 15000 : 60000);
     };
     try {
       const r = await api.sharePublish({ rel: SH.pageFileRel(page), payload });
-      if (r.pending) return later('公開用のファイルが Google ドライブに届きませんでした');
+      Z.wait[pageId] = r.waiting || 0;
+      if (r.pending) { again(); render(); return false; }
       const moved = page.fileId && page.fileId !== r.fileId;
-      put('sharePages', { id: pageId, fileId: r.fileId, publishedAt: Date.now(), pubHash: hashOf(payload) });
+      // 届いていないものがあるうちは、「公開した後に変更あり」と出さないよう、印は全部届いてから付ける
+      put('sharePages', { id: pageId, fileId: r.fileId, publishedAt: Date.now(), pubHash: r.waiting ? '' : hashOf(payload) });
       verify(pageId);
       if (moved) toast('選手ページのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
+      if (r.waiting) { again(); if (!quiet) toast(`届いたものから選手ページに出しました。あと ${r.waiting}本は Google ドライブに届いたら自動で足します（このアプリを開いたままにしてください）`, '', 8000); }
+      else if (startedAt) toast(`「${page.name}」に全部そろいました`);
       else if (!quiet) toast('選手ページを公開しました');
-      else toast(`「${page.name}」を公開しました`);
+      render();
       return true;
     } catch (e) {
-      if (/まだ|アップロード中|届いて/.test(e.message || '') && attempt < 40) return later(e.message);
       toast(e.message || '公開できませんでした', 'err', 10000);
       render();
       return false;
     }
   }
   const waiting = (pageId) => !!Z.retry[pageId];
+  /** 切り出し中・Google ドライブ届き待ちの本数 */
+  function pendingOf(page) {
+    let preparing = 0;
+    for (const sh of SH.pageShares(S.db, page.id)) preparing += SH.resolveItems(sh, S.db, { clipTitle }).filter((x) => x.problem === 'preparing').length;
+    return { preparing, uploading: waiting(page.id) ? (Z.wait[page.id] || 0) : 0 };
+  }
 
   /**
    * 選手が本当に開けるかを、選手と同じ形（鍵だけ）で確かめる。結果はこのPCの画面だけに出す（記録には残さない）。
@@ -104,7 +112,12 @@ S.views.share = (() => {
     return { t: '選手が開けることを確かめました', k: '' };
   }
   function pubState(page) {
-    if (waiting(page.id)) return { t: 'Google ドライブに映像が届くのを待っています…', k: 'warn' };
+    const p = pendingOf(page);
+    const parts = [];
+    if (p.preparing) parts.push(`${p.preparing}本を切り出し中`);
+    if (p.uploading) parts.push(`${p.uploading}本は Google ドライブに届くのを待っています`);
+    else if (waiting(page.id)) parts.push('Google ドライブに届くのを待っています');
+    if (parts.length) return { t: `${page.fileId ? '公開中・' : ''}${parts.join('・')}（届いたら自動で選手ページに足します）`, k: 'warn' };
     if (!page.fileId) return { t: 'まだ公開していません', k: 'warn' };
     let now = ''; try { now = hashOf(payloadOf(page.id)); } catch (_) {}
     const acc = accessState(page);
@@ -114,41 +127,51 @@ S.views.share = (() => {
     return { t: `公開中（${new Date(page.publishedAt || 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）`, k: '' };
   }
 
-  /** 軽い版・切り出しが必要なら作る（Mac 版だけ）。終わったら公開し直す */
+  /**
+   * 送るための映像を作る（Mac 版だけ）。作り終わったものから公開し直す
+   *   - クリップ（cut のまとめ）: 送る範囲だけ 720p で切り出す（数MB）。同じクリップ・同じ範囲のファイルは使い回す
+   *   - 試合まるごと（lite のまとめ）: 軽い版を裏で作る。できるまでは元の試合映像で送り、できたら差し替わる
+   */
   async function prepareMedia(sh) {
     const jobs = [];
     if (sh.cut) {
       const need = sh.items.map((it, i) => ({ it, i })).filter(({ it }) => it.k === 'clip' && !it.rel && get('clips', it.id));
-      if (need.length) {
-        const list = need.map(({ it, i }) => {
-          const c = get('clips', it.id); const g = game(c.gameId);
-          return { gameId: g.id, rel: gameRel(g), start: c.start, end: c.end, title: clipTitle(c), out: `${SH.SHARE_DIR}/${sh.id}-${i}.mp4`, i };
-        });
+      const list = need.map(({ it, i }) => {
+        const c = get('clips', it.id); const g = game(c.gameId);
+        return g && gameRel(g) ? { gameId: g.id, rel: gameRel(g), start: c.start, end: c.end, title: clipTitle(c), out: SH.cutRel(c), i, id: it.id } : null;
+      }).filter((x) => x && !Z.cutting.has(x.out));
+      if (list.length) {
+        list.forEach((x) => Z.cutting.add(x.out));
         jobs.push(api.shareCut({ items: list, jobId: startJob('送るクリップを切り出し') }).then(() => {
           const cur = get('shares', sh.id); if (!cur) return;
-          const items = cur.items.map((it, i) => { const m = list.find((x) => x.i === i); return m && it.id === sh.items[i].id ? { ...it, rel: m.out } : it; });
+          const items = cur.items.map((it) => { const m = list.find((x) => x.id === it.id && it.k === 'clip'); return m && !it.rel ? { ...it, rel: m.out } : it; });
           put('shares', { id: sh.id, items });
-        }));
+          return publish(sh.pageId, { quiet: true }); // 切り出せたクリップから出す（試合の軽い版を待たない）
+        }).finally(() => list.forEach((x) => Z.cutting.delete(x.out))));
       }
     }
     if (sh.lite) {
       const gids = new Set();
       for (const it of sh.items) {
-        const g = it.k === 'game' ? game(it.id) : game((get('clips', it.id) || {}).gameId);
-        if (g && !(g.shareLite && g.shareLite.state === 'ready') && gameRel(g)) gids.add(g.id);
+        if (it.k !== 'game') continue; // 軽い版は試合まるごとだけ（クリップは切り出す）
+        const g = game(it.id);
+        if (g && !(g.shareLite && g.shareLite.state === 'ready') && gameRel(g) && !Z.cutting.has('lite:' + g.id)) gids.add(g.id);
       }
       for (const gid of gids) {
         const g = game(gid);
         const out = `${SH.SHARE_DIR}/${gid}-720p.mp4`;
+        Z.cutting.add('lite:' + gid);
         jobs.push(api.shareLite({ gameId: gid, rel: gameRel(g), out, duration: g.duration, title: g.title, jobId: startJob('選手用の軽い版') })
-          .then(() => put('games', { id: gid, shareLite: { state: 'ready', rel: out, at: Date.now() } })));
+          .then(() => { put('games', { id: gid, shareLite: { state: 'ready', rel: out, at: Date.now() } }); return publish(sh.pageId, { quiet: true }); })
+          .finally(() => Z.cutting.delete('lite:' + gid)));
       }
     }
     if (!jobs.length) return;
+    render();
     const rs = await Promise.allSettled(jobs);
     const bad = rs.find((r) => r.status === 'rejected');
     if (bad) jobError(bad.reason);
-    await publish(sh.pageId, { quiet: true });
+    render();
   }
 
   // ------------------------------------------------------------ 画面
@@ -194,15 +217,17 @@ S.views.share = (() => {
   }
   function shareCard(page, sh) {
     const items = SH.resolveItems(sh, S.db, { clipTitle });
-    const bad = items.filter((x) => x.problem);
+    const bad = items.filter((x) => x.problem && x.problem !== 'preparing');
+    const prep = items.filter((x) => x.problem === 'preparing').length;
     const total = SH.totalSec(items);
     const d = new Date(sh.sentAt || sh.createdAt || 0);
     return `<div class="sp-card">
       <div class="sp-card-h"><b>${esc(sh.title || '（題名なし）')}</b>
-        ${sh.lite ? '<span class="bdg sub">軽い版</span>' : ''}${sh.cut ? '<span class="bdg sub">クリップだけ</span>' : ''}
+        ${sh.lite && sh.items.some((x) => x.k === 'game') ? '<span class="bdg sub">試合は軽い版</span>' : ''}
         <div class="hspacer"></div><span class="small muted">${d.getMonth() + 1}/${d.getDate()} ・ ${items.length - bad.length}本 ・ ${SH.fmtLen(total)}</span></div>
       ${sh.message ? `<div class="sp-card-m">${esc(sh.message)}</div>` : ''}
       <div class="sp-card-i">${items.map((x, i) => `<span class="${x.problem ? 'bdg err' : 'bdg sub'}" title="${x.problem ? esc(PROBLEM[x.problem] || '') : ''}">${i + 1}. ${esc(x.title)}${x.kind === 'game' ? '（試合）' : ''}${x.problem ? ` ・ ${esc(PROBLEM[x.problem] || '')}` : ''}</span>`).join('')}</div>
+      ${prep ? `<div class="small sp-warn">${prep}本を切り出し中です（できたら自動で選手ページに出ます）</div>` : ''}
       ${bad.length ? `<div class="small sp-warn">送れないものが ${bad.length}本 あります（選手の画面には出ません）</div>` : ''}
       <div class="sp-card-f">
         <button class="btn sm" data-sa="send" data-id="${esc(sh.id)}">LINEで送る</button>
@@ -252,7 +277,7 @@ S.views.share = (() => {
     if (!link) { toast(cfg().apiKey ? 'まだ公開できていません。「公開する」を押してください' : 'リンクを作るには、管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 7000); return; }
     const text = SH.lineText({ share: sh, url: link });
     const r = await modal('選手に送る', `
-      <p class="muted small">この文を LINE で送ってください。選手はリンクを開くとすぐ${sh ? 'このまとめ' : '一覧'}を見られます（サインインなし）。</p>
+      <p class="muted small">この文を LINE で送ってください。選手はリンクを開くとすぐ${sh ? 'このまとめ' : '一覧'}を見られます（サインインなし）。${pendingOf(page).preparing || waiting(page.id) ? '<br>まだ準備中のものは、そろったものから自動で選手ページに出ます。' : ''}</p>
       <textarea class="inp sp-text" readonly rows="5">${esc(text)}</textarea>
       <p class="muted small">リンクを知っている人は誰でも見られます（転送されたら転送先も）。困ったときは「…」→「URL を作り直す」。</p>`,
     [['cancel', '閉じる', 'sec'], ['copy', 'コピー', 'sec'], ['line', 'LINEで送る', '']], { width: 520 });
@@ -294,9 +319,9 @@ S.views.share = (() => {
           <label class="fld"><span>題名（選手の画面とLINEの文に出ます）</span><input type="text" name="title" maxlength="60" value="${esc((sh && sh.title) || '')}" placeholder="例: 昨日のDF 5本"></label>
           <label class="fld"><span>ひとこと</span><textarea name="message" rows="2" maxlength="400" placeholder="例: 2本目の寄りの速さを見ておいて">${esc((sh && sh.message) || '')}</textarea></label>
           <div class="sp-opts">
-            <label><input type="checkbox" name="lite"${sh && sh.lite ? ' checked' : ''}${web ? ' disabled' : ''}> 軽い版で送る（720p。スマホの通信量が少ない。Mac 版で作成）</label>
-            <label><input type="checkbox" name="cut"${sh && sh.cut ? ' checked' : ''}${web ? ' disabled' : ''}> クリップだけ送る（送る範囲だけ切り出す。元の試合映像は渡さない。Mac 版で作成）</label>
-            ${web ? '<div class="small muted">この2つは Mac 版だけでできます。</div>' : ''}
+            ${web ? '<div class="small muted">クリップは、試合映像の中の範囲として送ります（送る分だけの切り出し・軽い版は Mac 版でできます）。</div>'
+    : `<div class="small muted">クリップは、送る分だけを切り出して送ります（数MBなので、すぐ届きます。元の試合映像は渡しません）。</div>
+            <label><input type="checkbox" name="lite"${(sh ? sh.lite : true) ? ' checked' : ''}> 試合まるごとは軽い版にする（720p。スマホの通信量が少ない。できるまでは元の映像で送り、できたら自動で差し替えます）</label>`}
           </div>
           <div class="ph" style="margin-top:8px">送るもの（この順に再生）</div>
           <div id="spItems" class="sp-items">${itemsHtml()}</div>
@@ -348,18 +373,23 @@ S.views.share = (() => {
     if (!items.length) { toast('送るものがありません', 'err'); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items }); }
     const priv = items.filter((it) => it.k === 'clip' && isPrivate(get('clips', it.id))).length;
     if (priv && !(await confirmBox('「自分だけ」のクリップが入っています', `${priv}本は「自分だけ」のクリップです。選手ページに入れると、リンクを開いた選手に見えます。送りますか？`, '送る', ''))) return;
-    // 前の切り出しは、範囲を変えていなければそのまま使う
-    const keepRel = (it) => (sh && sh.cut && r.vals.cut ? (sh.items.find((x) => x.k === it.k && x.id === it.id && x.rel) || {}).rel : undefined);
+    // クリップは Mac 版ではいつも切り出して送る。前に切り出したファイルは、範囲を変えていなければそのまま使う
+    const cut = !web;
+    const keepRel = (it) => {
+      if (!cut) return undefined;
+      const c = get('clips', it.id); const want = c && SH.cutRel(c);
+      return (sh && sh.items.find((x) => x.k === 'clip' && x.id === it.id && x.rel === want)) ? want : undefined;
+    };
     const rec = {
       id: sh ? sh.id : undefined, pageId: page.id, title: title || '（題名なし）', message: String(r.vals.message || '').trim(),
-      lite: !!r.vals.lite, cut: !!r.vals.cut,
+      lite: !web && !!r.vals.lite, cut,
       items: items.map((it) => { const rel = it.k === 'clip' ? keepRel(it) : undefined; return rel ? { k: it.k, id: it.id, rel } : { k: it.k, id: it.id }; }),
       sentAt: (sh && sh.sentAt) || Date.now(), updatedAt: Date.now(),
     };
     const [saved] = put('shares', rec);
     render();
     if (!cfg().apiKey) { toast('まとめを保存しました。管理者が鍵を設定したら、リンクを作れます', '', 7000); return; }
-    const ok = await publish(page.id);
+    const ok = await publish(page.id); // 今そろっているものだけで先に公開する（切り出し・軽い版は後から足す）
     prepareMedia(saved);
     if (ok && isNew) sendBox(get('sharePages', page.id), saved);
   }
@@ -395,7 +425,11 @@ S.views.share = (() => {
     const pa = t.closest('[data-pa]');
     if (pa) {
       const a = pa.dataset.pa;
-      if (a === 'publish') { if (!cfg().apiKey) return toast('管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 6000); return publish(page.id); }
+      if (a === 'publish') {
+        if (!cfg().apiKey) return toast('管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 6000);
+        if (!window.KFR_WEB) SH.pageShares(S.db, page.id).forEach((sh) => prepareMedia(sh)); // 途中で止まった切り出し・軽い版も続ける
+        return publish(page.id);
+      }
       if (a === 'menu') return pageMenu(pa, page);
       if (a === 'copy') return copy(linkOf(page));
       if (a === 'line') return api.openExternal(lineUrl(`${page.name ? page.name + 'の' : ''}選手ページ\n${linkOf(page)}`));

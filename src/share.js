@@ -28,10 +28,14 @@
     return readyRel(g.video);
   }
 
+  /** 切り出したクリップのファイル名。同じクリップ・同じ範囲なら、別のまとめでも同じファイルを使い回す */
+  const cutRel = (c) => `${SHARE_DIR}/clip-${c.id}-${Math.round(num(c.start) * 1000)}-${Math.round(num(c.end) * 1000)}.mp4`;
+
   /**
    * まとめの中身を、再生できる形にする。
    * 返す: [{ key, kind, title, note, rel, s, e, skip, problem }]
-   *   problem があるものは送れない（消えたクリップ・映像がまだない など）。画面で知らせる
+   *   problem があるものは送れない（消えたクリップ・映像がまだない・切り出し中）。画面で知らせる
+   *   cut のまとめ（Mac 版）は、クリップを送る分だけ切り出したファイルで送る。切り出す前は 'preparing'（元の試合映像では送らない）
    */
   function resolveItems(share, db, { clipTitle = (c) => c.title || 'クリップ' } = {}) {
     const games = byId(db.games); const clips = byId(db.clips);
@@ -59,6 +63,7 @@
         out.push({ key, kind: 'clip', title, note, rel: it.rel, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [] });
         return;
       }
+      if (share.cut) return out.push({ key, kind: 'clip', title, note, rel: '', s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [], problem: g ? 'preparing' : 'gone' });
       const rel = gameMediaRel(g, !!share.lite);
       const s = num(c.start); const e = Math.max(s + 0.1, num(c.end, s + 0.1));
       out.push({ key, kind: 'clip', title, note, rel, s, e, skip: [], ...(rel ? {} : { problem: g ? 'video' : 'gone' }) });
@@ -94,15 +99,22 @@
   /** 公開用のファイルが使う映像（相対パス）の一覧 */
   const payloadRels = (p) => [...new Set((p.bundles || []).flatMap((b) => b.items.map((i) => i.src)).filter(Boolean))];
 
-  /** 相対パス → Google ドライブの番号 に置き換えたもの。見つからないものがあれば missing に入れる */
-  function withIds(p, ids) {
+  /**
+   * 相対パス → Google ドライブの番号 に置き換えたもの。見つからないもの（まだ Google ドライブに届いていない映像）は missing に入れ、
+   * dropMissing のときはその項目を外して公開できる形にする（届いたものから先に選手ページに出す）
+   */
+  function withIds(p, ids, { dropMissing = false } = {}) {
     const missing = [];
     const out = JSON.parse(JSON.stringify(p));
-    for (const b of out.bundles) for (const i of b.items) {
-      const id = ids[i.src];
-      if (!id) missing.push(i.src); else i.src = id;
+    for (const b of out.bundles) {
+      b.items = b.items.filter((i) => {
+        const id = ids[i.src];
+        if (!id) { missing.push(i.src); return !dropMissing; }
+        i.src = id; return true;
+      });
     }
-    return { payload: out, missing: [...new Set(missing)] };
+    if (dropMissing) out.bundles = out.bundles.filter((b) => b.items.length);
+    return { payload: out, missing: [...new Set(missing)], waiting: p.bundles.reduce((n, b) => n + b.items.filter((i) => !ids[i.src]).length, 0) };
   }
 
   /** 公開用のファイルの名前（URL を作り直すたびに変える） */
@@ -181,13 +193,13 @@
   function totalSec(items) {
     let t = 0;
     for (const x of items) {
-      if (x.problem || x.e == null) continue;
+      if ((x.problem && x.problem !== 'preparing') || x.e == null) continue;
       t += Math.max(0, x.e - x.s) - (x.skip || []).reduce((a, c) => a + Math.max(0, Math.min(c.e, x.e) - Math.max(c.s, x.s)), 0);
     }
     return t;
   }
 
-  const KFRShare = { FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
+  const KFRShare = { cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);

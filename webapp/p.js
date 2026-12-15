@@ -45,10 +45,32 @@
     try { if (arguments.length > 1) localStorage.setItem(k, JSON.stringify(v)); else return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; }
   }
   function mediaUrl(id) { return API + '/drive/v3/files/' + encodeURIComponent(id) + '?alt=media&supportsAllDrives=true&key=' + encodeURIComponent(H.k); }
-  function msg(title, body, retry) {
+  function msg(title, body, retry, code) {
     stopPlayer();
-    app.innerHTML = '<div class="p-msg"><b>' + esc(title) + '</b>' + esc(body || '') + (retry ? '<br><button class="p-btn red" id="retry">もう一度読み込む</button>' : '') + '</div>';
+    app.innerHTML = '<div class="p-msg"><b>' + esc(title) + '</b>' + esc(body || '') + (retry ? '<br><button class="p-btn red" id="retry">もう一度読み込む</button>' : '') +
+      (code ? '<div class="p-code">' + esc(code) + '</div>' : '') + '</div>';
     var r = document.getElementById('retry'); if (r) r.onclick = function () { location.reload(); };
+  }
+
+  // ------------------------------------------------------------ つまずいた理由（画面に出す。選手がスクリーンショットを送れば原因が分かるように）
+  /** Google の答えを読む: { status, reason }。届かなかったときは status: 'net' */
+  function readFail(r) {
+    if (!r) return Promise.resolve({ status: 'net', reason: '' });
+    return r.text().then(function (t) {
+      var reason = '';
+      try { var j = JSON.parse(t); reason = (j.error && ((j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.status)) || ''; } catch (_) {}
+      return { status: r.status, reason: reason };
+    }, function () { return { status: r.status, reason: '' }; });
+  }
+  var BUSY = /rateLimit|RateLimit|quota|Quota|tooMany|RESOURCE_EXHAUSTED/;
+  /** 理由 → { kind, title, body, code }。kind: net（届かない）・busy（混雑・一時的）・link（リンクが違う）・gone（使えない）・setting（コーチ側の設定） */
+  function explain(f) {
+    var code = '理由: ' + (f.status === 'net' ? '通信できませんでした' : 'HTTP ' + f.status + (f.reason ? ' ' + f.reason : ''));
+    if (f.status === 'net') return { kind: 'net', title: 'Google に届きませんでした', body: 'つないでいる Wi-Fi が止めている可能性があります。Wi-Fi を切ってスマホの電波で開くか、別の Wi-Fi で試してください。', code: code };
+    if (f.status === 429 || f.status >= 500 || BUSY.test(f.reason)) return { kind: 'busy', title: '混み合っています', body: 'Google が一時的に映像を出していません。少し待ってから、もう一度開いてください。', code: code };
+    if (f.status === 400) return { kind: 'link', title: 'リンクが正しくありません', body: 'リンクが途中で切れているか、古いリンクです。コーチに送り直してもらってください。', code: code };
+    if (f.reason === 'cannotDownloadFile') return { kind: 'setting', title: 'まだ見られません', body: 'コーチ側の設定で、映像を見られない状態です。コーチに伝えてください。', code: code };
+    return { kind: 'gone', title: 'このリンクは使えません', body: 'リンクが作り直されたか、取り消された可能性があります。コーチに新しいリンクをもらってください。', code: code };
   }
 
   // ------------------------------------------------------------ 見た印（この端末だけ）
@@ -62,17 +84,20 @@
     var cacheKey = 'kfrp.cache.' + String(H.p).slice(0, 16);
     var url = mediaUrl(H.p);
     fetch(url, { cache: 'no-store' }).then(function (r) {
-      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      if (!r.ok) return readFail(r).then(function (f) { throw Object.assign(new Error('HTTP ' + r.status), { fail: f }); });
       return r.json();
+    }, function () {
+      throw Object.assign(new Error('net'), { fail: { status: 'net', reason: '' } });
     }).then(function (j) {
-      if (!j || j.app !== 'kfr-share') throw Object.assign(new Error('形が違います'), { status: 'shape' });
+      if (!j || j.app !== 'kfr-share') throw Object.assign(new Error('形が違います'), { shape: true });
       DATA = j; ls(cacheKey, j); route();
     }).catch(function (e) {
+      if (e.shape) { msg('このリンクは選手ページではありません', 'コーチから届いたリンクを、そのまま開いてください。'); return; }
+      var x = explain(e.fail || { status: 'net', reason: '' });
       var cached = ls(cacheKey);
-      if (cached && cached.app === 'kfr-share' && !(e.status === 403 || e.status === 404)) { DATA = cached; DATA._offline = true; route(); return; }
-      if (e.status === 403 || e.status === 404) msg('このリンクは使えません', 'リンクが作り直されたか、取り消された可能性があります。コーチに新しいリンクをもらってください。');
-      else if (e.status === 'shape') msg('このリンクは選手ページではありません', 'コーチから届いたリンクを、そのまま開いてください。');
-      else msg('読み込めませんでした', 'インターネットにつながっているか確かめてください。', true);
+      // 届かない・混雑のときだけ、前に読み込んだ一覧を出す（リンクが違う・使えないときは出さない）
+      if (cached && cached.app === 'kfr-share' && (x.kind === 'net' || x.kind === 'busy')) { DATA = cached; DATA._offline = x; route(); return; }
+      msg(x.title, x.body, x.kind === 'net' || x.kind === 'busy', x.code);
     });
   }
 
@@ -94,7 +119,7 @@
     document.title = (DATA.name ? DATA.name + ' - ' : '') + 'KEIO FILM ROOM';
     var list = (DATA.bundles || []);
     app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
-      (DATA._offline ? '<div class="p-msgbox">インターネットにつながっていないため、前に読み込んだ一覧を出しています。</div>' : '') +
+      (DATA._offline ? '<div class="p-msgbox">' + esc(DATA._offline.title) + '。前に読み込んだ一覧を出しています（映像は見られないことがあります）。<br>' + esc(DATA._offline.body) + '<div class="p-code">' + esc(DATA._offline.code) + '</div></div>' : '') +
       '<div class="p-list">' + (list.length ? list.map(function (b) {
         var n = b.items.length, seen = b.items.filter(function (x) { return SEEN[x.key]; }).length, opened = SEEN['open:' + b.id];
         var d = new Date(b.at || 0);
@@ -152,7 +177,7 @@
   }
   function stopPlayer() {
     if (!P) return;
-    var v = P.v; cancelAnimationFrame(P.raf); clearTimeout(P.waitT); P = null;
+    var v = P.v; cancelAnimationFrame(P.raf); clearTimeout(P.waitT); clearTimeout(P.dogT); P = null;
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
   }
   function cur() { return P.items[P.i]; }
@@ -165,10 +190,27 @@
     var pr = P.v.play();
     if (pr && pr.catch) pr.catch(function (e) { diag('再生を始められません: ' + (e && e.name)); showCover('play'); });
   }
-  function showCover(kind) {
+  /**
+   * 映像が読み込めないとき、同じ映像を少しだけ読んで Google の答えを確かめ、理由を出す
+   * （iPhone は映像を断られてもエラーを出さず「読み込み中」のままになることがあるため、15秒で確かめる）
+   */
+  function probe(src) {
+    var me = P;
+    fetch(mediaUrl(src), { headers: { Range: 'bytes=0-0' }, cache: 'no-store' }).then(function (r) {
+      return r.ok ? { status: r.status, ok: true } : readFail(r);
+    }, function () { return { status: 'net', reason: '' }; }).then(function (f) {
+      if (P !== me || P.src !== src || P.v.readyState >= 1) return;
+      diag('確かめ: ' + (f.ok ? 'HTTP ' + f.status + '（Google は答えている）' : explain(f).code));
+      showCover('error', f.ok ? { title: '映像を読み込めません', body: 'この端末では再生できない形かもしれません。別のブラウザか端末で試してください。', code: '理由: 映像は届くが再生できない（HTTP ' + f.status + '）' } : explain(f));
+    });
+  }
+  function showCover(kind, why) {
     var c = document.getElementById('pCover'); if (!c) return;
     c.style.display = kind ? '' : 'none';
-    c.innerHTML = kind === 'wait' ? '<div class="p-wait">読み込み中…</div>' : kind === 'error' ? '<div class="p-wait">映像を読み込めません。<br><button class="p-btn red" id="pRetry">もう一度</button></div>' : '<button id="pBig" aria-label="再生">▶</button>';
+    c.innerHTML = kind === 'wait' ? '<div class="p-wait">読み込み中…</div>'
+      : kind === 'error' ? '<div class="p-wait"><b>' + esc((why && why.title) || '映像を読み込めません') + '</b><br>' + esc((why && why.body) || '') +
+        '<br><button class="p-btn red" id="pRetry">もう一度</button>' + (why && why.code ? '<div class="p-code">' + esc(why.code) + '</div>' : '') + '</div>'
+      : '<button id="pBig" aria-label="再生">▶</button>';
     var b = document.getElementById('pBig'); if (b) b.onclick = function () { play(); };
     var r = document.getElementById('pRetry'); if (r) r.onclick = function () { var it = cur(); P.src = ''; setItem(P.i, true, it); };
   }
@@ -193,6 +235,8 @@
       diag('読み込み開始: ' + it.src);
       v.src = mediaUrl(it.src);
       var me = P;
+      clearTimeout(P.dogT);
+      P.dogT = setTimeout(function () { if (P === me && P.src === it.src && v.readyState < 1) probe(it.src); }, 15000);
       v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (P !== me || cur() !== it) return; applyRate(); go(); });
       v.load();
       if (autoplay || P.started) play(); // iPhone は押した直後に play() しないと再生を許さない
@@ -249,7 +293,8 @@
     if (ev === 'pause') { playBtn.textContent = '▶'; cancelAnimationFrame(P.raf); }
     if (ev === 'waiting' || ev === 'loadstart') { clearTimeout(P.waitT); P.waitT = setTimeout(function () { if (P && (P.v.readyState < 3)) showCover('wait'); }, 600); }
     if (ev === 'canplay') { clearTimeout(P.waitT); if (!P.started) showCover('play'); else if (!v.paused) showCover(''); }
-    if (ev === 'error') { clearTimeout(P.waitT); showCover('error'); }
+    if (ev === 'error') { clearTimeout(P.waitT); clearTimeout(P.dogT); showCover('error'); probe(P.src); }
+    if (ev === 'loadedmetadata') clearTimeout(P.dogT);
     if (ev === 'ended') onEnd();
   }
   function diag(s) {

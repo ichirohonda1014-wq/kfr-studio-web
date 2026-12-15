@@ -59,3 +59,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-btn { display: inline-block; padding: 12px 18px; border-radius: 10px; background: #1D2639; font-weight: 700; margin: 4px; }
 .p-btn.red { background: #E5322D; color: #fff; }
 .p-diag { margin: 10px 12px; padding: 10px 12px; border-radius: 10px; background: #0A0E19; color: #A9B2C7; font: 12px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+
+/* つまずいた理由（選手がスクリーンショットを送れば原因が分かるように） */
+.p-code { margin-top: 10px; font: 11px/1.5 ui-monospace, Menlo, monospace; color: #8C96AD; word-break: break-all; }
+.p-wait b { display: block; margin-bottom: 4px; }
+.p-wait { max-width: 86%; text-align: center; line-height: 1.6; }
