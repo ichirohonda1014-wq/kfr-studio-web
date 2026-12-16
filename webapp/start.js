@@ -95,10 +95,24 @@ function renderSignIn(msg) {
 }
 
 function renderNoConfig() {
-  authScreen(`
+  // ホーム画面に追加したアプリは Safari と保存場所が別（iPad の決まり）なので、Safari で覚えた設定が見えない。
+  // そのときは、届いた専用のリンクをここに貼れば、このアプリにも覚える
+  const el = authScreen(`
     <h2>はじめに</h2>
-    <p>このページは、管理者から届いた<b>専用のリンク</b>から開いてください（ログインの設定とチームのフォルダが入っています）。</p>
-    <p class="muted small">一度開けば、この iPad に覚えられるので、次からはこのページやホーム画面のアイコンから開けます。</p>`);
+    <p>管理者から届いた<b>専用のリンク</b>を、下の欄に貼り付けて「開く」を押してください（ログインの設定とチームのフォルダが入っています）。</p>
+    <label class="fld"><span>専用のリンク</span><input type="text" id="wLink" placeholder="https://…#client=…&folder=…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <div id="authMsg" class="auth-msg"></div>
+    <button class="btn wide" id="wLinkGo">開く</button>
+    <p class="muted small">ホーム画面のアイコンから開いたときは、Safari で一度開いていても、ここでもう一度だけ貼る必要があります。貼れば次からは聞きません。</p>`);
+  const go = () => {
+    if (!KFR_WEB.setConfigFromLink(el.querySelector('#wLink').value)) {
+      authMsg('リンクが読めませんでした。届いたリンクを全部そのまま貼ってください（「#client=」と「folder=」が入っているもの）。');
+      return;
+    }
+    location.reload();
+  };
+  el.querySelector('#wLinkGo').addEventListener('click', go);
+  el.querySelector('#wLink').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
 }
 
 async function openTeam(me) {

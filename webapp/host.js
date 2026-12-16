@@ -388,6 +388,18 @@
     signIn, flush, poll, tokenOk, needToken, startSW, authError: () => H.authError || '',
     state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
     hasConfig: () => !!localStorage.getItem('kfr.clientId') && !!localStorage.getItem('kfr.folderId'),
+    // 貼り付けた専用のリンク（…#client=…&folder=…）から設定を覚える。ホーム画面に追加したアプリは
+    // Safari と保存場所が別なので、そこでは一度リンクを貼ってもらう（iPad の決まり）
+    setConfigFromLink: (text) => {
+      const s = String(text || '');
+      const i = s.indexOf('#');
+      const h = new URLSearchParams(i >= 0 ? s.slice(i + 1) : s);
+      const client = (h.get('client') || '').trim(), folder = (h.get('folder') || '').trim();
+      if (!client || !folder) return false;
+      localStorage.setItem('kfr.clientId', client);
+      localStorage.setItem('kfr.folderId', folder);
+      return true;
+    },
     async whoAmI() {
       if (MOCK) { H.email = lc(qs.get('email') || 'coach@test.kfr'); return { email: H.email, name: '' }; }
       const r = await req('GET', '/drive/v3/about', { params: { fields: 'user(emailAddress,displayName)' } });
