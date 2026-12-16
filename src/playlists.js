@@ -1,5 +1,7 @@
 'use strict';
-/* プレイリストタブ（見た目と操作は ClipStock の「プレイリスト」に合わせる）
+/* プレイリストタブ（ver2 から2段階）
+ * 1. プレイリスト一覧（カード表示・リスト表示を切り替えられる）。押すと 2 を開く
+ * 2. プレイリストの中の編集（見た目と操作は ClipStock の「プレイリスト」に合わせる）。左上の「← 一覧」で 1 に戻る
  * - 左: 映像・操作ボタン・キャプション（クリップの note。映像の左下に小さいテロップで出る）
  *   Aa を付けた行は「#番号 行名」をキャプションの上に大きく出す
  * - 右: 行の一覧。各行に #番号・行名・Aa・クリップのブロック（長さに比例）・件数・×
@@ -43,19 +45,16 @@ function textOn(bg) {
 S.views.playlists = (() => {
   const el = $('#tab-playlists');
   // cur: 今のプレイリスト、now: 再生中 { rowId, cid }、sel: 選んだブロック（右クリック・Delete 用）
-  const L = { cur: null, built: false, player: null, now: null, playing: false, drag: null, owner: '', sel: null };
+  // stage: 'list'（プレイリスト一覧）/ 'edit'（プレイリストの中の編集）
+  const L = { cur: null, built: false, player: null, now: null, playing: false, drag: null, owner: '', sel: null, stage: 'list' };
   const scale = () => { try { return +localStorage.getItem('kfr.plBlockScale') || 1.6; } catch (_) { return 1.6; } };
   const blockW = (c) => Math.max(10, Math.min(170, (c.end - c.start) * scale()));
   const curPl = () => get('playlists', L.cur);
 
   function build() {
     el.innerHTML = `
-      <div class="pl">
-        <aside class="pl-list">
-          <div class="ph">プレイリスト<div class="hspacer"></div><button class="btn sm" id="plNew">＋ 新規</button></div>
-          <select class="sel sm" id="plOwner" style="width:100%;margin-bottom:8px"></select>
-          <div id="plItems"></div>
-        </aside>
+      <div class="plidx" id="plIndex"></div>
+      <div class="pl hidden" id="plEdit">
         <div class="pl-main" id="plMain"></div>
       </div>`;
     L.built = true;
@@ -134,18 +133,58 @@ S.views.playlists = (() => {
   }
   function clearDrop() { $$('.dropL,.dropR,.dropHere,.dropBefore,.dropAfter', el).forEach((x) => x.classList.remove('dropL', 'dropR', 'dropHere', 'dropBefore', 'dropAfter')); }
 
-  function renderList() {
+  /** 1. プレイリスト一覧（カード / リスト） */
+  function plStats(p) {
+    const rows = plRows(p);
+    const ids = rows.flatMap((r) => r.items).filter((id) => get('clips', id));
+    const dur = ids.reduce((t, id) => { const c = get('clips', id); return t + (c.end - c.start); }, 0);
+    return { rows, n: ids.length, dur, first: ids[0] || '' };
+  }
+  const fmtDay = (ms) => ms ? new Date(ms).toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric' }) : '';
+  function renderIndex() {
+    const box = $('#plIndex');
     const owners = [...new Set(S.db.playlists.map((p) => p.createdBy || ''))];
     if (L.owner && L.owner !== '__private' && !owners.includes(L.owner)) L.owner = '';
-    $('#plOwner').innerHTML = `<option value="">すべてのプレイリスト（${S.db.playlists.length}）</option><option value="__private">🔒 自分だけのもの</option>` +
-      owners.sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : 0)).map((o) => `<option value="${esc(o)}">作成者: ${esc(o === S.me ? '自分' : userName(o) || '不明')}（${S.db.playlists.filter((p) => (p.createdBy || '') === o).length}）</option>`).join('');
-    $('#plOwner').value = L.owner;
+    const ownerSel = `<select class="sel sm" id="plOwner" title="絞り込み"><option value="">すべてのプレイリスト（${S.db.playlists.length}）</option><option value="__private"${L.owner === '__private' ? ' selected' : ''}>🔒 自分だけのもの</option>` +
+      owners.sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : 0)).map((o) => `<option value="${esc(o)}"${o === L.owner ? ' selected' : ''}>作成者: ${esc(o === S.me ? '自分' : userName(o) || '不明')}（${S.db.playlists.filter((p) => (p.createdBy || '') === o).length}）</option>`).join('') + '</select>';
     const pls = [...S.db.playlists].filter((p) => !L.owner || (L.owner === '__private' ? isPrivate(p) : (p.createdBy || '') === L.owner)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    if (!L.cur || !get('playlists', L.cur)) L.cur = pls[0] ? pls[0].id : null;
-    $('#plItems').innerHTML = pls.map((p) => {
-      const dur = (p.items || []).reduce((s, id) => { const c = get('clips', id); return s + (c ? c.end - c.start : 0); }, 0);
-      return `<button class="plrow${p.id === L.cur ? ' on' : ''}" data-pl="${p.id}"><b>${lockIcon(p)}${esc(p.name)}</b><small>${(p.items || []).length}本 ・ ${fmtTime(dur)} ・ ${esc(p.createdBy === S.me ? '自分' : userName(p.createdBy))}</small></button>`;
-    }).join('') || '<p class="muted small pad">「＋新規」か、クリップタブの「プレイリストへ」で作れます。</p>';
+    const who = (p) => esc(p.createdBy === S.me ? '自分' : userName(p.createdBy) || '');
+    const strip = (rows) => `<div class="plstrip">${rows.slice(0, 8).map((r) => `<i style="${r.color ? `background:${esc(r.color)}` : ''}" title="${esc(r.name || '')}"></i>`).join('')}</div>`;
+    let body;
+    if (!S.db.playlists.length) {
+      body = '<div class="empty big"><h3>プレイリストがありません</h3><p>ミーティングで見せたいクリップを行に分けて並べ、通しで再生したり1本の動画に書き出したりできます。<br>「＋ 新しいプレイリスト」か、クリップタブの「プレイリストへ」で作れます。</p></div>';
+    } else if (!pls.length) {
+      body = '<p class="muted pad">この条件のプレイリストはありません。</p>';
+    } else if (viewMode('playlist') === 'list') {
+      body = `<div class="pltable">
+        <div class="pltr head"><span></span><span>プレイリスト</span><span>行</span><span>クリップ</span><span>長さ</span><span>作った人</span><span>更新</span><span></span></div>
+        ${pls.map((p) => { const st = plStats(p); return `<div class="pltr" data-openpl="${p.id}">
+          <div class="plthumb sm">${st.first ? `<img data-clipthumb="${st.first}" alt="">` : ''}</div>
+          <div class="gt"><b>${lockIcon(p)}${esc(p.name)}</b>${strip(st.rows)}</div>
+          <span>${st.rows.length}行</span><span>${st.n}本</span><span>${fmtTime(st.dur)}</span>
+          <span class="small">${who(p)}</span><span class="small muted">${fmtDay(p.updatedAt)}</span>
+          <div class="gacts"><button class="btn sm">開く</button></div>
+        </div>`; }).join('')}
+      </div>`;
+    } else {
+      body = `<div class="plgrid">${pls.map((p) => { const st = plStats(p); return `<div class="plcard" data-openpl="${p.id}">
+        <div class="plthumb">${st.first ? `<img data-clipthumb="${st.first}" alt="">` : '<span class="muted small">クリップなし</span>'}<span class="dur">${fmtTime(st.dur)}</span></div>
+        <div class="plcbody">
+          <div class="gtitle">${lockIcon(p)}${esc(p.name)}</div>
+          ${strip(st.rows)}
+          <div class="muted small">${st.rows.length}行・${st.n}本 ・ ${who(p)} ・ ${fmtDay(p.updatedAt)}</div>
+        </div>
+      </div>`; }).join('')}</div>`;
+    }
+    box.innerHTML = `
+      <div class="pagebar">
+        <h2>プレイリスト</h2>
+        <span class="muted">押すと中を開いて、並べ替え・再生・書き出しができます</span>
+        <div class="hspacer"></div>
+        ${S.db.playlists.length ? ownerSel + viewToggle('playlist') : ''}
+        <button class="btn" id="plNew">＋ 新しいプレイリスト</button>
+      </div>${body}`;
+    observeThumbs(box);
   }
 
   const ICON = {
@@ -160,14 +199,11 @@ S.views.playlists = (() => {
   function renderMain() {
     const pl = curPl();
     const main = $('#plMain');
-    if (!pl) {
-      if (L.player) { L.player.unload(); L.player = null; }
-      main.innerHTML = '<div class="empty big"><h3>プレイリストがありません</h3><p>ミーティングで見せたいクリップを行に分けて並べ、通しで再生したり1本の動画に書き出したりできます。</p></div>';
-      return;
-    }
+    if (!pl) { L.stage = 'list'; return; }
     if (!$('#plVideo')) {
       main.innerHTML = `
         <div class="plhead">
+          <button class="btn sm sec" data-a="back" title="プレイリストの一覧に戻る">← 一覧</button>
           <input class="inp title" id="plName">
           <select class="sel sm" id="plVis" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}">${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>
           <span class="muted" id="plStat"></span>
@@ -356,7 +392,26 @@ S.views.playlists = (() => {
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
   }
 
-  function render() { if (!L.built) build(); renderList(); renderMain(); }
+  function render() {
+    if (!L.built) build();
+    if (L.stage === 'edit' && !curPl()) L.stage = 'list';
+    if (L.stage === 'edit') renderMain();
+    const edit = L.stage === 'edit';
+    $('#plIndex').classList.toggle('hidden', edit);
+    $('#plEdit').classList.toggle('hidden', !edit);
+    if (!edit) renderIndex();
+  }
+  /** プレイリストの中を開く（2. 編集） */
+  function openPl(id) {
+    if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.playing = false; if (L.player) L.player.pause(); }
+    L.stage = 'edit'; render();
+  }
+  /** 一覧に戻る */
+  function backToList() {
+    saveCaption(false);
+    L.playing = false; if (L.player) L.player.pause();
+    L.stage = 'list'; render();
+  }
 
   // ---- 行の操作
   function editRows(fn) { const pl = curPl(); if (!pl) return; const rows = plRows(pl); if (fn(rows) === false) return; savePlRows(pl.id, rows); }
@@ -416,11 +471,12 @@ S.views.playlists = (() => {
     const t = e.target;
     if (t.closest('#plNew')) {
       const name = await promptBox('新しいプレイリスト', '名前', `プレイリスト ${S.db.playlists.length + 1}`);
-      if (name) { const [p] = put('playlists', { name, items: [], rows: [{ id: rid(), name: '1', color: '', items: [], showTitle: false }], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() }); L.cur = p.id; L.now = null; render(); }
+      if (name) { const [p] = put('playlists', { name, items: [], rows: [{ id: rid(), name: '1', color: '', items: [], showTitle: false }], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() }); openPl(p.id); }
       return;
     }
-    const plb = t.closest('[data-pl]');
-    if (plb) { if (L.cur !== plb.dataset.pl) { L.cur = plb.dataset.pl; L.now = null; L.sel = null; L.playing = false; if (L.player) L.player.pause(); } render(); return; }
+    const plb = t.closest('[data-openpl]');
+    if (plb) { openPl(plb.dataset.openpl); return; }
+    if (t.closest('[data-a="back"]')) { backToList(); return; }
     const blk = t.closest('.blk');
     if (blk) { playItem(blk.closest('.prow').dataset.row, blk.dataset.cid); return; }
     const a = t.closest('[data-a]'); if (!a) return;
@@ -449,7 +505,7 @@ S.views.playlists = (() => {
     if (act === 'export') exportPl(pl);
     if (act === 'delpl') {
       if (!deletable('playlists', [pl.id]).length) return;
-      if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません。')) { L.now = null; del('playlists', [pl.id]); }
+      if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); render(); }
     }
   }
   function onDbl(e) { const n = e.target.closest('.prow[data-row] .c-name'); if (n && !n.querySelector('input')) renameRow(n.closest('.prow')); }
@@ -475,7 +531,8 @@ S.views.playlists = (() => {
   }
 
   function onKey(e) {
-    if (!L.player) return;
+    if (L.stage !== 'edit' || !L.player) return;
+    if (e.key === 'Escape' && !$('.pop')) { e.preventDefault(); backToList(); return; }
     const c = comboOf(e);
     if ((c === 'Tab' || c === 'Shift+Tab') && L.now) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 再生中でないときは、ふつうの Tab
     if ((c === 'Delete' || c === 'Backspace') && L.sel) { e.preventDefault(); removeClip(L.sel.rowId, L.sel.cid); return; }
@@ -485,5 +542,5 @@ S.views.playlists = (() => {
 
   onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels'].includes(w)) render(); });
 
-  return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { L.cur = id; L.now = null; } };
+  return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.stage = 'edit'; } };
 })();

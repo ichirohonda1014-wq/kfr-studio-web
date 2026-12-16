@@ -291,7 +291,7 @@ S.views.clips = (() => {
     const one = !create && clips.length === 1 ? clips[0] : null;
     const KEEP = '__keep';
     const same = (f) => (clips.length && clips.every((c) => (c[f] || '') === (clips[0][f] || '')) ? clips[0][f] || '' : KEEP);
-    const cur = { codeId: create ? '' : same('codeId'), teamId: create ? '' : same('teamId'), period: create ? '' : same('period'), visibility: create ? defaultVisibility() : same('visibility') || 'all' };
+    const cur = { codeId: create ? '' : same('codeId'), teamId: create ? '' : same('teamId'), period: create ? '' : same('period'), visibility: create ? defaultVisibility('clips') : same('visibility') || 'all' };
     const keepOpt = (v) => (many ? `<option value="${KEEP}"${v === KEEP ? ' selected' : ''}>（変更しない）</option>` : '');
     const codeOpts = codeLists().map((l) => `<optgroup label="${esc(l.name)}">${listCodes(l.id).map((c) => `<option value="${c.id}"${cur.codeId === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
     const mine = create || clips.every((c) => c.createdBy === S.me);
@@ -356,7 +356,7 @@ S.views.clips = (() => {
       }, { silent: true });
       put('clips', {
         gameId: gid, start: 0, end: it.info.duration, title, codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
-        labels: v.labels, note: String(v.note || '').trim(), visibility: v.visibility || defaultVisibility(), mode: 'upload', createdAt: Date.now(), updatedAt: Date.now(),
+        labels: v.labels, note: String(v.note || '').trim(), visibility: v.visibility || defaultVisibility('clips'), mode: 'upload', createdAt: Date.now(), updatedAt: Date.now(),
       });
       if (it.thumb) api.gameThumb({ gameId: gid, thumb: it.thumb }).then((t) => put('games', { id: gid, thumbRel: t.rel }, { silent: true })).catch(() => {});
       api.addGame({ gameId: gid, title, file: it.file, info: it.info, playable: true, folder: 'single', jobId: startJob('クリップをアップロード') })

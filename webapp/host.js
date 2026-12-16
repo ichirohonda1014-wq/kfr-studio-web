@@ -43,7 +43,7 @@
     get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
     set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
   };
-  const DEFAULT_SETTINGS = { theme: 'dark', naturalScroll: true, gestureInvert: false, defaultVisibility: 'all', keymap: {} };
+  const DEFAULT_SETTINGS = { theme: 'dark', naturalScroll: true, gestureInvert: false, keymap: {} }; // 公開範囲の既定は書かない（クリップは「自分だけ」、プレイリストは「全員」。core.js defaultVisibility）
   const settings = () => Object.assign({}, DEFAULT_SETTINGS, LS.get('kfr.settings', {}));
   function machineId() {
     let m = localStorage.getItem('kfr.machine');
@@ -56,14 +56,27 @@
   }
 
   // ---------------------------------------------------------------- サインイン（Google）
+  /*
+   * ver2: ログインをこの端末に覚える（サーバーなしでできる範囲）
+   *  - Google の合言葉（約1時間有効）を localStorage に置く。タブを閉じて開き直しても、1時間以内なら何も聞かない
+   *  - それより後は、覚えた人（kfr.me）で「〇〇 として続ける」を1回押すだけ（パスワードは聞かれない。
+   *    ブラウザが Google にログインしたままなら、Google の画面は一瞬出て自動で閉じる）
+   *  - 何も押さずに入り直すことはできない: 長く使える合言葉（refresh token）を受け取るには、
+   *    秘密の鍵を持つサーバーが必要なため（このアプリはサーバーを使わない）
+   */
   function saveToken(token, sec) {
     H.token = token; H.exp = Date.now() + (sec || 3600) * 1000;
-    try { sessionStorage.setItem('kfr.token', JSON.stringify({ token, exp: H.exp })); } catch (_) {}
+    try { localStorage.setItem('kfr.token', JSON.stringify({ token, exp: H.exp })); } catch (_) {}
     sendToken();
     const w = H.waiting; H.waiting = []; w.forEach((f) => f(true));
     emit('auth', { ok: true });
   }
-  (() => { try { const t = JSON.parse(sessionStorage.getItem('kfr.token') || 'null'); if (t && t.exp > Date.now() + 60e3) { H.token = t.token; H.exp = t.exp; } } catch (_) {} })();
+  (() => {
+    try {
+      const t = JSON.parse(localStorage.getItem('kfr.token') || sessionStorage.getItem('kfr.token') || 'null');
+      if (t && t.exp > Date.now() + 60e3) { H.token = t.token; H.exp = t.exp; }
+    } catch (_) {}
+  })();
   const tokenOk = () => !!H.token && Date.now() < H.exp - 60e3;
 
   function gis() {
@@ -94,10 +107,11 @@
     return H.gisClient;
   }
   /** サインイン画面を出す（ボタンを押したときなど、利用者の操作の中で呼ぶ） */
-  function signIn(first) {
+  function signIn(first, hint) {
+    const who = hint || H.email || (LS.get('kfr.me', null) || {}).email || '';
     return new Promise((resolve) => {
       H.waiting.push(resolve);
-      try { gis().requestAccessToken({ prompt: first ? 'select_account' : '' }); } catch (e) { H.waiting = H.waiting.filter((f) => f !== resolve); emit('auth', { ok: false, error: e.message }); resolve(false); }
+      try { gis().requestAccessToken({ prompt: first ? 'select_account' : '', ...(who && !first ? { login_hint: who, hint: who } : {}) }); } catch (e) { H.waiting = H.waiting.filter((f) => f !== resolve); emit('auth', { ok: false, error: e.message }); resolve(false); }
     });
   }
   // 合言葉の期限が近いときは、画面を触ったついでに更新する（Safari は操作の中でないと画面を出せない）
@@ -118,8 +132,16 @@
     await navigator.serviceWorker.register('sw.js');
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {
-      await new Promise((res) => { const to = setTimeout(res, 5000); navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(to); res(); }, { once: true }); });
+      await new Promise((res) => { const to = setTimeout(res, 8000); navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(to); res(); }, { once: true }); });
     }
+    // 初めて開いたとき、Service Worker がまだこのページを受け持っていないと映像を読めない（iPad の Safari で起きた）。
+    // そのときは1回だけ開き直す（開き直すと受け持つ）
+    if (!navigator.serviceWorker.controller && !sessionStorage.getItem('kfr.swReload')) {
+      sessionStorage.setItem('kfr.swReload', '1');
+      location.reload();
+      await new Promise(() => {});
+    }
+    sessionStorage.removeItem('kfr.swReload');
     navigator.serviceWorker.addEventListener('message', async (e) => {
       if (e.data && e.data.type === 'needToken') {
         await needToken();
@@ -236,6 +258,8 @@
   async function openTeam(me) {
     const folderId = localStorage.getItem('kfr.folderId') || '';
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
+    const prog = (ratio, text) => emit('team:progress', { ratio, text }); // 読み込みの割合（画面に出す。ver2）
+    prog(0.05, 'Google ドライブにつないでいます…');
     const top = await children(folderId);
     const dir = (n) => (top.find((f) => f.mimeType === FOLDER_MIME && f.name === n) || {}).id || '';
     H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs), pages: dir(DIRS.pages), shareMedia: dir(DIRS.shareMedia) };
@@ -243,6 +267,7 @@
     const dataItems = await children(H.dirIds.data);
     const teamFile = newest(dataItems.filter((f) => f.name === 'チーム.json'));
     if (!teamFile) throw new Error('チームのフォルダではないようです（「データ/チーム.json」がありません）');
+    prog(0.1, 'チームの情報を読んでいます…');
     H.team = await readJson(teamFile.id);
     H.dirIds.people = (dataItems.find((f) => f.mimeType === FOLDER_MIME && f.name === DIRS.people) || {}).id || '';
     if (!H.dirIds.people) throw new Error('「データ/メンバー」フォルダがありません');
@@ -285,13 +310,17 @@
     for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
     const files = {};
     const names = Object.keys(byName).filter((n) => n !== H.mineName);
+    let done = 0;
+    prog(0.2, `メンバーの記録を読んでいます（0 / ${names.length}）`);
     for (let i = 0; i < names.length; i += 6) {
       await Promise.all(names.slice(i, i + 6).map(async (n) => {
         try { files[n] = await readJson(byName[n].id); H.seen[n] = stamp(byName[n]); } catch (_) {}
+        done++; prog(0.2 + 0.65 * done / names.length, `メンバーの記録を読んでいます（${done} / ${names.length}）`);
       }));
     }
     files[H.mineName] = H.mine;
     H.files = files;
+    prog(0.88, '映像の一覧を読んでいます…');
     await scanMedia();
     clearInterval(H.pollTimer);
     H.pollTimer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
@@ -368,7 +397,7 @@
     savedMe: () => LS.get('kfr.me', null),
     signOut() {
       try { if (!MOCK && H.token && google.accounts.oauth2.revoke) google.accounts.oauth2.revoke(H.token, () => {}); } catch (_) {}
-      sessionStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.me');
+      sessionStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.me');
       H.token = ''; H.exp = 0;
     },
   };

@@ -269,15 +269,38 @@ S.views.library = (() => {
     return '';
   }
 
+  /** 並べ替え（ver2。このMacに覚える） */
+  const SORTS = [
+    ['date-desc', '日付（新しい順）'], ['date-asc', '日付（古い順）'],
+    ['title', '名前（あいうえお順）'], ['added-desc', '追加した順（新しい順）'],
+    ['clips-desc', 'クリップの多い順'], ['dur-desc', '長い順'],
+  ];
+  function sortKey() { try { const k = localStorage.getItem('kfr.libSort'); return SORTS.some(([v]) => v === k) ? k : 'date-desc'; } catch (_) { return 'date-desc'; } }
+  function sortGames(games, counts) {
+    const k = sortKey();
+    const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0);
+    const cmp = {
+      'date-desc': byDate,
+      'date-asc': (a, b) => -byDate(a, b),
+      title: (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ja', { numeric: true }) || byDate(a, b),
+      'added-desc': (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+      'clips-desc': (a, b) => (counts[b.id] || 0) - (counts[a.id] || 0) || byDate(a, b),
+      'dur-desc': (a, b) => (b.duration || 0) - (a.duration || 0) || byDate(a, b),
+    }[k];
+    return games.sort(cmp);
+  }
+
   function render() {
-    const games = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0));
     const counts = {};
     for (const c of S.db.clips) counts[c.gameId] = (counts[c.gameId] || 0) + 1;
+    const games = sortGames(realGames(), counts);
+    const sk = sortKey();
     el.innerHTML = `
       <div class="pagebar">
         <h2>試合映像</h2>
         <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。${window.KFR_WEB ? 'ブラウザで再生できる映像を、そのまま追加できます（変換・つなげるのは Mac 版）' : '複数のファイルを一緒に選ぶと1つの試合につなげられます'}</span>
         <div class="hspacer"></div>
+        ${games.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
         ${games.length ? viewToggle('library') : ''}
         <button class="btn" id="libAdd">＋ 試合映像を追加</button>
       </div>
@@ -308,14 +331,13 @@ S.views.library = (() => {
       <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}<span class="dur">${fmtTime(g.duration)}</span></div>
       <div class="gbody">
         <div class="gtitle">${esc(g.title)}</div>
-        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''} ・ ${g.width}×${g.height} ・ ${fmtSize(g.originalSize || 0)}${v.size && v.transcoded ? `（共有 ${fmtSize(v.size)}・${v.height || ''}p）` : ''}</div>
+        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''} ${g.width ? ` ・ ${g.width}×${g.height}` : ''} ・ ${fmtSize(g.originalSize || 0)}${v.size && v.transcoded ? `（共有 ${fmtSize(v.size)}・${v.height || ''}p）` : ''}</div>
         <div class="muted small">${esc(modeText(g))} ・ 追加: ${esc(g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '')}${(g.parts || []).length ? ` ・ ${g.parts.length}本をつなげた映像` : ''}</div>
         <div class="badges">${badges}<span class="bdg sub">クリップ ${n}本</span></div>
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
           <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
-          <button class="btn sm sec" data-act="edit">情報を編集</button>
-          <button class="btn sm sec" data-act="more">…</button>
+          <button class="btn sm sec" data-act="more">編集 ▾</button>
         </div>
       </div>
     </div>`;
@@ -340,7 +362,7 @@ S.views.library = (() => {
         ].join('');
         return `<div class="gtr" data-gid="${g.id}">
           <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}</div>
-          <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) + ' ・ ' : ''}${g.width}×${g.height}</small></div>
+          <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) + (g.width ? ' ・ ' : '') : ''}${g.width ? `${g.width}×${g.height}` : ''}</small></div>
           <span>${esc(g.date || '')}</span>
           <span class="small">${esc(modeText(g))}</span>
           <span>${fmtTime(g.duration)}</span>
@@ -350,8 +372,7 @@ S.views.library = (() => {
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
             <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
-            <button class="btn sm sec" data-act="edit">編集</button>
-            <button class="btn sm sec" data-act="more">…</button>
+          <button class="btn sm sec" data-act="more">編集 ▾</button>
           </div>
         </div>`;
       }).join('')}
@@ -404,8 +425,9 @@ S.views.library = (() => {
     const L = S.local.games[g.id] || {};
     const v = g.video || {};
     const items = [];
-    // 分析のモードとトリミングは、ここからだけ変える（分析タブには出さない）
+    // ver2: 「編集」と「…」を1つにまとめた。分析のモードとトリミングは、ここからだけ変える（分析タブには出さない）
     const cn = gameCuts(g).length;
+    items.push({ label: '試合の情報を編集…', value: 'edit' });
     items.push({ label: `分析の設定（モード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
     if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
     items.push({ sep: true });
@@ -416,6 +438,7 @@ S.views.library = (() => {
     if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
+    if (a === 'edit') return editGame(g);
     if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
     if (a === 'trim') { await openTrimEditor(g.id); render(); return; }
     if (a === 'revealTeam') api.reveal(teamPath(v.rel));
@@ -449,6 +472,11 @@ S.views.library = (() => {
     }
   }
 
+  el.addEventListener('change', (e) => {
+    if (e.target.id !== 'libSort') return;
+    try { localStorage.setItem('kfr.libSort', e.target.value); } catch (_) {}
+    e.target.blur(); render();
+  });
   el.addEventListener('click', async (e) => {
     if (e.target.closest('#libAdd, #libAdd2')) {
       try { return importFiles(await api.pickVideos()); } catch (err) { return toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000); }

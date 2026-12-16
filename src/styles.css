@@ -21,7 +21,7 @@
   --link: #1D5BBF; --chipfg: #1F4E8F; --accbg: rgba(42,95,168,.12); --selbg: rgba(42,95,168,.16);
   --dangerfg: #B4152F; --okfg: #1E7A41; --goldt: #8A6800;
   --popbg: #FFFFFF; --nowbg: #FDEEF1; --ov: rgba(20,30,50,.35); --glow: #DCE5F5;
-  --pon-bg: #174A86; --pon-fg: #fff;
+  --pon-bg: var(--navy); --pon-fg: #fff;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -134,7 +134,7 @@ textarea.inp { resize: vertical; width: 100%; }
 /* library */
 .ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; padding: 12px 20px 30px; }
 .gcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
-.gthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, #0B2A5B, #174A86); cursor: pointer; }
+.gthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, var(--glow), var(--navy)); cursor: pointer; }
 .gthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .gbody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 5px; }
 .gtitle { font-weight: 800; font-size: 14px; }
@@ -199,6 +199,27 @@ textarea.inp { resize: vertical; width: 100%; }
 .chip button { border: 0; background: none; color: inherit; opacity: .7; padding: 0 3px; }
 .selacts { display: flex; gap: 6px; margin-top: 4px; }
 .clist { flex: 1; overflow-y: auto; margin: 0 -6px; position: relative; }
+/* ver2: 右の欄は チーム → ラベル → 選択中 → この試合のクリップ の順。「この試合のクリップ」は中身に合わせて伸び、最大で前の5倍（240px → 1200px）まで。右の欄ごとスクロールする */
+.an-side .panel.grow { flex: none; }
+#anList { flex: none; max-height: 1200px; }
+.gear.xs { width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+/* 他の人のタイムライン（見るだけ） */
+#anWho { max-width: 260px; }
+#anWho.other { border-color: var(--goldt, #F2C811); color: var(--goldt, #F2C811); font-weight: 700; }
+.tl-wrap.other { border-color: rgba(242,200,17,.55); }
+.tl-wrap.other #anTLHint { color: var(--goldt, #F2C811); }
+.selro { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.selro b { font-size: 13px; }
+.selro small, .selnote { color: var(--muted); font-size: 12px; }
+.selnote { margin: 0 0 6px; white-space: pre-wrap; }
+.chip.ro { padding-right: 9px; }
+/* ラベルの ⚙（設定に行かずに編集） */
+.ledit { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.legh { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; }
+.legh input { flex: 1; font-weight: 700; }
+.lerow { display: flex; align-items: center; gap: 6px; margin: 0 0 4px 14px; }
+.lerow input[type=text] { flex: 1; min-width: 0; }
+.lerow input.lekey { flex: none; width: 52px; text-align: center; }
 .crow { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
 .crow:hover { background: var(--soft); }
 .crow.on { background: var(--selbg); }
@@ -225,7 +246,7 @@ textarea.inp { resize: vertical; width: 100%; }
 .ccard:hover { border-color: var(--line2); }
 .ccard.sel { border-color: var(--gold); }
 .ccard.playing .cthumb::after { content: "▶ 再生中"; position: absolute; left: 6px; top: 6px; background: var(--red); color: #fff; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; z-index: 2; }
-.cthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, #0B2A5B, #174A86); }
+.cthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, var(--glow), var(--navy)); }
 .cthumb img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; }
 .cthumb img.ok { opacity: 1; }
 .cthumb .shared { position: absolute; left: 6px; bottom: 6px; background: rgba(255,255,255,.9); color: #0B2A5B; font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px; }
@@ -385,7 +406,7 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 #anSel input[data-f="team"] { margin-bottom: 6px; }
 /* リスト表示: 試合映像 */
 .gtable { padding: 8px 20px 30px; display: flex; flex-direction: column; gap: 4px; }
-.gtr { display: grid; grid-template-columns: 96px minmax(180px, 2fr) 92px minmax(120px, 1.5fr) 64px 76px 86px 64px minmax(150px, 1.5fr) 210px; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.gtr { display: grid; grid-template-columns: 96px minmax(180px, 2fr) 92px minmax(120px, 1.5fr) 64px 76px 86px 64px minmax(150px, 1.5fr) 170px; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
 .gtr.head { background: none; border: 1px solid transparent; padding: 0 10px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .gtr .gthumb.sm { width: 96px; border-radius: 6px; overflow: hidden; }
 .gtr .gt { display: flex; flex-direction: column; min-width: 0; }
@@ -618,7 +639,7 @@ body {
 .brand span { font-weight: 600; font-style: italic; letter-spacing: .04em; background: linear-gradient(90deg, #F7D64A, #E8B70C); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .tabs { gap: 4px; padding: 3px; border-radius: 999px; background: var(--soft); }
 .tabs button { padding: 7px 16px; font-weight: 700; letter-spacing: .02em; transition: background .15s, color .15s; }
-.tabs button.on { background: var(--accent); color: #fff; box-shadow: 0 2px 10px rgba(28, 80, 150, .45); }
+.tabs button.on { background: var(--accent); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--navy) 55%, transparent); }
 
 /* パネル・カード */
 .panel { border-radius: var(--r); box-shadow: var(--shadow); padding: 12px 14px; }
@@ -805,8 +826,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .acctwrap { position: relative; -webkit-app-region: no-drag; }
 .account .caret { font-style: normal; color: var(--muted); margin-left: 6px; font-size: 10px; }
 .acct-menu { display: none; position: absolute; right: 0; top: 100%; margin-top: 6px; min-width: 300px; z-index: 60; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; padding: 6px; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
-.acctwrap::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; } /* 名前からメニューへカーソルを動かしても閉じないように */
-.acctwrap:hover .acct-menu, .acctwrap.open .acct-menu { display: block; }
+.acctwrap.open .acct-menu { display: block; }
 .acct-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; }
 .acct-menu button small { color: var(--muted); font-size: 11px; font-weight: 500; }
 .acct-menu button:hover { background: var(--soft2); }
@@ -940,3 +960,75 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .sp-vw { table-layout: fixed; }
 .sp-vw td:nth-child(2) { width: 38%; }
 .sp-vw td:nth-child(3), .sp-vw td:nth-child(4) { width: 16%; }
+
+/* ver2: プレイリストの一覧（カード / リスト）。押すと中の編集（.pl）を開く */
+#tab-playlists > .pl { height: 100%; }
+.plgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; padding: 12px 20px 30px; }
+.plcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; transition: border-color .12s, transform .12s; }
+.plcard:hover { border-color: var(--navy2); transform: translateY(-1px); }
+.plthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, var(--glow), var(--navy)); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.plthumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.plthumb .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.7); color: #fff; font: 600 11px ui-monospace, Menlo, monospace; padding: 1px 6px; border-radius: 4px; }
+.plthumb.sm { width: 96px; border-radius: 6px; }
+.plcbody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 5px; }
+.plstrip { display: flex; gap: 3px; height: 5px; }
+.plstrip i { flex: 1; max-width: 34px; border-radius: 3px; background: var(--line2); }
+.pltable { padding: 8px 20px 30px; display: flex; flex-direction: column; gap: 4px; }
+.pltr { display: grid; grid-template-columns: 96px minmax(200px, 3fr) 56px 70px 70px minmax(90px, 1fr) 96px 80px; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; cursor: pointer; }
+.pltr:hover:not(.head) { border-color: var(--navy2); }
+.pltr.head { background: none; border-color: transparent; padding: 0 10px; font-size: 11px; font-weight: 700; color: var(--muted); cursor: default; }
+.pltr .gt { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.pltr .gt b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pltr .gacts { margin: 0; justify-content: flex-end; }
+.pagebar .sortsel { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-weight: 700; }
+
+/* ver2: カラーテーマ（設定 → UI。このMacに覚える。<html data-accent>）。選んだボタン・モード・リンクの色を変える */
+:root[data-accent="crimson"] { --navy: #B3162F; --navy2: #D02A44; --accent: linear-gradient(135deg, #D02A44 0%, #B3162F 100%); --accbg: rgba(208,42,68,.3); --selbg: rgba(208,42,68,.35); --link: #FF9AAA; --chipfg: #FF9AAA; --glow: #3A1520; --pon-fg: #B3162F; }
+:root[data-theme="light"][data-accent="crimson"] { --accbg: rgba(208,42,68,.12); --selbg: rgba(208,42,68,.16); --link: #B4152F; --chipfg: #B4152F; --pon-bg: #B3162F; --pon-fg: #fff; --glow: rgba(208,42,68,.18); }
+:root[data-accent="court"] { --navy: #1B7A48; --navy2: #23995C; --accent: linear-gradient(135deg, #23995C 0%, #1B7A48 100%); --accbg: rgba(35,153,92,.3); --selbg: rgba(35,153,92,.35); --link: #8FE0B4; --chipfg: #8FE0B4; --glow: #13301F; --pon-fg: #1B7A48; }
+:root[data-theme="light"][data-accent="court"] { --accbg: rgba(35,153,92,.12); --selbg: rgba(35,153,92,.16); --link: #14703F; --chipfg: #14703F; --pon-bg: #1B7A48; --pon-fg: #fff; --glow: rgba(35,153,92,.18); }
+:root[data-accent="violet"] { --navy: #6438C0; --navy2: #7F55DD; --accent: linear-gradient(135deg, #7F55DD 0%, #6438C0 100%); --accbg: rgba(127,85,221,.3); --selbg: rgba(127,85,221,.35); --link: #C9B3FF; --chipfg: #C9B3FF; --glow: #2A1F4D; --pon-fg: #6438C0; }
+:root[data-theme="light"][data-accent="violet"] { --accbg: rgba(127,85,221,.12); --selbg: rgba(127,85,221,.16); --link: #5A30B5; --chipfg: #5A30B5; --pon-bg: #6438C0; --pon-fg: #fff; --glow: rgba(127,85,221,.18); }
+:root[data-accent="sunset"] { --navy: #C85A14; --navy2: #E57328; --accent: linear-gradient(135deg, #E57328 0%, #C85A14 100%); --accbg: rgba(229,115,40,.3); --selbg: rgba(229,115,40,.35); --link: #FFC197; --chipfg: #FFC197; --glow: #3A2312; --pon-fg: #C85A14; }
+:root[data-theme="light"][data-accent="sunset"] { --accbg: rgba(229,115,40,.12); --selbg: rgba(229,115,40,.16); --link: #A9480B; --chipfg: #A9480B; --pon-bg: #C85A14; --pon-fg: #fff; --glow: rgba(229,115,40,.18); }
+:root[data-accent="sakura"] { --navy: #BD3474; --navy2: #D9508F; --accent: linear-gradient(135deg, #D9508F 0%, #BD3474 100%); --accbg: rgba(217,80,143,.3); --selbg: rgba(217,80,143,.35); --link: #FFB1D3; --chipfg: #FFB1D3; --glow: #3A1A2A; --pon-fg: #BD3474; }
+:root[data-theme="light"][data-accent="sakura"] { --accbg: rgba(217,80,143,.12); --selbg: rgba(217,80,143,.16); --link: #A82763; --chipfg: #A82763; --pon-bg: #BD3474; --pon-fg: #fff; --glow: rgba(217,80,143,.18); }
+:root[data-accent="ocean"] { --navy: #0D7683; --navy2: #139AAA; --accent: linear-gradient(135deg, #139AAA 0%, #0D7683 100%); --accbg: rgba(19,154,170,.3); --selbg: rgba(19,154,170,.35); --link: #8CE3EC; --chipfg: #8CE3EC; --glow: #0F2E33; --pon-fg: #0D7683; }
+:root[data-theme="light"][data-accent="ocean"] { --accbg: rgba(19,154,170,.12); --selbg: rgba(19,154,170,.16); --link: #0A6572; --chipfg: #0A6572; --pon-bg: #0D7683; --pon-fg: #fff; --glow: rgba(19,154,170,.18); }
+/* カラフル: モードごとに色を変える */
+:root[data-accent="rainbow"] { --navy: #2F6FD6; --navy2: #4A86E8; --accent: linear-gradient(135deg, #4A86E8 0%, #2F6FD6 100%); --accbg: rgba(74,134,232,.3); --selbg: rgba(74,134,232,.35); }
+:root[data-theme="light"][data-accent="rainbow"] { --accbg: rgba(74,134,232,.12); --selbg: rgba(74,134,232,.16); --pon-bg: #2F6FD6; }
+:root[data-accent="rainbow"] .tabs button[data-tab="library"].on { background: #2F6FD6; }
+:root[data-accent="rainbow"] .tabs button[data-tab="analyze"].on { background: #D0334B; }
+:root[data-accent="rainbow"] .tabs button[data-tab="clips"].on { background: #1F9A5A; }
+:root[data-accent="rainbow"] .tabs button[data-tab="playlists"].on { background: #7B4FD6; }
+:root[data-accent="rainbow"] .tabs button[data-tab="share"].on { background: #E07A1F; }
+:root[data-accent="rainbow"] .hdr::after { background: linear-gradient(90deg, #2F6FD6, #D0334B, #F2C811, #1F9A5A, #7B4FD6); opacity: .9; }
+:root[data-accent="rainbow"] .brand-mark { background: conic-gradient(from 210deg, #2F6FD6, #7B4FD6, #D0334B, #E07A1F, #F2C811, #1F9A5A, #2F6FD6); }
+
+/* 設定 → UI のカラーテーマの見本 */
+.accgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.accopt { display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); background: var(--card2); border-radius: 10px; padding: 8px 10px; text-align: left; font-weight: 700; font-size: 12.5px; }
+.accopt:hover { border-color: var(--line2); }
+.accopt.on { border-color: var(--navy2); box-shadow: 0 0 0 2px var(--accbg); }
+.accopt .sw { width: 26px; height: 26px; border-radius: 8px; flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+.accopt .sw.rainbow { background: conic-gradient(#2F6FD6, #7B4FD6, #D0334B, #E07A1F, #F2C811, #1F9A5A, #2F6FD6); }
+.accopt small { display: block; font-weight: 500; color: var(--muted); font-size: 10.5px; }
+
+/* ver2: アプリ名（左上）と見出しの帯 */
+.hdr { position: relative; }
+.hdr::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, var(--navy2), transparent 70%); opacity: .8; pointer-events: none; }
+.brand { display: flex; align-items: center; gap: 8px; font: 900 15.5px/1 -apple-system, "Hiragino Sans", sans-serif; letter-spacing: .06em; }
+.brand b { font-weight: 900; }
+.brand-mark { width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(135deg, var(--navy2), var(--navy)); color: #fff; font: 900 13px/1 -apple-system, sans-serif; letter-spacing: 0; box-shadow: 0 2px 6px rgba(0,0,0,.25), inset 0 0 0 1px rgba(255,255,255,.18); position: relative; }
+.brand-mark::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--hdr); }
+
+/* 全画面・音を消す（映像の右下。src/player.js _initView） */
+.vctl { position: absolute; right: 8px; bottom: 8px; z-index: 6; display: flex; gap: 4px; opacity: .7; transition: opacity .2s; }
+.vwrap:hover .vctl, .vctl:focus-within, .vctl:has(.on) { opacity: 1; }
+.vctl-b { width: 32px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(10, 14, 25, .65); color: #fff; cursor: pointer; }
+.vctl-b:hover { background: rgba(10, 14, 25, .85); }
+.vctl-b.on { border-color: #E5322D; background: rgba(229, 50, 45, .55); }
+@media (hover: none) { .vctl { opacity: .85; } .vctl-b { width: 40px; height: 36px; } .vctl-b svg { width: 22px; height: 22px; } }
+.vwrap:fullscreen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
+.vwrap:-webkit-full-screen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }

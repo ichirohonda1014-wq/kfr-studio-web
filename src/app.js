@@ -107,11 +107,11 @@ function boot(data) {
     const v = S.views[{ library: 'library', clips: 'clips', playlist: 'playlists' }[key]];
     if (v && v.show) v.show();
   });
-  // 右上の名前: カーソルを合わせる（iPad では押す）と、プロフィールと設定の各項目のメニューが出る
+  // 右上の名前: 押すと、プロフィールと設定の各項目のメニューが出る（ver2: カーソルを合わせただけでは出さない）
   const wrap = $('#acctWrap');
   $('#account').addEventListener('click', (e) => { e.stopPropagation(); renderAcctMenu(); wrap.classList.toggle('open'); });
-  wrap.addEventListener('mouseenter', renderAcctMenu);
   document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) wrap.classList.remove('open'); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && wrap.classList.contains('open')) wrap.classList.remove('open'); });
   $('#acctMenu').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-am]'); if (!b) return;
     wrap.classList.remove('open'); b.blur();

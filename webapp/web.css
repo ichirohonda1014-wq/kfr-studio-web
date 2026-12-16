@@ -67,3 +67,19 @@ html.web .vwrap video { pointer-events: auto; }
   html.web .gtr > :nth-child(6), html.web .gtr > :nth-child(7) { display: none; }
   html.web .an-side { width: 340px; }
 }
+
+/* ver2: プレイリストの一覧（リスト）・試合映像の一覧を iPad に収める（縦向きで「開く」が画面の外に出ていた） */
+@media (max-width: 1400px) {
+  html.web .pltr { grid-template-columns: 80px minmax(140px, 2fr) 44px 52px 56px minmax(70px, 1fr) 84px 64px; }
+  html.web .pltr .plthumb.sm { width: 80px; }
+}
+@media (max-width: 1000px) {
+  html.web .pltr { grid-template-columns: 72px minmax(120px, 1fr) 40px 48px 52px 64px; }
+  html.web .pltr .plthumb.sm { width: 72px; }
+  html.web .pltr > :nth-child(6), html.web .pltr > :nth-child(7) { display: none; }
+  html.web .gtr { grid-template-columns: 72px minmax(120px, 2fr) 84px 50px minmax(90px, 1fr) 200px; }
+  html.web .gtr .gthumb.sm { width: 72px; }
+  html.web .gtr > :nth-child(4), html.web .gtr > :nth-child(6), html.web .gtr > :nth-child(7), html.web .gtr > :nth-child(8) { display: none; }
+  html.web .pagebar { flex-wrap: wrap; }
+  html.web .pagebar h2 { white-space: nowrap; }
+}

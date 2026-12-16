@@ -62,7 +62,8 @@ const visHelp = (v) => (v === 'private'
   : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).length)}人）が見られます。`);
 /** 公開範囲を変えたときのお知らせ */
 const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません。' : 'チームの全員が見られます。'}`, '', 6000);
-const defaultVisibility = () => ((S.db && S.db.settings) || {}).defaultVisibility === 'private' ? 'private' : 'all';
+/** 新しく作るものの公開範囲。クリップ（kind = 'clips'）は ver2 から「自分だけ」が既定（設定で「全員に公開」にしたときだけ全員）。プレイリストは今までどおり「全員」が既定 */
+const defaultVisibility = (kind) => { const v = ((S.db && S.db.settings) || {}).defaultVisibility; return kind === 'clips' ? (v === 'all' ? 'all' : 'private') : (v === 'private' ? 'private' : 'all'); };
 const lockIcon = (x) => (isPrivate(x) ? '<span class="lock" title="自分だけ（他のメンバーには表示されません）">🔒</span>' : '');
 const userName = (email) => (email === S.me ? '自分' : S.users[email] || (email ? String(email).split('@')[0] : ''));
 
@@ -421,6 +422,7 @@ function toggleLabel(c, labelId, force) {
 // 初期設定（2026-12-12 利用者の指定で刷新）: A/F 押し続けで早戻し・早送り、S/D 押し続けでスロー戻し・スロー送り、Z/V 5秒、Space 再生・停止（固定）。
 // 書いていないものは残すかを見直して: ←/→ スロー（前からの操作）、⌘←/→ 6倍・⌥←/→ 10倍（長い試合を大きく動かす）、⇧←/→ 1秒、⇧Z/⇧V 10秒。
 // 前の版の 3倍（⌘←/→）は A/F と同じなのでなくし、⌘←/→ を 6倍にした。
+// ver2: 倍速の操作は押している間だけ（短く押しても秒数はとばない）。全画面 ⇧F・音を消す ⇧M を足した（key の1つだけの操作）。
 const KEY_ACTIONS = [
   { id: 'fast', speed: 3, back: 'a', fwd: 'f', name: '早戻し / 早送り' },
   { id: 'slow', speed: 0.5, back: 's', fwd: 'd', name: 'スロー戻し / スロー送り' },
@@ -430,19 +432,22 @@ const KEY_ACTIONS = [
   { id: 'shuttle10', speed: 10, back: 'Alt+ArrowLeft', fwd: 'Alt+ArrowRight', name: '10倍で早戻し / 早送り' },
   { id: 'seek1', sec: 1, back: 'Shift+ArrowLeft', fwd: 'Shift+ArrowRight', name: '1秒 戻し / 送り' },
   { id: 'seek10', sec: 10, back: 'Shift+z', fwd: 'Shift+v', name: '10秒 戻し / 送り' },
+  { id: 'fullscreen', key: 'Shift+f', name: '全画面（もう一度押すと戻る）' },
+  { id: 'mute', key: 'Shift+m', name: '音を消す / 出す' },
 ];
 const SPEED_RANGE = [0.1, 16];
 const SEC_RANGE = [0.1, 600];
 /** 操作の説明（速さ・秒数から作る） */
 function keyActionLabel(a) {
-  if (a.speed) return `${a.speed}倍（押し続けると${a.speed < 1 ? 'スロー' : '早送り・早戻し'}）`;
+  if ('key' in a) return a.name;
+  if (a.speed) return `${a.speed}倍（押している間${a.speed < 1 ? 'スロー' : '早送り・早戻し'}）`;
   return `${a.sec}秒 戻し / 送り`;
 }
 function keymap() {
   const saved = ((S.db && S.db.settings) || S.localSettings || {}).keymap || {};
   return KEY_ACTIONS.map((a) => {
     const s = saved[a.id] || {};
-    const o = { ...a, back: s.back ?? a.back, fwd: s.fwd ?? a.fwd };
+    const o = 'key' in a ? { ...a, key: s.key ?? a.key } : { ...a, back: s.back ?? a.back, fwd: s.fwd ?? a.fwd };
     if (a.speed && +s.speed > 0) o.speed = clamp(+s.speed, ...SPEED_RANGE);
     if (a.sec && +s.sec > 0) o.sec = clamp(+s.sec, ...SEC_RANGE);
     o.label = keyActionLabel(o);
@@ -458,31 +463,27 @@ function comboOf(e) {
 const KEY_SYMBOL = { Meta: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', ' ': 'Space', Enter: 'Return', Backspace: '⌫', Delete: 'Del', Tab: 'Tab', Escape: 'Esc' };
 function comboLabel(c) { return c ? c.split('+').map((p) => KEY_SYMBOL[p] || p.toUpperCase()).join('') : '（なし）'; }
 
-/** 押し続けている間だけ、速く進める／戻す（離すと元に戻る） */
+/** 押している間だけ、速く（ゆっくり）進める／戻す（離すと元に戻る。短く押しても秒数はとばない） */
 const SHUTTLE = { on: null };
 function startShuttle(P, speed, dir, key, keepRange = false) {
   stopShuttle();
-  const st = { P, speed, dir, key, wasPlaying: !P.paused, rate: P.v.playbackRate, raf: 0, last: performance.now(), t0: performance.now(), started: false };
+  const st = { P, speed, dir, key, wasPlaying: !P.paused, rate: P.v.playbackRate, raf: 0, last: performance.now() };
   SHUTTLE.on = st;
-  // すぐ離したら「数秒とぶ」、押し続けたら速度を上げて再生（戻すときはコマを戻し続ける）
-  st.timer = setTimeout(() => {
-    st.started = true;
-    if (!keepRange && P.clearRange) P.clearRange();
-    if (dir > 0) { P.v.playbackRate = clamp(speed, 0.0625, 16); P.play(); }
-    else {
-      P.pause();
-      const loop = (now) => { if (SHUTTLE.on !== st) return; const dt = (now - st.last) / 1000; st.last = now; P.scrubBy(-speed * dt); st.raf = requestAnimationFrame(loop); };
-      st.last = performance.now(); st.raf = requestAnimationFrame(loop);
-    }
-  }, 180);
+  // 押したらすぐ速さを変えて再生（戻すときはコマを戻し続ける）。離したら元の速さ・再生／停止に戻す
+  if (!keepRange && P.clearRange) P.clearRange();
+  if (dir > 0) { P.v.playbackRate = clamp(speed, 0.0625, 16); P.play(); }
+  else {
+    P.pause();
+    const loop = (now) => { if (SHUTTLE.on !== st) return; const dt = (now - st.last) / 1000; st.last = now; P.scrubBy(-speed * dt); st.raf = requestAnimationFrame(loop); };
+    st.raf = requestAnimationFrame(loop);
+  }
 }
 function stopShuttle(key) {
   const st = SHUTTLE.on;
   if (!st || (key && st.key !== key)) return;
   SHUTTLE.on = null;
-  clearTimeout(st.timer); cancelAnimationFrame(st.raf);
+  cancelAnimationFrame(st.raf);
   const P = st.P;
-  if (!st.started) { P.skip(st.dir * st.speed); return; }
   P.v.playbackRate = st.rate;
   if (st.wasPlaying) P.play(); else P.pause();
 }
@@ -491,15 +492,24 @@ window.addEventListener('blur', () => stopShuttle());
 
 /**
  * 映像プレイヤーの共通キー操作。処理したら true。
- *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 0.5/3/6/10倍速（押し続け）・1秒・10秒
+ *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 0.5/3/6/10倍速（押している間）・1秒・10秒・全画面・音を消す
  */
 function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
-  if (!P || !P.v.getAttribute('src')) return false;
+  if (!P) return false;
   const c = comboOf(e);
   if (!c) return false;
+  const mute = keymap().find((a) => a.id === 'mute');
+  if (mute && mute.key && c === mute.key) { e.preventDefault(); if (!e.repeat) P.toggleMute(); return true; } // 映像を開く前でも音の設定は変えられる
+  if (!P.v.getAttribute('src')) return false;
   if (c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') { e.preventDefault(); onToggle ? onToggle() : P.toggle(); return true; }
   if (c === ',' || c === '.') { e.preventDefault(); if (!keepRange && P.clearRange) P.clearRange(); P.step(c === ',' ? -1 : 1); return true; }
   for (const a of keymap()) {
+    if ('key' in a) {
+      if (c !== a.key) continue;
+      e.preventDefault();
+      if (!e.repeat && a.id === 'fullscreen') P.toggleFullscreen();
+      return true;
+    }
     const dir = c === a.fwd ? 1 : c === a.back ? -1 : 0;
     if (!dir) continue;
     e.preventDefault();
@@ -510,7 +520,7 @@ function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
   return false;
 }
 /** このキーがプレイヤー操作に割り当てられているか（コード・ラベルのキーとの重なりの確認用） */
-const playerKeyUse = (k) => { k = String(k || '').toLowerCase(); if (!k) return ''; const a = keymap().find((x) => x.back === k || x.fwd === k); return a ? a.label : ''; };
+const playerKeyUse = (k) => { k = String(k || '').toLowerCase(); if (!k) return ''; const a = keymap().find((x) => x.back === k || x.fwd === k || x.key === k); return a ? a.label : ''; };
 
 // ------------------------------------------------------------------ 映像の同期状態
 
@@ -913,7 +923,7 @@ function healthItems() {
   const here = window.KFR_WEB ? 'この端末' : 'このMac'; // Web 版（iPad）では「この端末」
   const out = [];
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
-  if (h.saveError) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。Google ドライブ（パソコン版）が動いているか確かめてください。`, btns: btn('flush', 'もう一度保存', false) });
+  if (h.saveError) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
   const n = h.mineNote;
   if (n) {
     const msg = n.kind === 'newer-local' ? `前回チームのフォルダに保存できなかった変更を、${here}の控えから保存しました。`

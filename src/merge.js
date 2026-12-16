@@ -19,6 +19,7 @@
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
  *   - ファイル名（<メール>__<PC>.json）と中のメールアドレスが食い違うファイルは、まるごと無視する
  *   - 無視した変更は rejected に入れて返す（管理者の「変更の記録」に出す）
+ *   - 分析タブのタイムラインの印は各自のもの（作った人のタイムラインにだけ出す。timelineClips。合成の結果は変えない）
  */
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
@@ -167,7 +168,37 @@
     return { db, roles, owner, rejected, users: Object.fromEntries(Object.entries(users).map(([e, x]) => [e, x.name])) };
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam };
+  /*
+   * 分析タブのタイムライン（ver2）: タイムラインの印は各自のもの。
+   * 記録の形は変えず、合成した clips のうち「作った人」（createdBy）がその人のものだけを、その人のタイムラインに出す。
+   * クリップタブ・プレイリストでは今までどおり全員で共有する（公開範囲の決まりはそのまま）。
+   * 前の版で作ったクリップも、作った人のタイムラインに入る。作った人の欄がない古いクリップは UNKNOWN_OWNER（'?'）にまとめる。
+   */
+  const UNKNOWN_OWNER = '?';
+  /** このクリップが誰のタイムラインの印か（メールアドレス。作った人が分からなければ '?'） */
+  const timelineOwner = (c) => lc(c && c.createdBy) || UNKNOWN_OWNER;
+  /** その人のタイムラインに出すクリップ（開始の早い順） */
+  const timelineClips = (clips, gameId, who) => (clips || []).filter((c) => c.gameId === gameId && timelineOwner(c) === lc(who)).sort((a, b) => a.start - b.start);
+  /** この試合で、タイムラインを持っている人と本数（自分の分も含む）。{ メール: 本数 } */
+  const timelineOwners = (clips, gameId) => {
+    const out = {};
+    for (const c of clips || []) if (c.gameId === gameId) { const w = timelineOwner(c); out[w] = (out[w] || 0) + 1; }
+    return out;
+  };
+  /** 他の人のタイムラインの印を自分のタイムラインに複製するときの中身（新しい ID・作った人は自分になる。止める印は coach のときだけ） */
+  const COPY_FIELDS = ['gameId', 'start', 'end', 'codeId', 'teamId', 'team', 'side', 'period', 'labels', 'title', 'note', 'mode'];
+  function copyForTimeline(c, { id, visibility, now, coach } = {}) {
+    const o = { id };
+    for (const f of COPY_FIELDS) if (c[f] !== undefined) o[f] = Array.isArray(c[f]) ? c[f].slice() : c[f];
+    if (coach && Array.isArray(c.marks) && c.marks.length) o.marks = JSON.parse(JSON.stringify(c.marks));
+    o.copiedFrom = c.id;
+    o.visibility = visibility === 'all' ? 'all' : 'private';
+    o.createdAt = now; o.updatedAt = now;
+    return o;
+  }
+
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam,
+    UNKNOWN_OWNER, timelineOwner, timelineClips, timelineOwners, copyForTimeline };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -17,7 +17,60 @@ function hideAuth() { $('#auth').classList.add('hidden'); $('#auth').innerHTML =
 function authMsg(text, kind = 'err') { const m = $('#authMsg'); if (m) { m.textContent = text; m.className = 'auth-msg ' + kind; } }
 const shortPath = () => 'Google ドライブ（チームのフォルダ）';
 
+/* 読み込み中の表示（ver2。Mac 版の src/team.js と同じ見た目）: 割合は host.js の team:progress から */
+const LOAD = { pct: 0, on: false };
+function loadCss() {
+  if (document.getElementById('kfrLoadCss')) return;
+  const st = document.createElement('style');
+  st.id = 'kfrLoadCss';
+  st.textContent = '.kload{display:flex;flex-direction:column;gap:10px}.kload-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}'
+    + '.kload-pct{font-variant-numeric:tabular-nums;font-weight:800;font-size:20px;color:var(--gold)}.kload-bar{height:8px;border-radius:6px;background:var(--line);overflow:hidden}'
+    + '.kload-bar i{display:block;height:100%;width:0;background:var(--gold);border-radius:6px;transition:width .3s}';
+  document.head.appendChild(st);
+}
+function showLoading(ratio, text) {
+  loadCss();
+  if (!LOAD.on || !$('#kload')) {
+    LOAD.on = true; LOAD.pct = 0;
+    authScreen(`<div class="kload" id="kload"><div class="kload-row"><h2>読み込み中です</h2><span class="kload-pct" id="kloadPct">0%</span></div>
+      <div class="kload-bar"><i id="kloadBar"></i></div><div class="muted small" id="kloadText"></div></div>`);
+  }
+  LOAD.pct = Math.max(LOAD.pct, Math.round(Math.min(1, Math.max(0, ratio || 0)) * 100));
+  $('#kloadPct').textContent = LOAD.pct + '%';
+  $('#kloadBar').style.width = LOAD.pct + '%';
+  if (text) $('#kloadText').textContent = text;
+}
+function endLoading() { LOAD.on = false; }
+
+/**
+ * 前にサインインした人（この端末が覚えている）: 合言葉の期限（約1時間）が切れていたら、ボタンを1回押すだけで続ける。
+ * パスワードは聞かれない（ブラウザが Google にログインしたままなら、Google の画面は一瞬出て閉じる）。
+ * ボタンを押す必要があるのは、ブラウザが「押したときだけ」Google の画面を開かせるため。
+ */
+function renderContinue(me, msg) {
+  endLoading();
+  const el = authScreen(`
+    <h2>おかえりなさい</h2>
+    <p class="muted small">この端末は <b>${esc(me.email)}</b>${me.name ? `（${esc(me.name)}）` : ''} を覚えています。下のボタンを押すと、そのまま続けられます。</p>
+    <div id="authMsg" class="auth-msg"></div>
+    <button class="btn wide" id="wCont">${esc(me.name || me.email)} として続ける</button>
+    <button class="link" id="wOther">別のアカウントでサインイン</button>`);
+  if (msg) authMsg(msg);
+  el.querySelector('#wOther').addEventListener('click', () => { KFR_WEB.signOut(); renderSignIn(); });
+  el.querySelector('#wCont').addEventListener('click', () => {
+    if (SETUP.busy) return;
+    SETUP.busy = true;
+    const b = el.querySelector('#wCont'); b.disabled = true; b.textContent = '確かめています…';
+    KFR_WEB.signIn(false, me.email).then(async (ok) => {
+      if (!ok) throw new Error(KFR_WEB.authError() || 'サインインできませんでした。もう一度押してください');
+      const who = await KFR_WEB.whoAmI();
+      await openTeam({ email: who.email, name: who.email === me.email ? me.name : (who.name || who.email.split('@')[0]) });
+    }).catch((e) => { renderContinue(me, e.message || String(e)); }).finally(() => { SETUP.busy = false; });
+  });
+}
+
 function renderSignIn(msg) {
+  endLoading();
   const me = KFR_WEB.savedMe() || {};
   const el = authScreen(`
     <h2>サインイン</h2>
@@ -49,19 +102,22 @@ function renderNoConfig() {
 }
 
 async function openTeam(me) {
-  const el = authScreen('<h2>チームのフォルダを読み込み中…</h2><p class="muted small">Google ドライブからチームのデータを読んでいます。</p><div id="authMsg" class="auth-msg"></div>');
+  showLoading(0.03, 'Google ドライブからチームのデータを読んでいます…');
   try {
     const data = await api.teamOpen({ me });
     S.team.dir = data.dir;
     S.me = data.me.email;
     S.myName = data.me.name;
+    showLoading(0.95, '画面を準備しています…');
+    await new Promise((r) => setTimeout(r, 30));
     hideAuth();
+    endLoading();
     boot(data);
     webChrome();
   } catch (e) {
+    endLoading();
     renderSignIn(e.message || String(e));
   }
-  return el;
 }
 
 /** 「チームのフォルダを変更」の代わり: サインアウト */
@@ -92,6 +148,8 @@ function webChrome() {
 }
 
 async function startTeam() {
+  api.on('team:progress', (p) => { if (LOAD.on) showLoading(p.ratio, p.text); });
+  showLoading(0.01, '起動しています…');
   try {
     const r = await api.localGet();
     S.local.games = r.games; S.paths = r.paths; S.font = r.font;
@@ -102,10 +160,13 @@ async function startTeam() {
     return;
   }
   try { await KFR_WEB.startSW(); } catch (e) { authScreen(`<h2>このブラウザでは使えません</h2><p class="muted small">${esc(e.message)}</p>`); return; }
-  if (!KFR_WEB.hasConfig()) return renderNoConfig();
+  if (!KFR_WEB.hasConfig()) { endLoading(); return renderNoConfig(); }
   const me = KFR_WEB.savedMe();
+  // 合言葉がまだ使える（前にサインインしてから約1時間以内）: 何も聞かずに開く
   if (me && me.email && KFR_WEB.tokenOk()) {
     try { const who = await KFR_WEB.whoAmI(); if (who.email === me.email) { await openTeam(me); return; } } catch (_) {}
   }
+  // 前にサインインした人: 「〇〇 として続ける」を押すだけ
+  if (me && me.email) return renderContinue(me);
   renderSignIn();
 }

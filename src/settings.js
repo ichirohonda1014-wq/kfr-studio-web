@@ -1,9 +1,32 @@
 'use strict';
 /* 設定タブ: 自分・チームのフォルダ・メンバー、コードリスト・ラベルの編集、表示（テーマ）、FILM ROOM 共有設定、保存場所 */
 
+/**
+ * ver2: カラーテーマ（選んだボタン・モード・リンクの色）。明るさ（ダーク・ライト）とは別に選ぶ。
+ * このMacに覚える（localStorage の kfr.accent。ほかの人には影響しない）。CSS は styles.css の [data-accent]
+ */
+const COLOR_THEMES = [
+  ['keio', '慶應ネイビー', '標準', '#174A86'],
+  ['crimson', 'クリムゾン', '赤', '#B3162F'],
+  ['court', 'コート', '緑', '#1B7A48'],
+  ['ocean', 'オーシャン', '青緑', '#0D7683'],
+  ['violet', 'バイオレット', '紫', '#6438C0'],
+  ['sunset', 'サンセット', 'オレンジ', '#C85A14'],
+  ['sakura', 'さくら', 'ピンク', '#BD3474'],
+  ['rainbow', 'カラフル', 'モードごとに色が変わる', ''],
+];
+function accentPref() { try { const v = localStorage.getItem('kfr.accent') || 'keio'; return COLOR_THEMES.some(([k]) => k === v) ? v : 'keio'; } catch (_) { return 'keio'; } }
+function applyAccent() {
+  const v = accentPref();
+  if (v === 'keio') delete document.documentElement.dataset.accent; else document.documentElement.dataset.accent = v;
+  S.themeRev = (S.themeRev || 0) + 1; // 分析タブのタイムラインの色を読み直す
+}
+function setAccent(v) { try { localStorage.setItem('kfr.accent', v); } catch (_) {} applyAccent(); }
+applyAccent();
+
 S.views.settings = (() => {
   const el = $('#tab-settings');
-  const RESERVED = { ' ': 'Space', i: 'IN点', o: 'OUT点', j: '減速', k: '停止', l: '加速', p: 'クリップ再生' };
+  const RESERVED = { ' ': 'Space', j: '減速', k: '停止', l: '加速', p: 'クリップ再生' };
 
   const ST = { list: null, lset: null };   // 表示中のコードリスト・ラベルセット
   const curLSet = () => { const ls = labelSets(); if (!ST.lset || !ls.some((l) => l.id === ST.lset)) ST.lset = (ls[0] || {}).id || DEFAULT_LSET; return ST.lset; };
@@ -29,7 +52,7 @@ S.views.settings = (() => {
   const ST_MENU = [
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
     ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
-    ['ui', 'UI', '見た目（テーマ）・公開範囲の初期値・2本指の操作'],
+    ['ui', 'UI', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
     ['data', 'データ系', 'このPCの保存場所'],
     ['keys', 'キーバインド', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
@@ -141,13 +164,17 @@ S.views.settings = (() => {
 
         <section class="panel wide" data-sg="ui">
           <div class="ph">表示 <small>このPCの設定</small></div>
-          <div class="fld"><span>テーマ</span>
+          <div class="fld"><span>明るさ</span>
             <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}">${n}</button>`).join('')}</div>
           </div>
           <p class="muted small">「デバイスに合わせる」は、Mac の「システム設定 → 外観」に合わせて自動で切り替わります。</p>
-          <label class="fld" style="margin-top:10px"><span>新しく作るクリップ・プレイリストの公開範囲</span>
-            <select class="sel" data-set="defaultVisibility">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(s.defaultVisibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
-          <p class="muted small">「自分だけ」のクリップ・プレイリストは他のメンバーの画面に表示されません（チームのフォルダの記録には残るので、完全な秘密にはなりません）。あとから1本ずつ変えられます。</p>
+          <div class="fld" style="margin-top:10px"><span>カラーテーマ（選んだボタン・モード・リンクの色）</span>
+            <div class="accgrid" id="stAccent">${COLOR_THEMES.map(([k, n, d, c]) => `<button class="accopt${accentPref() === k ? ' on' : ''}" data-accent-set="${k}"><i class="sw${c ? '' : ' rainbow'}"${c ? ` style="background:${c}"` : ''}></i><span>${esc(n)}<small>${esc(d)}</small></span></button>`).join('')}</div>
+          </div>
+          <p class="muted small">明るさ（ダーク・ライト）と組み合わせて使えます。このMacだけの設定で、ほかの人の画面は変わりません。</p>
+          <label class="fld" style="margin-top:10px"><span>新しく作るクリップの公開範囲</span>
+            <select class="sel" data-set="defaultVisibility">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${defaultVisibility('clips') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
+          <p class="muted small">最初は「自分だけ」です。「自分だけ」のクリップは他のメンバーの画面に表示されません（チームのフォルダの記録には残るので、完全な秘密にはなりません）。あとから1本ずつ変えられます。プレイリストは、ここで「自分だけ」を選んだときだけ最初から自分だけになります。</p>
           <div class="fld" style="margin-top:10px"><span>トラックパッドの2本指ドラッグ（映像・タイムライン）</span>
             <label class="ck"><input type="checkbox" data-set="gestureInvert" ${s.gestureInvert ? 'checked' : ''}> 向きを反対にする（右へ動かすと戻る）</label>
           </div>
@@ -176,24 +203,25 @@ S.views.settings = (() => {
                 <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td colspan="2"><b>再生・一時停止</b></td></tr>
                 <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td colspan="2"><b>微小シーク</b><small class="muted">ほぼコマ送り</small></td></tr>
                 <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
-                ${keymap().map((k) => `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
-                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押し続けると ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。短く押すと ${k.speed}秒とぶ` : '押すたびにとぶ'}</small></td>
+                ${keymap().map((k) => 'key' in k ? `<tr><td><button class="kcap" data-krec="${k.id}:key" aria-label="${esc(k.name)}のキー">${esc(comboLabel(k.key))}</button>${keyClash(k)}</td>
+                  <td colspan="2"><b>${esc(k.name)}</b><small class="muted">映像の右下のボタンと同じ</small></td></tr>` : `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
+                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）` : '押すたびにとぶ'}</small></td>
                   <td class="kv"><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label></td></tr>`).join('')}
               </table>
-              <p class="muted small">「倍速」の操作は、短く押すとその数字の秒数だけとび、押し続けるとその速さで進み（戻り）ます。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
+              <p class="muted small">「倍速」の操作は、押している間だけその速さで進み（戻り）、離すと元に戻ります。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
             </div>
             <div>
               <h4>タイムライン（分析タブ）</h4>
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">⌘E</span></td><td>選択中クリップのラベル編集を開く</td></tr>
                 <tr><td><span class="kfix">Tab</span> / <span class="kfix">⇧Tab</span></td><td>レーン内の次 / 前のクリップへ（クリップを選んでいるとき。Esc で選択を外せます）</td></tr>
-                <tr><td><span class="kfix">⌘A</span></td><td>全クリップを選択</td></tr>
+                <tr><td><span class="kfix">⌘A</span></td><td>自分のタイムラインのクリップを全部選択</td></tr>
                 <tr><td><span class="kfix">⌘⌥V</span></td><td>選択クリップをプレイリストへ送る</td></tr>
-                <tr><td><span class="kfix">Return</span></td><td>選択中レーンのレーン編集を開く（IN・OUT を決めているときはクリップを作る）</td></tr>
+                <tr><td><span class="kfix">Return</span></td><td>選択中レーンのレーン編集を開く</td></tr>
                 <tr><td><span class="kfix">Delete</span> / <span class="kfix">Backspace</span></td><td>選択中のクリップを削除</td></tr>
                 <tr><td><span class="kfix">⌘⇧,</span> / <span class="kfix">⌘⇧.</span></td><td>映像とタイムラインの分割比率を調整</td></tr>
                 <tr><td><span class="kfix">⇧クリック</span></td><td>クリップを複数選択</td></tr>
-                <tr><td><span class="kfix">I</span> / <span class="kfix">O</span> ・ <span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>IN点 / OUT点 ・ 選択中クリップの開始 / 終了を現在位置に</td></tr>
+                <tr><td><span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>選択中クリップの開始 / 終了を現在位置に</td></tr>
                 <tr><td><span class="kfix">⌘Z</span> ・ <span class="kfix">Esc</span></td><td>元に戻す ・ 選択解除</td></tr>
                 <tr><td><span class="kfix">1</span> / <span class="kfix">2</span></td><td>フィルムスタディのチームA / B</td></tr>
                 <tr><td><span class="kfix">J</span> / <span class="kfix">K</span> / <span class="kfix">L</span></td><td>遅くする / 止める / 速くする（止まっているときの L は再生）</td></tr>
@@ -216,7 +244,7 @@ S.views.settings = (() => {
   /** プレイヤーのキーが、コード・ラベルのキーと重なっていないか */
   function keyClash(k) {
     const hits = [];
-    for (const c of [k.back, k.fwd]) {
+    for (const c of [k.back, k.fwd, k.key]) {
       if (!c || c.includes('+')) continue;
       const l = S.db.labels.find((x) => (x.key || '').toLowerCase() === c);
       const cd = S.db.codes.find((x) => (x.key || '').toLowerCase() === c);
@@ -251,8 +279,8 @@ S.views.settings = (() => {
       const c = comboOf(e);
       if (!c) return; // 修飾キーだけ
       if ([' ', 'ArrowUp', 'ArrowDown', ',', '.', 'Tab', 'Enter'].includes(c)) { toast('このキーは固定の操作に使われています', 'err'); return; }
-      const other = keymap().find((k) => (k.back === c || k.fwd === c) && !(k.id === id && k[side] === c));
-      if (other) { toast(`「${other.label}」と重なっていたので、そちらを外しました`, '', 4000); saveKeymap(other.id, other.back === c ? 'back' : 'fwd', ''); }
+      const other = keymap().find((k) => (k.back === c || k.fwd === c || k.key === c) && !(k.id === id && k[side] === c));
+      if (other) { toast(`「${other.label}」と重なっていたので、そちらを外しました`, '', 4000); saveKeymap(other.id, other.key === c ? 'key' : other.back === c ? 'back' : 'fwd', ''); }
       saveKeymap(id, side, c);
       done();
     };
@@ -344,7 +372,7 @@ S.views.settings = (() => {
   /** 貼り付けた表を読む（src/codetable.js）。読めない値・重なるキーは problems に入る */
   function parseTSV(text) {
     const reservedKeys = {};
-    for (const a of keymap()) for (const c of [a.back, a.fwd]) if (c && !c.includes('+')) reservedKeys[c] = `映像の操作「${a.label}」に使われているので、押してもこのコードになりません`;
+    for (const a of keymap()) for (const c of [a.back, a.fwd, a.key]) if (c && !c.includes('+')) reservedKeys[c] = `映像の操作「${a.label}」に使われているので、押してもこのコードになりません`;
     for (const l of S.db.labels) if (l.key && !reservedKeys[l.key.toLowerCase()]) reservedKeys[l.key.toLowerCase()] = `ラベル「${l.name}」と重なっています（押すとコードが優先され、ラベルはキーで付けられなくなります）`;
     return KFRCodeTable.parseCodeTable(text, { reservedKeys });
   }
@@ -627,6 +655,7 @@ S.views.settings = (() => {
     if (t.closest('[data-kact="reset"]')) { setSetting({ keymap: {} }); toast('キー操作を初期設定に戻しました'); return render(); }
     // テーマのボタン（<html> にも data-theme があるので、別の名前の属性で見分ける）
     const th = t.closest('[data-theme-set]'); if (th) { const v = th.dataset.themeSet; setTheme(v).then(() => { $$('#stTheme button').forEach((x) => x.classList.toggle('on', x.dataset.themeSet === v)); toast('テーマを変更しました'); }); return; }
+    const ac2 = t.closest('[data-accent-set]'); if (ac2) { const v = ac2.dataset.accentSet; setAccent(v); $$('#stAccent .accopt').forEach((x) => x.classList.toggle('on', x.dataset.accentSet === v)); ac2.blur(); toast('カラーテーマを変更しました'); return; }
     if (t.closest('[data-add="codes"]')) return addCode();
     if (t.closest('[data-add="labelGroups"]')) return addGroup();
     const al = t.closest('[data-addlabel]'); if (al) return addLabel(al.dataset.addlabel);

@@ -25,6 +25,75 @@ class Player {
       this.onErrorCb && this.onErrorCb(g);
     });
     this._initLoading();
+    this._initView();
+  }
+
+  // ---------------------------------------------------------------- 全画面・音を消す（映像の右下のボタン。キーは設定で変えられる）
+  /*
+   * 全画面は映像を包む枠（.vwrap）ごと大きくする（テロップ・止める印・描画も一緒に出る）。
+   * 枠の全画面ができないブラウザ（iPhone の Safari）は、映像だけの全画面にする。
+   * 音を消す設定はこの端末に覚え、どのプレイヤーにも同じに効く。
+   */
+  _initView() {
+    const v = this.v;
+    v.muted = Player.muted();
+    v.addEventListener('volumechange', () => this._viewSync());
+    document.addEventListener('kfr:muted', () => { v.muted = Player.muted(); });
+    for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => this._viewSync());
+    v.addEventListener('webkitendfullscreen', () => this._viewSync());
+    const wrap = v.parentElement;
+    if (!wrap) return;
+    const box = document.createElement('div');
+    box.className = 'vctl';
+    box.innerHTML = '<button type="button" class="vctl-b" data-vctl="mute"></button><button type="button" class="vctl-b" data-vctl="fs"></button>';
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-vctl]'); if (!b) return;
+      e.stopPropagation(); b.blur();
+      if (b.dataset.vctl === 'mute') this.toggleMute(); else this.toggleFullscreen();
+    });
+    box.addEventListener('dblclick', (e) => e.stopPropagation());
+    wrap.appendChild(box);
+    this._vctl = box;
+    this._viewSync();
+  }
+  _viewSync() {
+    const b = this._vctl; if (!b) return;
+    const keyOf = (id) => { try { const a = keymap().find((x) => x.id === id); return a && a.key ? `（${comboLabel(a.key)}）` : ''; } catch (_) { return ''; } };
+    const m = b.querySelector('[data-vctl=mute]'), f = b.querySelector('[data-vctl=fs]');
+    const muted = this.v.muted, full = this.isFullscreen();
+    m.innerHTML = Player.ICONS[muted ? 'muted' : 'sound'];
+    m.classList.toggle('on', muted);
+    m.title = (muted ? '音を出す' : '音を消す') + keyOf('mute');
+    m.setAttribute('aria-label', muted ? '音を出す' : '音を消す');
+    f.innerHTML = Player.ICONS[full ? 'exit' : 'full'];
+    f.title = (full ? '全画面をやめる' : '全画面') + keyOf('fullscreen');
+    f.setAttribute('aria-label', full ? '全画面をやめる' : '全画面');
+  }
+  /** 音を消す・出す（この端末に覚えて、ほかのプレイヤーにも同じに効かせる） */
+  toggleMute() {
+    const on = !this.v.muted;
+    try { localStorage.setItem(Player.MUTE_KEY, on ? '1' : '0'); } catch (_) {}
+    this.v.muted = on;
+    document.dispatchEvent(new Event('kfr:muted'));
+    if (typeof toast === 'function') toast(on ? '音を消しました' : '音を出しました');
+  }
+  isFullscreen() {
+    const fe = document.fullscreenElement || document.webkitFullscreenElement;
+    return !!(fe && (fe === this.v || fe.contains(this.v))) || !!this.v.webkitDisplayingFullscreen;
+  }
+  /** 全画面にする・やめる */
+  toggleFullscreen() {
+    const d = document, v = this.v, wrap = v.parentElement || v;
+    if (this.isFullscreen()) {
+      if (d.fullscreenElement && d.exitFullscreen) { const p = d.exitFullscreen(); if (p) p.catch(() => {}); }
+      else if (d.webkitFullscreenElement && d.webkitExitFullscreen) d.webkitExitFullscreen();
+      else if (v.webkitExitFullscreen) v.webkitExitFullscreen();
+      return;
+    }
+    const fallback = () => { if (v.webkitEnterFullscreen && v.getAttribute('src')) { try { v.webkitEnterFullscreen(); } catch (_) {} } }; // iPhone: 映像だけの全画面
+    if (wrap.requestFullscreen) { const p = wrap.requestFullscreen(); if (p) p.catch(fallback); }
+    else if (wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
+    else fallback();
   }
 
   // ---------------------------------------------------------------- 読み込み中の表示
@@ -233,6 +302,19 @@ class Player {
   }
 }
 
+Player.MUTE_KEY = 'kfr.muted';
+{
+  const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const spk = '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
+  Player.ICONS = {
+    sound: svg(spk + '<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>'),
+    muted: svg(spk + '<path d="M16 9l5 6M21 9l-5 6"/>'),
+    full: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+    exit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
+  };
+}
+Player.muted = () => { try { return localStorage.getItem(Player.MUTE_KEY) === '1'; } catch (_) { return false; } };
+
 /**
  * トラックパッドの2本指ドラッグで操作できるようにする。
  *  横: 右へ動かすと進む（再生方向）・左へ動かすと戻る（逆再生方向）。速く動かすほど大きく進む
@@ -279,6 +361,8 @@ function playErrorHtml(g) {
     if (v.state === 'ready') return `<b>まだこのPCに届いていません</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。</small>`;
     return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCにもチームのフォルダにも映像が見つかりません。</small>`;
   }
+  // ウェブ版・Mac 版の Google でサインイン（ver2）は Google ドライブから直接読むので、パソコン版・Finder の案内は出さない
+  if (src.where === 'team' && (window.KFR_WEB || (S.team && S.team.cloud))) return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>インターネットにつながっているか確認して、もう一度開いてください。${window.KFR_WEB ? '' : 'よく使う試合は「編集 ▾」→「試合の情報を編集」→「このMacに保存」にすると、速く再生できます。'}</small>`;
   if (src.where === 'team') return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）が動いているか、ネット接続を確認してください。よく使う試合は Finder でファイルを右クリック →「オフラインで使用可能にする」にすると、速く再生できます。</small>`;
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
