@@ -72,3 +72,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-mk-go { position: absolute; right: 8px; bottom: 8px; pointer-events: auto; padding: 7px 14px; border-radius: 99px; background: rgba(229, 50, 45, .92); color: #fff; font-weight: 700; font-size: 13px; }
 .p-stop { position: absolute; right: 8px; top: 8px; padding: 4px 10px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 14, 25, .6); color: rgba(255, 255, 255, .6); font-size: 12px; z-index: 2; }
 .p-stop.on { color: #fff; border-color: #E5322D; background: rgba(229, 50, 45, .55); }
+
+/* 視聴状況: 名前を選ぶ（v1.20.0） */
+.p-who { padding: 18px 16px; }
+.p-who .q { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+.p-who .n { font-size: 13px; color: rgba(255, 255, 255, .6); margin-bottom: 14px; line-height: 1.5; }
+.p-who-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.p-who-list button { padding: 10px 16px; border-radius: 10px; background: #1b2233; color: #fff; font-size: 15px; border: 1px solid rgba(255, 255, 255, .12); }
+.p-me { font-size: 12px; color: rgba(255, 255, 255, .55); margin-top: 4px; }
+.p-me button { color: #ff8a80; font-size: 12px; text-decoration: underline; background: none; padding: 0; }

@@ -7,13 +7,14 @@
  * 記録（docs/データ仕様書.md 第8節）
  *   sharePages: { name, gen, fileId, publishedAt, pubHash }      … 選手ページ。gen は URL を作り直した回数
  *   shares:     { pageId, title, message, lite, cut, items: [{ k: 'clip'|'game', id, rel? }], sentAt } … まとめ
- *   shareConfig/main: { apiKey, viewerUrl }                        … 管理者だけ
+ *   sharePages.roster: ['名前', …]                                 … 視聴状況の名前の一覧（選手ページごと。v1.20.0）
+ *   shareConfig/main: { apiKey, viewerUrl, track: { form, f, sheet } } … 管理者だけ。track は視聴状況の記録の Google フォームとスプレッドシート
  *   games.shareLite: { state, rel }                                … 選手用の軽い版（Mac 版で作る）
  * 公開用のファイルの中身は src/share.js（buildPayload）。書き出しは api.sharePublish（Mac: main.js、Web: webapp/host.js）
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: '', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {} };
+  const Z = { page: '', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -26,7 +27,9 @@ S.views.share = (() => {
     let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return h.toString(36) + ':' + s.length;
   }
-  const payloadOf = (pageId) => SH.buildPayload(S.db, pageId, { clipTitle });
+  const payloadOf = (pageId) => SH.buildPayload(S.db, pageId, { clipTitle, track: trackCfg() });
+  /** 視聴状況の設定（フォームとスプレッドシート）がそろっているときだけ */
+  const trackCfg = () => { const t = cfg().track; return t && t.form && t.f && t.sheet ? t : null; };
   const linkOf = (page, bundleId) => (page && page.fileId ? SH.viewerLink(cfg(), page.fileId, bundleId) : '');
   const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
   async function copy(text) {
@@ -202,6 +205,7 @@ S.views.share = (() => {
         </aside>
         <div class="sp-main">${page ? pageHtml(page) : emptyHtml()}</div>
       </div>`;
+    if (page && SH.cleanRoster(page.roster).length && trackCfg() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
   }
   function emptyHtml() {
     return `<div class="empty big"><h3>選手にクリップを送る</h3>
@@ -242,9 +246,81 @@ S.views.share = (() => {
       ${bad.length ? `<div class="small sp-warn">送れないものが ${bad.length}本 あります（選手の画面には出ません）</div>` : ''}
       <div class="sp-card-f">
         <button class="btn sm" data-sa="send" data-id="${esc(sh.id)}">LINEで送る</button>
+        ${viewsButton(page, sh, items)}
         <button class="btn sec sm" data-sa="edit" data-id="${esc(sh.id)}">編集</button>
         <button class="btn danger sm" data-sa="del" data-id="${esc(sh.id)}">取り消す</button>
       </div></div>`;
+  }
+
+  // ------------------------------------------------------------ 視聴状況（誰が見たか・何回開いたか）
+  const clipKeysOf = (items) => items.filter((x) => !x.problem).map((x) => x.key);
+  function statsOf(page, sh, items) {
+    if (!Z.views || !Z.views.recs) return null;
+    return SH.viewStats(Z.views.recs, { pageId: page.id, bundleId: sh.id, clipKeys: clipKeysOf(items), roster: page.roster });
+  }
+  function viewsButton(page, sh, items) {
+    if (!SH.cleanRoster(page.roster).length) return '<button class="btn sec sm" data-sa="views" data-id="' + esc(sh.id) + '" title="誰が見たかを出すには、名前の一覧を入れます">👁 視聴状況</button>';
+    const st = statsOf(page, sh, items);
+    const label = st ? `👁 視聴済み ${st.done}/${st.total}` : '👁 視聴状況';
+    return `<button class="btn sec sm${st && st.done < st.total ? ' sp-vw-warn' : ''}" data-sa="views" data-id="${esc(sh.id)}">${label}</button>`;
+  }
+  /** 記録を読む（2分以内に読んだものは使い回す。force で読み直す） */
+  async function loadViews(force) {
+    const t = trackCfg();
+    if (!t || !cfg().apiKey) return false;
+    if (!force && Z.views && Date.now() - Z.views.at < 120000) return true;
+    if (Z.viewsLoading) return false;
+    Z.viewsLoading = true;
+    try {
+      const csv = await api.shareViews({ apiKey: cfg().apiKey, viewerUrl: cfg().viewerUrl, sheetId: t.sheet });
+      Z.views = { at: Date.now(), recs: SH.viewRecords(csv) };
+      return true;
+    } catch (e) {
+      Z.views = { at: Date.now(), recs: Z.views && Z.views.recs, err: e.message || String(e) };
+      return false;
+    } finally { Z.viewsLoading = false; render(); }
+  }
+  const ago = (ms) => {
+    if (!ms) return '';
+    const d = new Date(ms); const p = (n) => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  async function viewsBox(page, sh) {
+    if (!SH.cleanRoster(page.roster).length) {
+      const ok = await confirmBox('名前の一覧を入れますか？', '誰が見たかを出すには、この選手ページを見る人の名前の一覧が要ります。選手は初めて開いたときに、この一覧から自分の名前を選びます。', '名前の一覧を入れる', '');
+      if (ok) await editRoster(page);
+      return;
+    }
+    if (!trackCfg()) { toast(isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください' : '管理者が「⚙ 選手への共有の設定」で視聴の記録を設定する必要があります', 'err', 8000); return; }
+    await loadViews(true);
+    const items = SH.resolveItems(get('shares', sh.id) || sh, S.db, { clipTitle });
+    const st = statsOf(get('sharePages', page.id), sh, items);
+    const err = Z.views && Z.views.err;
+    const row = (x) => `<tr class="${x.done ? 'ok' : x.opens ? 'mid' : 'no'}"><td>${x.done ? '✓' : x.opens ? '△' : '✗'}</td><td><b>${esc(x.name)}</b></td>
+      <td>${x.seen}/${x.total}本</td><td>${x.opens}回</td><td class="muted">${esc(ago(x.last))}</td></tr>`;
+    const group = (title, list, cls) => list.length ? `<div class="sp-vw-g ${cls}"><div class="sp-vw-gh">${title}（${list.length}人）</div><table class="sp-vw">${list.map(row).join('')}</table></div>` : '';
+    const rows = st ? st.rows : [];
+    await modal(`視聴状況: ${sh.title || '（題名なし）'}`, `
+      ${err ? `<div class="sp-note">${esc(err)}</div>` : ''}
+      ${st ? `<div class="sp-vw-sum"><b>${st.done}</b> / ${st.total}人 が全部見ました ・ 開いた人 ${st.opened}人</div>` : ''}
+      ${group('✗ まだ開いていない', rows.filter((x) => !x.opens), 'no')}
+      ${group('△ 開いたが途中', rows.filter((x) => x.opens && !x.done), 'mid')}
+      ${group('✓ 全部見た', rows.filter((x) => x.done), 'ok')}
+      ${st && st.extra.length ? group('一覧にない名前で見た人', st.extra, 'mid') : ''}
+      <p class="muted small">「全部見た」＝このまとめのクリップを全部、最後近くまで再生した人。回数＝このまとめを開いた回数。記録は選手が名前を選んだ端末から届きます（届くまで1分ほどかかることがあります）。選手が名前を選び間違えると、ほかの人の記録になります。</p>`,
+    [['roster', '名前の一覧を直す', 'sec'], ['ok', '閉じる', '']], { width: 600 }).then(async (r) => { if (r.act === 'roster') await editRoster(get('sharePages', page.id)); });
+  }
+  async function editRoster(page) {
+    const r = await modal(`名前の一覧: ${page.name || ''}`, `
+      <p class="muted small" style="margin-top:0">この選手ページを見る人の名前を、1行に1人ずつ入れてください。選手は初めて開いたときに、この一覧から自分の名前を選びます（その端末が覚えます）。<br>見たこと（開いた回数・見たクリップ）はコーチに伝わる、と選手の画面にも出ます。</p>
+      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(SH.cleanRoster(page.roster).join('\n'))}</textarea>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
+    if (r.act !== 'ok') return;
+    const roster = SH.cleanRoster(r.vals.roster);
+    put('sharePages', { id: page.id, roster });
+    if (page.fileId) publish(page.id, { quiet: true });
+    toast(roster.length ? `名前の一覧を保存しました（${roster.length}人）` : '名前の一覧を空にしました（視聴状況は記録しません）');
+    if (roster.length && !trackCfg()) toast(isAdmin() ? '視聴を記録するには「⚙ 選手への共有の設定」でフォームとスプレッドシートを入れてください' : '視聴を記録するには、管理者の設定（フォームとスプレッドシート）が必要です', '', 8000);
   }
 
   // ------------------------------------------------------------ 選手ページの操作
@@ -257,11 +333,13 @@ S.views.share = (() => {
   async function pageMenu(anchor, page) {
     const v = await popMenu(anchor, [
       { label: '名前を変更', value: 'rename' },
+      { label: `視聴状況の名前の一覧（${SH.cleanRoster(page.roster).length}人）`, value: 'roster' },
       ...(page.fileId ? [{ label: '選手が開けるか確かめる', value: 'check' }] : []),
       { label: 'URL を作り直す（前のリンクを使えなくする）', value: 'reissue' },
       { sep: true },
       { label: 'この選手ページを削除', value: 'delete' },
     ]);
+    if (v === 'roster') return editRoster(page);
     if (v === 'check') { await verify(page.id); const a = Z.access[page.id]; if (a && a.state === 'ok') toast('選手が開けることを確かめました'); }
     if (v === 'rename') {
       const name = await promptBox('選手ページの名前', '名前', page.name || '');
@@ -417,6 +495,8 @@ S.views.share = (() => {
     const r = await modal('選手への共有の設定（管理者）', `
       <label class="fld"><span>Google の鍵（API キー）</span><input type="text" name="apiKey" value="${esc(c.apiKey || '')}" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
       <label class="fld"><span>選手ページの場所（ふつうは変えません）</span><input type="text" name="viewerUrl" value="${esc(c.viewerUrl || SH.DEFAULT_VIEWER)}" spellcheck="false"></label>
+      <label class="fld"><span>視聴の記録: フォームの「事前入力したリンク」</span><input type="text" name="trackForm" value="${esc(c.track && c.track.prefill || '')}" placeholder="https://docs.google.com/forms/d/e/…/viewform?usp=pp_url&entry.…" spellcheck="false"></label>
+      <label class="fld"><span>視聴の記録: 回答のスプレッドシートの URL</span><input type="text" name="trackSheet" value="${esc(c.track && c.track.sheet ? 'https://docs.google.com/spreadsheets/d/' + c.track.sheet + '/edit' : '')}" placeholder="https://docs.google.com/spreadsheets/d/…" spellcheck="false"></label>
       <div class="sp-steps small">
         <b>はじめに一度だけ（管理者）</b>
         <ol>
@@ -424,12 +504,29 @@ S.views.share = (() => {
           <li>Mac 版から送るとき: Google ドライブで、チームのフォルダの「選手ページ」「共有用」「試合映像」「クリップ素材」を「リンクを知っている全員（閲覧者）」にする（ウェブ版から送るときは、使うファイルだけを自動で公開します）。</li>
           <li>ウェブ版を公開し直す（選手ページ p.html を一緒に公開します）。</li>
         </ol>
+        <b>誰が見たか（視聴状況）を使うとき（管理者・一度だけ）</b>
+        <ol>
+          <li>Google フォームを新しく作り、「記述式」の質問を6つ、名前を <code>name</code> <code>page</code> <code>bundle</code> <code>ev</code> <code>clip</code> <code>dev</code> にする。設定で「メールアドレスを収集しない」「回答を組織内のユーザーに制限しない」にする。</li>
+          <li>「回答」→「スプレッドシートにリンク」で回答のスプレッドシートを作り、そのスプレッドシートを「リンクを知っている全員（閲覧者）」にする。URL を上の欄に入れる。</li>
+          <li>フォームの「︙」→「事前入力したリンクを取得」で、各質問に自分の名前（name の欄に name、page の欄に page…）を入れて「リンクを取得」。そのリンクを上の欄に入れる。</li>
+          <li>選手ページごとに「…」→「視聴状況の名前の一覧」で、見る人の名前を入れる。</li>
+        </ol>
         <p class="muted">鍵はチームの記録にだけ保存し、公開するページには入れません（選手に送るリンクの # の後ろで渡します）。</p>
       </div>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 620 });
     if (r.act !== 'ok') return;
-    put('shareConfig', { id: 'main', apiKey: String(r.vals.apiKey || '').trim(), viewerUrl: String(r.vals.viewerUrl || '').trim() || SH.DEFAULT_VIEWER });
+    const pre = String(r.vals.trackForm || '').trim(); const sheetIn = String(r.vals.trackSheet || '').trim();
+    let track = null;
+    if (pre || sheetIn) {
+      const fp = SH.parseFormPrefill(pre); const sheet = SH.sheetIdOf(sheetIn);
+      if (!fp) { toast('フォームの「事前入力したリンク」が読めません。6つの質問すべてに、その質問の名前（name・page・bundle・ev・clip・dev）を入れて作ったリンクを貼ってください', 'err', 12000); return configBox(); }
+      if (!sheet) { toast('スプレッドシートの URL が読めません', 'err', 8000); return configBox(); }
+      track = { ...fp, sheet, prefill: pre };
+    }
+    put('shareConfig', { id: 'main', apiKey: String(r.vals.apiKey || '').trim(), viewerUrl: String(r.vals.viewerUrl || '').trim() || SH.DEFAULT_VIEWER, track });
+    Z.views = null;
     toast('保存しました'); render();
+    if (track) pages().filter((p) => p.fileId && SH.cleanRoster(p.roster).length).forEach((p) => publish(p.id, { quiet: true }));
   }
 
   // ------------------------------------------------------------ 操作の受け取り
@@ -457,6 +554,7 @@ S.views.share = (() => {
       const sh = get('shares', sa.dataset.id); if (!sh) return;
       if (sa.dataset.sa === 'send') { if (page.fileId && pubState(page).k) await publish(page.id, { quiet: true }); return sendBox(get('sharePages', page.id), sh); }
       if (sa.dataset.sa === 'edit') return editShare(page, sh);
+      if (sa.dataset.sa === 'views') return viewsBox(page, sh);
       if (sa.dataset.sa === 'del') {
         if (!(await confirmBox(`「${sh.title}」を取り消しますか？`, '選手ページから消えます（クリップ・試合映像は消えません）。'))) return;
         del('shares', [sh.id]); render();

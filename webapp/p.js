@@ -101,10 +101,43 @@
     });
   }
 
+  // ------------------------------------------------------------ 視聴状況（v1.20.0）
+  // コーチが名前の一覧を入れた選手ページでは、初めて開いたときに名前を選んでもらい（この端末が覚える）、
+  // まとめを開いたこと・クリップを見たことを Google フォームに送る（サインインなし）。コーチのアプリで「視聴状況」に出る
+  function tracking() { return !!(DATA && DATA.track && DATA.track.u && DATA.roster && DATA.roster.length); }
+  function whoKey() { return 'kfrp.who.' + String((DATA && DATA.track && DATA.track.p) || H.p || '').slice(0, 24); }
+  function who() { return tracking() ? (ls(whoKey()) || '') : ''; }
+  function devId() {
+    var d = ls('kfrp.dev');
+    if (!d) { d = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); ls('kfrp.dev', d); }
+    return d;
+  }
+  function report(ev, bundleId, clipKey) {
+    var name = who(); if (!name) return;
+    var t = DATA.track, f = t.f || {};
+    var vals = { name: name, page: t.p || '', bundle: bundleId || '', ev: ev, clip: clipKey || '', dev: devId() };
+    try {
+      var body = new URLSearchParams();
+      Object.keys(vals).forEach(function (k) { if (f[k]) body.append(f[k], vals[k]); });
+      fetch(t.u, { method: 'POST', mode: 'no-cors', body: body, keepalive: true }).catch(function () {});
+    } catch (_) {}
+  }
+  function renderWho() {
+    document.title = (DATA.name ? DATA.name + ' - ' : '') + 'KEIO FILM ROOM';
+    app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
+      '<div class="p-who"><div class="q">あなたの名前を選んでください</div>' +
+      '<div class="n">このページを開いたこと・見たクリップは、コーチに伝わります。次からは聞きません。</div>' +
+      '<div class="p-who-list">' + DATA.roster.map(function (n, i) { return '<button data-w="' + i + '">' + esc(n) + '</button>'; }).join('') + '</div></div>';
+    Array.prototype.forEach.call(app.querySelectorAll('[data-w]'), function (el) {
+      el.onclick = function () { ls(whoKey(), DATA.roster[+el.getAttribute('data-w')]); route(); };
+    });
+  }
+
   function route() {
     if (P) stopPlayer();
     if (H.v) return openTest();
     if (!DATA) return;
+    if (tracking() && !who()) return renderWho();
     var b = H.b && (DATA.bundles || []).filter(function (x) { return x.id === H.b; })[0];
     if (b) openBundle(b); else renderHome();
   }
@@ -118,7 +151,8 @@
   function renderHome() {
     document.title = (DATA.name ? DATA.name + ' - ' : '') + 'KEIO FILM ROOM';
     var list = (DATA.bundles || []);
-    app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
+    app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div>' +
+      (who() ? '<div class="p-me">' + esc(who()) + ' さんとして見ています ・ <button id="pWho">名前を変える</button></div>' : '') + '</div>' +
       (DATA._offline ? '<div class="p-msgbox">' + esc(DATA._offline.title) + '。前に読み込んだ一覧を出しています（映像は見られないことがあります）。<br>' + esc(DATA._offline.body) + '<div class="p-code">' + esc(DATA._offline.code) + '</div></div>' : '') +
       '<div class="p-list">' + (list.length ? list.map(function (b) {
         var n = b.items.length, seen = b.items.filter(function (x) { return SEEN[x.key]; }).length, opened = SEEN['open:' + b.id];
@@ -128,6 +162,7 @@
           '<div class="s">' + (d.getMonth() + 1) + '/' + d.getDate() + ' ・ ' + n + '本 ・ ' + fmt(bundleSec(b)) + (seen ? ' ・ ' + seen + '/' + n + ' 見た' : '') + '</div></button>';
       }).join('') : '<div class="p-empty">まだ何も届いていません。</div>') + '</div>';
     Array.prototype.forEach.call(app.querySelectorAll('[data-b]'), function (el) { el.onclick = function () { setHash({ b: el.getAttribute('data-b') }); }; });
+    var w = document.getElementById('pWho'); if (w) w.onclick = function () { ls(whoKey(), ''); renderWho(); };
   }
 
   // ------------------------------------------------------------ 止める印（コーチのコメント・描画。src/marks.js と同じ決まり）
@@ -188,7 +223,8 @@
   // ------------------------------------------------------------ 再生（1画面に1本）
   function openBundle(b) {
     markSeen('open:' + b.id);
-    startPlayer({ title: b.title || 'まとめ', message: b.message || '', items: b.items, back: true });
+    report('open', b.id, '');
+    startPlayer({ title: b.title || 'まとめ', message: b.message || '', items: b.items, back: true, bid: b.id });
   }
   function openTest() {
     startPlayer({ title: '再生テスト', message: '', items: [{ key: 'test', kind: 'game', title: 'テスト用の映像', note: '', src: H.v, s: 0, e: null }], back: false, diag: true });
@@ -196,7 +232,7 @@
 
   function startPlayer(o) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0 };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {} };
     app.innerHTML =
       '<div class="p-top">' + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><div class="cnt" id="pCnt"></div></div>' +
       '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div></div>' +
@@ -323,13 +359,16 @@
     if (t < (it.s || 0) - 0.3 && !v.seeking) v.currentTime = it.s || 0;
     markCheck();
     var len = e - (it.s || 0);
-    if (len > 0 && (t - (it.s || 0)) / len >= 0.8) { if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
+    if (len > 0 && (t - (it.s || 0)) / len >= 0.8) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
     if (e && t >= e - 0.04 && !P.dragging && !P.ended) onEnd();
     showTime();
   }
   function loop() { if (!P) return; tick(); if (P && !P.v.paused) P.raf = requestAnimationFrame(loop); }
+  /** クリップを最後近くまで見た（開いている間に1本につき1回だけ送る） */
+  function clipDone(it) { if (P.o.bid && !P.sent[it.key]) { P.sent[it.key] = 1; report('clip', P.o.bid, it.key); } }
   function onEnd() {
     var it = cur();
+    clipDone(it);
     markSeen(it.key);
     if (P.loop) { P.v.currentTime = it.s || 0; play(); return; }
     if (P.i < P.items.length - 1) { setItem(P.i + 1, true); return; }

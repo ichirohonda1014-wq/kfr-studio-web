@@ -921,3 +921,22 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .mke-rh { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .mke-row textarea { width: 100%; resize: vertical; font-size: 12.5px; }
 .mke-hint { margin-left: auto; }
+
+/* ---- 視聴状況（src/sharepages.js） ---- */
+.btn.sp-vw-warn { border-color: rgba(229, 50, 45, .6); }
+.sp-vw-sum { font-size: 14px; margin-bottom: 10px; }
+.sp-vw-sum b { font-size: 20px; }
+.sp-vw-g { margin-bottom: 10px; }
+.sp-vw-gh { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+.sp-vw-g.no .sp-vw-gh { color: #ff6b6b; }
+.sp-vw-g.mid .sp-vw-gh { color: #f5b84a; }
+.sp-vw-g.ok .sp-vw-gh { color: #4cc38a; }
+.sp-vw { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sp-vw td { padding: 4px 6px; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }
+.sp-vw td:first-child { width: 20px; text-align: center; }
+.sp-vw tr.no td:first-child { color: #ff6b6b; }
+.sp-vw tr.mid td:first-child { color: #f5b84a; }
+.sp-vw tr.ok td:first-child { color: #4cc38a; }
+.sp-vw { table-layout: fixed; }
+.sp-vw td:nth-child(2) { width: 38%; }
+.sp-vw td:nth-child(3), .sp-vw td:nth-child(4) { width: 16%; }

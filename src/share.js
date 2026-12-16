@@ -97,7 +97,112 @@
         ...(x.marks && x.marks.length ? { marks: x.marks } : {}),
       })),
     })).filter((b) => b.items.length);
-    return { app: 'kfr-share', v: 1, name: page.name || '', updatedAt: opts.now || Date.now(), bundles };
+    const roster = cleanRoster(page.roster);
+    const track = opts.track && opts.track.form && roster.length ? { u: opts.track.form, f: opts.track.f, p: page.id } : null;
+    return { app: 'kfr-share', v: 1, name: page.name || '', updatedAt: opts.now || Date.now(), bundles, ...(track ? { roster, track } : {}) };
+  }
+
+  // ------------------------------------------------------------ 視聴状況（v1.20.0）
+  // 選手ページで選手が名前を選ぶ → 開いた・クリップを見たことを Google フォームに送る（サインイン・サーバーなし）。
+  // フォームの回答のスプレッドシートを、鍵で CSV として読み、まとめごとに「誰が見たか・何回開いたか」を出す。
+  const TRACK_FIELDS = ['name', 'page', 'bundle', 'ev', 'clip', 'dev'];
+  /** 名前の一覧を整える（空・重なりを除く。順番はそのまま） */
+  function cleanRoster(list) {
+    const seen = new Set(); const out = [];
+    for (const n of Array.isArray(list) ? list : String(list || '').split(/[\n,、]/)) {
+      const t = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+    }
+    return out;
+  }
+  /**
+   * フォームの「事前入力したリンク」（各質問に、その質問の名前 name・page・bundle・ev・clip・dev を入れて作ったもの）から、
+   * 回答を送る先と、質問ごとの entry 番号を読む
+   */
+  function parseFormPrefill(url) {
+    let u;
+    try { u = new URL(String(url || '').trim()); } catch (_) { return null; }
+    const m = /^\/forms\/(?:u\/\d+\/)?d\/e\/([^/]+)\//.exec(u.pathname);
+    if (!/(^|\.)docs\.google\.com$/.test(u.hostname) || !m) return null;
+    const f = {};
+    for (const [k, v] of u.searchParams) if (/^entry\.\d+$/.test(k) && TRACK_FIELDS.includes(String(v).trim().toLowerCase())) f[String(v).trim().toLowerCase()] = k;
+    if (TRACK_FIELDS.some((k) => !f[k])) return null;
+    return { form: `https://docs.google.com/forms/d/e/${m[1]}/formResponse`, f };
+  }
+  /** スプレッドシートの URL（または番号）から番号を読む */
+  function sheetIdOf(s) {
+    const t = String(s || '').trim();
+    const m = /\/spreadsheets\/d\/([\w-]{20,})/.exec(t);
+    return m ? m[1] : /^[\w-]{20,}$/.test(t) ? t : '';
+  }
+  /** CSV を行の配列にする（"…" の中の , と改行に対応） */
+  function parseCsv(text) {
+    const rows = []; let row = []; let cell = ''; let q = false;
+    const s = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (q) {
+        if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((x) => x !== ''));
+  }
+  /** 回答の CSV → [{ at, name, page, bundle, ev, clip, dev }]（1列目はフォームが付ける時刻） */
+  function viewRecords(csv) {
+    const rows = parseCsv(csv);
+    if (!rows.length) return [];
+    const head = rows[0].map((h) => String(h).trim().toLowerCase());
+    const col = {}; TRACK_FIELDS.forEach((k) => { col[k] = head.indexOf(k); });
+    return rows.slice(1).map((r) => {
+      const o = { at: parseSheetTime(r[0]) };
+      TRACK_FIELDS.forEach((k) => { o[k] = col[k] >= 0 ? String(r[col[k]] || '').trim() : ''; });
+      return o;
+    }).filter((o) => o.name && o.bundle);
+  }
+  /** スプレッドシートの時刻（例 2026/12/16 18:30:05）→ ms。読めなければ 0 */
+  function parseSheetTime(t) {
+    const m = /(\d{4})\D(\d{1,2})\D(\d{1,2})\D+(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(t || ''));
+    return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : 0;
+  }
+  /**
+   * まとめごとの視聴状況。名前の一覧の順に、開いた回数・見たクリップの数・最後に開いた時刻。
+   * 視聴済み（done）= まとめの中のクリップを全部、最後近くまで再生した（川野辺の指定）。
+   * 一覧にない名前で記録されたもの（名前を変えた・一覧から外した）は extra に入れる
+   */
+  function viewStats(records, { pageId, bundleId, clipKeys, roster }) {
+    const keys = new Set(clipKeys || []);
+    const by = new Map();
+    for (const r of records || []) {
+      if (r.bundle !== bundleId || (pageId && r.page && r.page !== pageId)) continue;
+      const o = by.get(r.name) || { opens: 0, clips: new Set(), last: 0 };
+      if (r.ev === 'open') { o.opens++; o.last = Math.max(o.last, r.at || 0); }
+      if (r.ev === 'clip' && keys.has(r.clip)) o.clips.add(r.clip);
+      by.set(r.name, o);
+    }
+    const row = (name) => {
+      const o = by.get(name) || { opens: 0, clips: new Set(), last: 0 };
+      return { name, opens: o.opens, seen: o.clips.size, total: keys.size, last: o.last, done: keys.size > 0 && o.clips.size >= keys.size };
+    };
+    const names = cleanRoster(roster);
+    const rows = names.map(row);
+    const extra = [...by.keys()].filter((n) => !names.includes(n)).map(row);
+    return { rows, extra, done: rows.filter((x) => x.done).length, opened: rows.filter((x) => x.opens).length, total: rows.length };
+  }
+  /** 回答のスプレッドシートを、鍵で CSV として読む（「リンクを知っている全員」にしてあること） */
+  async function fetchViews({ apiKey, sheetId, fetchFn, referer = '', base = 'https://www.googleapis.com' }) {
+    if (!apiKey || !sheetId) throw new Error('視聴状況の設定がありません');
+    const url = `${String(base).replace(/\/$/, '')}/drive/v3/files/${encodeURIComponent(sheetId)}/export?mimeType=text%2Fcsv&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
+    let r;
+    try { r = await fetchFn(url, { headers: referer ? { Referer: referer } : {}, cache: 'no-store' }); } catch (_) { throw new Error('インターネットにつながっていないため、視聴状況を読めませんでした'); }
+    if (!r.ok) {
+      let why = ''; try { why = ((await r.json()).error.errors || [])[0].reason || ''; } catch (_) {}
+      throw new Error(r.status === 404 ? '視聴の記録のスプレッドシートが見つかりません（「リンクを知っている全員」になっているか確かめてください）' : `視聴状況を読めませんでした（${r.status}${why ? ' ' + why : ''}）`);
+    }
+    return r.text();
   }
 
   /** 公開用のファイルが使う映像（相対パス）の一覧 */
@@ -203,7 +308,7 @@
     return t;
   }
 
-  const KFRShare = { cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
+  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
