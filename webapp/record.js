@@ -138,4 +138,4 @@ window.KFR_REC = (() => {
   return { record, download, supported };
 })();
 
-/* kfr-build:2.2.0-web-20261218-1526 */
+/* kfr-build:2.2.1-web-20261218-1542 */

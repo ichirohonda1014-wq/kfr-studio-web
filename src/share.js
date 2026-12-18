@@ -313,4 +313,4 @@
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.2.0-web-20261218-1526 */
+/* kfr-build:2.2.1-web-20261218-1542 */
