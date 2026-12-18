@@ -32,8 +32,9 @@ S.views.library = (() => {
     try { r = await api.probeGames(files); } catch (e) { return toast(e.message, 'err'); }
     for (const e of r.errors) toast(`${e.file}: ${e.error}`, 'err', 6000);
     // 2本以上を一緒に選んだときは、1つの試合につなげるか聞く
-    if (r.added.length > 1 && window.KFR_WEB) toast('ウェブ版では、別々の試合として追加します（1つの試合につなげるのは Mac 版だけです）', '', 6000);
-    if (r.added.length > 1 && !window.KFR_WEB) {
+    const canJoin = !window.KFR_WEB || (r.added.length > 1 && await api.canConvert());
+    if (r.added.length > 1 && !canJoin) toast('このブラウザではつなげられないので、別々の試合として追加します', '', 6000);
+    if (r.added.length > 1 && canJoin) {
       const dups = r.added.filter((it) => (it.duplicateOf && game(it.duplicateOf)) || sameGame(it));
       if (dups.length && !(await confirmBox('すでにチームにある映像が含まれています', `${dups.map((it) => it.title).join('、')} は、すでに追加されている映像と同じようです。このまま進めると、同じ映像が二重に入ります。`, 'このまま進める', ''))) return;
       const ch = await joinDialog(r.added);
@@ -163,7 +164,7 @@ S.views.library = (() => {
       hasAudio: infos.some((i) => i.hasAudio), originalSize: infos.reduce((t, i) => t + (i.size || 0), 0),
       parts: items.map((it) => ({ name: it.title, duration: it.info.duration })),
       uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
-      video: { state: 'copying', transcoded: !joinableInfos(infos) },
+      video: { state: 'copying', transcoded: !joinableInfos(infos), startedAt: Date.now() },
     });
     if (items[0].thumb) {
       api.gameThumb({ gameId: id, thumb: items[0].thumb })
@@ -298,7 +299,7 @@ S.views.library = (() => {
     el.innerHTML = `
       <div class="pagebar">
         <h2>試合映像</h2>
-        <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。${window.KFR_WEB ? 'ブラウザで再生できる映像を、そのまま追加できます（変換・つなげるのは Mac 版）' : '複数のファイルを一緒に選ぶと1つの試合につなげられます'}</span>
+        <span class="muted">${games.length}本 ・ チームのフォルダ（Google ドライブ）で共有。複数のファイルを一緒に選ぶと1つの試合につなげられます</span>
         <div class="hspacer"></div>
         ${games.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
         ${games.length ? viewToggle('library') : ''}
@@ -306,7 +307,7 @@ S.views.library = (() => {
       </div>
       ${games.length ? (viewMode('library') === 'list' ? table(games, counts) : `<div class="ggrid">${games.map((g) => card(g, counts[g.id] || 0)).join('')}</div>`) : `
         <div class="empty big" id="libDrop">
-          ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov など、このブラウザで再生できるもの）を選ぶと、そのまま Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、この画面を開いたままにしてください。<br>再生できない形式の映像や、前半・後半などを1つにつなげたいときは Mac 版で追加してください。</p>
+          ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov・mkv・ts など）を選ぶと、必要なら再生できる形に変換して、Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、終わるまでこの画面を開いたままにしてください。<br>前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。AVI・WMV などの古い形式は Mac 版で追加してください。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>` : `<h3>試合のフル映像をここにドラッグ＆ドロップ</h3>
           <p>mp4 / mov / mts / mkv など。追加するとチームのフォルダ（Google ドライブ）にコピーされ、メンバー全員がクリップ作りやタグ付けをできるようになります。<br>大きさの上限はありません。前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。元のファイルはそのまま残ります。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
@@ -515,4 +516,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent };
 })();
 
-/* kfr-build:2.1.0-web-20261218-1426 */
+/* kfr-build:2.2.0-web-20261218-1526 */

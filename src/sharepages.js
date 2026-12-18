@@ -9,7 +9,7 @@
  *   shares:     { pageId, title, message, lite, cut, items: [{ k: 'clip'|'game', id, rel? }], sentAt } … まとめ
  *   sharePages.roster: ['名前', …]                                 … 視聴状況の名前の一覧（選手ページごと。v1.20.0）
  *   shareConfig/main: { apiKey, viewerUrl, track: { form, f, sheet } } … 管理者だけ。track は視聴状況の記録の Google フォームとスプレッドシート
- *   games.shareLite: { state, rel }                                … 選手用の軽い版（Mac 版で作る）
+ *   games.shareLite: { state, rel }                                … 選手用の軽い版
  * 公開用のファイルの中身は src/share.js（buildPayload）。書き出しは api.sharePublish（Mac: main.js、Web: webapp/host.js）
  */
 S.views.share = (() => {
@@ -72,9 +72,8 @@ S.views.share = (() => {
       return false;
     }
   }
-  /** 送る用の映像が空だった（前に切り出しに失敗した）クリップは、印を外して作り直す（Mac 版） */
+  /** 送る用の映像が空だった（前に切り出しに失敗した）クリップは、印を外して作り直す */
   function repairBroken(pageId, rels) {
-    if (window.KFR_WEB) return;
     for (const sh of SH.pageShares(S.db, pageId)) {
       if (!sh.items.some((it) => it.rel && rels.includes(it.rel))) continue;
       const items = sh.items.map((it) => (it.rel && rels.includes(it.rel) ? (({ rel, ...rest }) => rest)(it) : it));
@@ -142,11 +141,12 @@ S.views.share = (() => {
   }
 
   /**
-   * 送るための映像を作る（Mac 版だけ）。作り終わったものから公開し直す
+   * 送るための映像を作る（Mac 版は ffmpeg、ウェブ版は webapp/convert.js）。作り終わったものから公開し直す
    *   - クリップ（cut のまとめ）: 送る範囲だけ 720p で切り出す（数MB）。同じクリップ・同じ範囲のファイルは使い回す
    *   - 試合まるごと（lite のまとめ）: 軽い版を裏で作る。できるまでは元の試合映像で送り、できたら差し替わる
    */
   async function prepareMedia(sh) {
+    if (!(await canCut())) return;
     const jobs = [];
     if (sh.cut) {
       const need = sh.items.map((it, i) => ({ it, i })).filter(({ it }) => it.k === 'clip' && !it.rel && get('clips', it.id));
@@ -389,11 +389,14 @@ S.views.share = (() => {
     return realGames().filter((g) => hit(g.title) || hit(g.opponent)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
       .map((g) => ({ k: 'game', id: g.id, t: g.title || '試合', s: `${g.date || ''} ・ ${fmtTime(g.duration || 0)}${gameRel(g) ? '' : ' ・ 映像がまだない'}` }));
   }
+  /** 切り出し・軽い版を作れるか。ウェブ版の古いブラウザでは作れない（そのときは元の試合映像の範囲で送る） */
+  const canCut = async () => !window.KFR_WEB || api.canConvert();
   async function editShare(page, sh) {
     const isNew = !sh;
     let items = sh ? sh.items.map((x) => ({ ...x })) : [];
     let kind = 'clip';
     const web = !!window.KFR_WEB;
+    const cut = await canCut();
     const itemCaption = (it) => { const c = it.k === 'clip' && get('clips', it.id); return c ? String(c.note || '').replace(/\s+/g, ' ').slice(0, 40) : ''; };
     const itemsHtml = () => {
       const res = SH.resolveItems({ id: 'x', items, lite: false }, S.db, { clipTitle });
@@ -410,9 +413,9 @@ S.views.share = (() => {
           <label class="fld"><span>題名（選手の画面とLINEの文に出ます）</span><input type="text" name="title" maxlength="60" value="${esc((sh && sh.title) || '')}" placeholder="例: 昨日のDF 5本"></label>
           <label class="fld"><span>ひとこと</span><textarea name="message" rows="2" maxlength="400" placeholder="例: 2本目の寄りの速さを見ておいて">${esc((sh && sh.message) || '')}</textarea></label>
           <div class="sp-opts">
-            ${web ? '<div class="small muted">クリップは、試合映像の中の範囲として送ります（送る分だけの切り出し・軽い版は Mac 版でできます）。</div>'
-    : `<div class="small muted">クリップは、送る分だけを切り出して送ります（数MBなので、すぐ届きます。元の試合映像は渡しません）。</div>
-            <label><input type="checkbox" name="lite"${(sh ? sh.lite : true) ? ' checked' : ''}> 試合まるごとは軽い版にする（720p。スマホの通信量が少ない。できるまでは元の映像で送り、できたら自動で差し替えます）</label>`}
+            ${!cut ? '<div class="small muted">クリップは、試合映像の中の範囲として送ります（このブラウザでは、送る分だけの切り出し・軽い版を作れません）。</div>'
+    : `<div class="small muted">クリップは、送る分だけを切り出して送ります（数MBなので、すぐ届きます。元の試合映像は渡しません）。${web ? '切り出しが終わるまで、この画面を開いたままにしてください。' : ''}</div>
+            <label><input type="checkbox" name="lite"${(sh ? sh.lite : !web) ? ' checked' : ''}> 試合まるごとは軽い版にする（720p。スマホの通信量が少ない。できるまでは元の映像で送り、できたら自動で差し替えます${web ? '。長い試合は時間がかかるので、Mac 版で作るのがおすすめです' : ''}）</label>`}
           </div>
           <div class="ph" style="margin-top:8px">送るもの（この順に再生）</div>
           <div id="spItems" class="sp-items">${itemsHtml()}</div>
@@ -465,8 +468,7 @@ S.views.share = (() => {
     if (!items.length) { toast('送るものがありません', 'err'); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items }); }
     const priv = items.filter((it) => it.k === 'clip' && isPrivate(get('clips', it.id))).length;
     if (priv && !(await confirmBox('「自分だけ」のクリップが入っています', `${priv}本は「自分だけ」のクリップです。選手ページに入れると、リンクを開いた選手に見えます。送りますか？`, '送る', ''))) return;
-    // クリップは Mac 版ではいつも切り出して送る。前に切り出したファイルは、範囲を変えていなければそのまま使う
-    const cut = !web;
+    // クリップはいつも切り出して送る。前に切り出したファイルは、範囲を変えていなければそのまま使う
     const keepRel = (it) => {
       if (!cut) return undefined;
       const c = get('clips', it.id); const want = c && SH.cutRel(c);
@@ -474,7 +476,7 @@ S.views.share = (() => {
     };
     const rec = {
       id: sh ? sh.id : undefined, pageId: page.id, title: title || '（題名なし）', message: String(r.vals.message || '').trim(),
-      lite: !web && !!r.vals.lite, cut,
+      lite: cut && !!r.vals.lite, cut,
       items: items.map((it) => {
         const rel = it.k === 'clip' ? keepRel(it) : undefined; const note = String(it.note || '').trim();
         return { k: it.k, id: it.id, ...(rel ? { rel } : {}), ...(note ? { note } : {}) };
@@ -541,7 +543,7 @@ S.views.share = (() => {
       const a = pa.dataset.pa;
       if (a === 'publish') {
         if (!cfg().apiKey) return toast('管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 6000);
-        if (!window.KFR_WEB) SH.pageShares(S.db, page.id).forEach((sh) => prepareMedia(sh)); // 途中で止まった切り出し・軽い版も続ける
+        SH.pageShares(S.db, page.id).forEach((sh) => prepareMedia(sh)); // 途中で止まった切り出し・軽い版も続ける
         return publish(page.id);
       }
       if (a === 'menu') return pageMenu(pa, page);
@@ -567,4 +569,4 @@ S.views.share = (() => {
   return { show: render, hide() {} };
 })();
 
-/* kfr-build:2.1.0-web-20261218-1426 */
+/* kfr-build:2.2.0-web-20261218-1526 */

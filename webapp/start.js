@@ -128,6 +128,7 @@ async function openTeam(me) {
     endLoading();
     boot(data);
     webChrome();
+    autoRenew(me);
   } catch (e) {
     endLoading();
     renderSignIn(e.message || String(e));
@@ -142,6 +143,18 @@ async function changeTeamConfirm() {
   location.reload();
 }
 const shareGuide = () => {};
+
+/**
+ * 開いたまま長く置いて戻ってきたとき（ホーム画面のアプリは閉じずに残ることが多い）: 期限が切れていれば、そのまま入り直す。
+ * 画面が開き直すので、作業の途中（分析中・入力中・送っている途中）ではしない。そのときは上の「続ける」を出す
+ */
+function autoRenew(me) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || KFR_WEB.tokenOk() || KFR_WEB.state().dirty || S.tab !== 'library' || $('#layer').childElementCount) return;
+    if (Object.values(JOBS).some((j) => ['running', 'queued'].includes(j.state)) || (window.KFR_CONV && KFR_CONV.busy())) return;
+    KFR_WEB.silentSignIn(me.email);
+  });
+}
 
 /** 合言葉の期限切れの知らせ・保存の状態（Web 版だけの表示） */
 function webChrome() {
@@ -181,9 +194,9 @@ async function startTeam() {
     KFR_WEB.prefetch(); // 誰かを確かめている間に、フォルダの一覧を聞き始める
     try { const who = await KFR_WEB.whoAmI(); if (who.email === me.email) { await openTeam(me); return; } } catch (_) {}
   }
-  // 前にサインインした人: 「〇〇 として続ける」を押すだけ
-  if (me && me.email) return renderContinue(me);
+  // 前にサインインした人: まず何も押さずに入り直す（Google に行ってすぐ戻る。v2.2）。だめなら「〇〇 として続ける」を押すだけ
+  if (me && me.email) { showLoading(0.02, 'サインインを確かめています…'); await KFR_WEB.silentSignIn(me.email); return renderContinue(me); }
   renderSignIn();
 }
 
-/* kfr-build:2.1.0-web-20261218-1426 */
+/* kfr-build:2.2.0-web-20261218-1526 */
