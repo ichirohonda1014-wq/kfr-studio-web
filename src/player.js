@@ -367,4 +367,4 @@ function playErrorHtml(g) {
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.2.1-web-20261218-1542 */
+/* kfr-build:2.2.2-web-20261218-1555 */

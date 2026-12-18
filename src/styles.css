@@ -1030,4 +1030,4 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .vwrap:fullscreen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
 .vwrap:-webkit-full-screen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
 
-/* kfr-build:2.2.1-web-20261218-1542 */
+/* kfr-build:2.2.2-web-20261218-1555 */

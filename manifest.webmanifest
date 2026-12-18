@@ -7,5 +7,5 @@
   "orientation": "any",
   "background_color": "#0E1320",
   "theme_color": "#0A0E19",
-  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }]
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
 }

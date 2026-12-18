@@ -193,4 +193,4 @@ async function openTrimEditor(gid) {
   if (st.P) st.P.unload();
 }
 
-/* kfr-build:2.2.1-web-20261218-1542 */
+/* kfr-build:2.2.2-web-20261218-1555 */
