@@ -36,7 +36,7 @@
   const emit = (ch, data) => (H.listeners[ch] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } });
   const lc = (s) => String(s || '').toLowerCase();
   const safe = (s) => lc(s).replace(/[^\w@.+-]/g, '_');
-  const notWeb = () => Promise.reject(new Error('この操作は Mac 版の KEIO FILM ROOM Studio で行ってください'));
+  const notWeb = () => Promise.reject(new Error('この操作は Mac 版の Keio Film Studio で行ってください'));
 
   // ---------------------------------------------------------------- 設定（この端末）
   const LS = {
@@ -127,6 +127,11 @@
     const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
     if (sw) sw.postMessage({ type: 'token', token: H.token, drive: DRIVE });
   }
+  /** 映像・画像の大きさと種類を先に教える（Service Worker が1つずつ聞き直さなくて済む。v2.1） */
+  function sendMeta() {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (sw && H.meta) sw.postMessage({ type: 'meta', meta: H.meta });
+  }
   async function startSW() {
     if (!('serviceWorker' in navigator)) throw new Error('この画面では動画を再生できません（Safari で https のページとして開いてください）');
     await navigator.serviceWorker.register('sw.js');
@@ -145,9 +150,12 @@
     navigator.serviceWorker.addEventListener('message', async (e) => {
       if (e.data && e.data.type === 'needToken') {
         await needToken();
-        e.ports[0] && e.ports[0].postMessage({ token: H.token });
+        e.ports[0] && e.ports[0].postMessage({ token: H.token, drive: DRIVE });
       }
+      if (e.data && e.data.type === 'needMeta') e.ports[0] && e.ports[0].postMessage({ meta: H.meta || null }); // 休んでいた係が起き直したとき
     });
+    // 開いている途中で新しい版の係に入れ替わったら、合言葉とファイルの情報を渡し直す（v2.1。前の版から上がったときに映像が出なかった）
+    navigator.serviceWorker.addEventListener('controllerchange', () => { sendToken(); sendMeta(); });
     sendToken();
   }
 
@@ -218,8 +226,33 @@
     return {
       get: (k) => run('readonly', (st) => st.get(k)).catch(() => null),
       put: (k, v) => run('readwrite', (st) => st.put(JSON.parse(JSON.stringify(v)), k)).catch((e) => console.warn('backup', e)),
+      range: (prefix) => run('readonly', (st) => st.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => []),
+      drop: (prefix) => run('readwrite', (st) => st.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => {}),
     };
   })();
+
+  /*
+   * 読み込みを速くするための取り置き（v2.1）。記録の決まり・合成は変えない
+   *  - 記録のファイルは、時刻・大きさ・中身の印（stamp）が前と同じなら、Google ドライブから取り直さずに取り置きを使う。
+   *    どのファイルがあるかは毎回 Google ドライブに聞く（消えた人の記録を、取り置きで出し続けることはしない）
+   *  - 自分の記録は安全のため取り置きを使わず、いつも読む
+   *  - サインアウトすると消す
+   */
+  const CACHE = 'cache|';
+  const cacheKey = (name) => `${CACHE}${H.folderId}|${name}`;
+  async function loadCache(folderId) {
+    const m = {};
+    for (const x of (await BK.range(`${CACHE}${folderId}|`)) || []) if (x && x.name && x.stamp) m[x.name] = x;
+    return m;
+  }
+  /** 取り置きと同じなら取り置き、違えば Google ドライブから（取り置きも新しくする） */
+  async function readCached(f, cache) {
+    const c = cache && cache[f.name];
+    if (c && c.stamp === stamp(f)) return c.data;
+    const data = await readJson(f.id);
+    BK.put(cacheKey(f.name), { name: f.name, stamp: stamp(f), data });
+    return data;
+  }
   const mineKey = () => `${H.folderId}|mine|${H.mineName}`;
   const stampNow = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
   /** 同じ名前が複数あるとき（Google ドライブでは起こりうる）は、いちばん新しいものを使う */
@@ -245,14 +278,39 @@
 
   // ---------------------------------------------------------------- チームのフォルダ
   /** 映像・画像のフォルダの中身を覚える（相対パス → ファイルID） */
-  async function scanMedia() {
-    const map = {};
-    for (const key of ['games', 'singles', 'thumbs', 'fr', 'shareMedia']) {
-      const id = H.dirIds[key]; if (!id) continue;
-      for (const f of await children(id)) if (f.mimeType !== FOLDER_MIME) map[`${DIRS[key]}/${f.name}`] = f.id;
-    }
-    H.rel2id = map;
+  const MEDIA_KEYS = ['games', 'singles', 'thumbs', 'fr', 'shareMedia'];
+  async function scanMedia(list = children) {
+    const map = {}, meta = {};
+    const keys = MEDIA_KEYS.filter((k) => H.dirIds[k]);
+    const lists = await Promise.all(keys.map((k) => list(H.dirIds[k]))); // 同時に聞く（v2.1）
+    keys.forEach((key, i) => {
+      for (const f of lists[i]) if (f.mimeType !== FOLDER_MIME) {
+        map[`${DIRS[key]}/${f.name}`] = f.id;
+        meta[f.id] = { size: +f.size || 0, mimeType: f.mimeType || '', name: f.name, stamp: stamp(f) };
+      }
+    });
+    H.rel2id = map; H.meta = meta;
+    sendMeta();
     return map;
+  }
+
+  /*
+   * フォルダの一覧の先読み（v2.1）: 前に開いたときのフォルダの番号を覚えておき、開くときに全部いっぺんに聞く。
+   * 番号はいつも今の一覧で確かめてから使うので、フォルダが作り直されていても間違ったものは読まない。
+   */
+  const PRE = new Map();
+  function prefetch() {
+    const folderId = localStorage.getItem('kfr.folderId') || '';
+    if (!folderId || !tokenOk() || PRE.size) return;
+    const d = LS.get('kfr.dirs', null);
+    const ids = [folderId, ...(d && d.folderId === folderId ? d.ids : [])];
+    for (const id of new Set(ids)) { const p = children(id); p.catch(() => {}); PRE.set(id, p); }
+    setTimeout(() => PRE.clear(), 30000); // 使わなかった古い一覧は捨てる
+  }
+  /** 先読みがあればそれを1回だけ使う。失敗していたら聞き直す */
+  function listOnce(id) {
+    const p = PRE.get(id); PRE.delete(id);
+    return p ? p.catch(() => children(id)) : children(id);
   }
 
   async function openTeam(me) {
@@ -260,22 +318,45 @@
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
     const prog = (ratio, text) => emit('team:progress', { ratio, text }); // 読み込みの割合（画面に出す。ver2）
     prog(0.05, 'Google ドライブにつないでいます…');
-    const top = await children(folderId);
+    prefetch();
+    const cacheP = loadCache(folderId);
+    const top = await listOnce(folderId);
     const dir = (n) => (top.find((f) => f.mimeType === FOLDER_MIME && f.name === n) || {}).id || '';
     H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs), pages: dir(DIRS.pages), shareMedia: dir(DIRS.shareMedia) };
     if (!H.dirIds.data) throw new Error('チームのフォルダではないようです（「データ」フォルダがありません）');
-    const dataItems = await children(H.dirIds.data);
+    H.folderId = folderId;
+    const mediaP = scanMedia(listOnce); mediaP.catch(() => {}); // 映像の一覧は、記録を読むのと同時に
+    const dataItems = await listOnce(H.dirIds.data);
     const teamFile = newest(dataItems.filter((f) => f.name === 'チーム.json'));
     if (!teamFile) throw new Error('チームのフォルダではないようです（「データ/チーム.json」がありません）');
     prog(0.1, 'チームの情報を読んでいます…');
-    H.team = await readJson(teamFile.id);
+    const cache = await cacheP;
+    const teamP = readCached(teamFile, cache); teamP.catch(() => {});
     H.dirIds.people = (dataItems.find((f) => f.mimeType === FOLDER_MIME && f.name === DIRS.people) || {}).id || '';
     if (!H.dirIds.people) throw new Error('「データ/メンバー」フォルダがありません');
-    H.folderId = folderId;
+    LS.set('kfr.dirs', { folderId, ids: [H.dirIds.data, H.dirIds.people, ...MEDIA_KEYS.map((k) => H.dirIds[k])].filter(Boolean) });
 
     // 自分のファイル
     H.mineName = `${safe(me.email)}__${machineId()}.json`;
-    const list = (await children(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.'));
+    const list = (await listOnce(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.'));
+    H.team = await teamP;
+    // 全員のファイル（同じ名前が複数あれば新しいものを使う）。自分の記録を読む・書くのと同時に読む
+    const byName = {};
+    for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
+    const files = {};
+    const names = Object.keys(byName).filter((n) => n !== H.mineName);
+    let done = 0;
+    prog(0.2, `メンバーの記録を読んでいます（0 / ${names.length}）`);
+    const othersP = (async () => {
+      const q = [...names];
+      const one = async () => {
+        for (let n = q.shift(); n; n = q.shift()) {
+          try { files[n] = await readCached(byName[n], cache); H.seen[n] = stamp(byName[n]); } catch (_) {}
+          done++; prog(0.2 + 0.65 * done / names.length, `メンバーの記録を読んでいます（${done} / ${names.length}）`);
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, one));
+    })();
     const mineF = newest(list.filter((f) => f.name === H.mineName));
     let mine = null, note = null;
     if (mineF) {
@@ -305,23 +386,12 @@
     await BK.put(mineKey(), mine);
     if (H.mineId) await updateJson(H.mineId, mine); else H.mineId = await createJson(H.dirIds.people, H.mineName, mine);
 
-    // 全員のファイル（同じ名前が複数あれば新しいものを使う）
-    const byName = {};
-    for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
-    const files = {};
-    const names = Object.keys(byName).filter((n) => n !== H.mineName);
-    let done = 0;
-    prog(0.2, `メンバーの記録を読んでいます（0 / ${names.length}）`);
-    for (let i = 0; i < names.length; i += 6) {
-      await Promise.all(names.slice(i, i + 6).map(async (n) => {
-        try { files[n] = await readJson(byName[n].id); H.seen[n] = stamp(byName[n]); } catch (_) {}
-        done++; prog(0.2 + 0.65 * done / names.length, `メンバーの記録を読んでいます（${done} / ${names.length}）`);
-      }));
-    }
+    await othersP;
     files[H.mineName] = H.mine;
     H.files = files;
     prog(0.88, '映像の一覧を読んでいます…');
-    await scanMedia();
+    await mediaP;
+    PRE.clear();
     clearInterval(H.pollTimer);
     H.pollTimer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else flush(); });
@@ -339,7 +409,7 @@
       for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
       for (const [n, f] of Object.entries(byName)) {
         if (H.seen[n] === stamp(f)) continue;
-        try { const d = await readJson(f.id); H.seen[n] = stamp(f); emit('team:changed', { file: n, data: d }); } catch (_) {}
+        try { const d = await readCached(f, null); H.seen[n] = stamp(f); emit('team:changed', { file: n, data: d }); } catch (_) {}
       }
       for (const n of Object.keys(H.seen)) if (!byName[n]) { delete H.seen[n]; emit('team:changed', { file: n, data: null }); }
       if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia(); emit('present'); }
@@ -385,7 +455,7 @@
   // ---------------------------------------------------------------- 画面に渡す（Mac 版の window.api と同じ名前）
   window.KFR_WEB = {
     fileUrl: (p) => { if (/^webfile:/.test(p || '')) return (LOCAL[p] || {}).url || ''; const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
-    signIn, flush, poll, tokenOk, needToken, startSW, authError: () => H.authError || '',
+    signIn, flush, poll, prefetch, tokenOk, needToken, startSW, authError: () => H.authError || '',
     state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
     hasConfig: () => !!localStorage.getItem('kfr.clientId') && !!localStorage.getItem('kfr.folderId'),
     // 貼り付けた専用のリンク（…#client=…&folder=…）から設定を覚える。ホーム画面に追加したアプリは
@@ -411,6 +481,10 @@
       try { if (!MOCK && H.token && google.accounts.oauth2.revoke) google.accounts.oauth2.revoke(H.token, () => {}); } catch (_) {}
       sessionStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.me');
       H.token = ''; H.exp = 0;
+      // 取り置き（ほかの人の記録・サムネイル）は、この端末に残さない。自分の記録の控えは残す
+      const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+      if (sw) sw.postMessage({ type: 'forget' });
+      return BK.drop(CACHE);
     },
   };
 
@@ -609,7 +683,7 @@
     teamRemove: notWeb, teamCreate: notWeb, teamPick: notWeb,
 
     clipThumb: async ({ gameId }) => {
-      const g = (window.S && S.db && S.db.games || []).find((x) => x.id === gameId);
+      const g = ((typeof S !== 'undefined' && S.db && S.db.games) || []).find((x) => x.id === gameId); // S は window には付かない（v2.1 まで、いつも「なし」になっていた）
       return g && g.thumbRel && H.rel2id[g.thumbRel] ? `${TEAM_DIR}/${g.thumbRel}` : null;
     },
     openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
@@ -677,3 +751,5 @@
 
   };
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

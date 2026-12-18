@@ -1,6 +1,6 @@
 {
-  "name": "KEIO FILM ROOM Studio",
-  "short_name": "FILM ROOM",
+  "name": "Keio Film Studio",
+  "short_name": "Film Studio",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

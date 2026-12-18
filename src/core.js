@@ -178,6 +178,8 @@ function gameSource(g) {
   const L = S.local.games[g.id] || {};
   if (L.proxy && L.proxyOk) return { url: fileUrl(L.proxy), where: 'local' };
   if (L.file && L.fileOk && L.playable !== false) return { url: fileUrl(L.file), where: 'local' };
+  // スマホの画面では、選手用の軽い版（720p）があればそれで再生する（早く始まる。時刻は元の映像と同じ）
+  if (window.KFR_PHONE && g.shareLite && g.shareLite.state === 'ready') { const u = fileUrl(teamPath(g.shareLite.rel)); if (u) return { url: u, where: 'team' }; }
   const rel = gameRel(g);
   if (rel && S.present[rel] !== false) return { url: fileUrl(teamPath(rel)), where: 'team' };
   return { url: '', where: '' };
@@ -1049,21 +1051,26 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   };
   let saved = 0; try { saved = +localStorage.getItem(key) || 0; } catch (_) {}
   if (saved) apply(clamp(saved, min, Math.max(min, max())));
+  let lastTap = 0;
+  const reset = () => { try { localStorage.removeItem(key); } catch (_) {} apply(0); };
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    if (e.pointerType === 'touch') { const n = Date.now(); if (n - lastTap < 350) { lastTap = 0; return reset(); } lastTap = n; } // 指: 2回続けて触ると元に戻す
     try { handle.setPointerCapture(e.pointerId); } catch (_) {}
     const p0 = axis === 'x' ? e.clientX : e.clientY;
     const s0 = target.getBoundingClientRect()[prop];
-    let v = s0;
+    let v = s0, moved = false;
     handle.classList.add('on'); document.body.classList.add(axis === 'x' ? 'resizing-x' : 'resizing-y');
-    const mv = (ev) => { v = clamp(s0 + ((axis === 'x' ? ev.clientX : ev.clientY) - p0) * dir, min, Math.max(min, max())); apply(v); };
+    const mv = (ev) => { moved = true; v = clamp(s0 + ((axis === 'x' ? ev.clientX : ev.clientY) - p0) * dir, min, Math.max(min, max())); apply(v); };
     const up = () => {
       handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
       handle.classList.remove('on'); document.body.classList.remove('resizing-x', 'resizing-y');
-      try { localStorage.setItem(key, String(Math.round(v))); } catch (_) {}
+      if (moved) try { localStorage.setItem(key, String(Math.round(v))); } catch (_) {} // 触っただけでは覚えない
     };
     handle.addEventListener('pointermove', mv); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   });
-  handle.addEventListener('dblclick', () => { try { localStorage.removeItem(key); } catch (_) {} apply(0); });
+  handle.addEventListener('dblclick', reset);
 }
+
+/* kfr-build:2.1.0-web-20261218-1426 */

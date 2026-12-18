@@ -566,3 +566,5 @@ S.views.share = (() => {
 
   return { show: render, hide() {} };
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

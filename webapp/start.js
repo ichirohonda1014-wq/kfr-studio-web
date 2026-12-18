@@ -10,7 +10,7 @@ const SETUP = { busy: false };
 function authScreen(html) {
   const el = $('#auth');
   el.classList.remove('hidden');
-  el.innerHTML = `<div class="auth-card"><div class="auth-brand">KEIO FILM ROOM <span>Studio</span></div>${html}</div>`;
+  el.innerHTML = `<div class="auth-card"><div class="auth-brand">Keio Film Studio</div>${html}</div>`;
   return el;
 }
 function hideAuth() { $('#auth').classList.add('hidden'); $('#auth').innerHTML = ''; }
@@ -138,7 +138,7 @@ async function openTeam(me) {
 async function changeTeamConfirm() {
   if (!(await confirmBox('サインアウトしますか？', '変更はすべてチームのフォルダに保存してから終わります。', 'サインアウト', ''))) return;
   await KFR_WEB.flush();
-  KFR_WEB.signOut();
+  await KFR_WEB.signOut();
   location.reload();
 }
 const shareGuide = () => {};
@@ -178,9 +178,12 @@ async function startTeam() {
   const me = KFR_WEB.savedMe();
   // 合言葉がまだ使える（前にサインインしてから約1時間以内）: 何も聞かずに開く
   if (me && me.email && KFR_WEB.tokenOk()) {
+    KFR_WEB.prefetch(); // 誰かを確かめている間に、フォルダの一覧を聞き始める
     try { const who = await KFR_WEB.whoAmI(); if (who.email === me.email) { await openTeam(me); return; } } catch (_) {}
   }
   // 前にサインインした人: 「〇〇 として続ける」を押すだけ
   if (me && me.email) return renderContinue(me);
   renderSignIn();
 }
+
+/* kfr-build:2.1.0-web-20261218-1426 */

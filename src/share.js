@@ -312,3 +312,5 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* kfr-build:2.1.0-web-20261218-1426 */

@@ -3,6 +3,7 @@
 
 function setTab(tab) {
   if (!S.views[tab]) return;
+  if (tab === 'analyze' && window.KFR_PHONE) tab = 'library'; // スマホでは分析を使わない（webapp/phone.js）
   const prev = S.tab;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
@@ -28,7 +29,7 @@ function applyRoleModes() {
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k); b.classList.toggle('minor', player && k === 'clips'); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (k === 'analyze' && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
   setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
@@ -147,7 +148,10 @@ function boot(data) {
     if (S.role === 'player' && start === 'analyze') start = 'library';
     S.tab = start;
     applyRoleModes();
+    window.S_READY = true;
   });
 }
 
 startTeam();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

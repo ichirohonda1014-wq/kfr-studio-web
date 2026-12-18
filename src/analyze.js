@@ -58,6 +58,7 @@ S.views.analyze = (() => {
             <div class="tl-scroll"><canvas id="anTL"></canvas></div>
           </div>
         </div>
+        ${window.KFR_WEB ? '<div class="hsplit an-hsplit" id="anHSplit" title="上下になぞって、映像とカードの大きさを変える（2回続けて触ると元に戻す）"></div>' : ''}
         <div class="vsplit" id="anVSplit" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <aside class="an-side">
           <!-- 分析のモードとトリミングは、試合映像タブの各試合の「…」から変える（src/gamesettings.js）。ここには出さない -->
@@ -74,6 +75,7 @@ S.views.analyze = (() => {
           <div class="panel" id="anSel"></div>
           <div class="panel grow">
             <div class="ph">この試合のクリップ <span class="muted small" id="anCount"></span><div class="hspacer"></div>
+              <button class="btn xs sec hidden" id="anPub" title="この試合の、自分が作った「自分だけ」のクリップを、まとめて全員に公開します">🔒 まとめて公開</button>
               <select id="anListCode" class="sel sm"><option value="">すべて</option></select></div>
             <div class="clist" id="anList"></div>
           </div>
@@ -96,7 +98,17 @@ S.views.analyze = (() => {
     bindEvents();
     new ResizeObserver(() => sizeCanvas()).observe($('#anTLWrap'));
     A.built = true;
-    attachSplitter($('#anVSplit'), $('#tab-analyze .an-side'), { key: 'kfr.split.anSide', dir: -1, min: 280, max: () => innerWidth - 640 });
+    attachSplitter($('#anVSplit'), $('#tab-analyze .an-side'), { key: 'kfr.split.anSide', dir: -1, min: 280, max: () => innerWidth - (window.KFR_WEB ? 420 : 640) });
+    if (window.KFR_WEB) {
+      // iPad: 縦向きでは映像とカードの上下の割合を、カードは1枚ずつ高さを変えられる（この端末に覚える。v2.1）
+      attachSplitter($('#anHSplit'), $('#tab-analyze .an-main'), { key: 'kfr.split.anMainY', axis: 'y', min: 260, max: () => innerHeight - 220 });
+      [['codes', $('#anCodesH').parentElement], ['labels', $('#anLabels').parentElement], ['sel', $('#anSel')], ['list', $('#anList').parentElement]].forEach(([k, card]) => {
+        const h = document.createElement('div');
+        h.className = 'hsplit card-split'; h.title = '上下になぞって、このカードの高さを変える（2回続けて触ると元に戻す）';
+        card.after(h);
+        attachSplitter(h, card, { key: 'kfr.split.anCard.' + k, axis: 'y', min: 72, max: () => 1200, onResize: (v) => card.classList.toggle('sized', !!v) });
+      });
+    }
   }
 
   // ---------------------------------------------------------------- 試合読み込み
@@ -520,10 +532,26 @@ S.views.analyze = (() => {
     const f = $('#anListCode').value;
     const list = gameClips().filter((c) => !f || rowKey(c) === f);
     $('#anCount').textContent = viewingMine() ? `${gameClips().length}本` : `${whoName(A.who)} ・ ${gameClips().length}本`;
+    const nPriv = viewingMine() ? myClips().filter(isPrivate).length : 0;
+    $('#anPub').classList.toggle('hidden', !nPriv);
+    $('#anPub').textContent = `🔒${nPriv}本を公開`;
     $('#anList').innerHTML = list.map((c) => `<div class="crow${A.sel.has(c.id) || c.id === A.selId ? ' on' : ''}" data-cid="${c.id}">
         <i class="dot" style="background:${esc(clipColor(c))}"></i>
         <div class="ct"><div>${lockIcon(c)}${esc(clipTitle(c))}</div><small>${clipTeam(c) && !c.side ? esc(clipTeam(c)) + ' ・ ' : ''}${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)} ・ ${fmtDur(c.end - c.start)}${c.note ? ' ・ 📝' : ''}</small></div>
       </div>`).join('') || (viewingMine() ? `<p class="muted small pad">まだクリップがありません。再生しながら${mode() === 'study' ? 'チームのボタン（1・2キー）' : 'コードボタン（またはキー）'}を押してください。</p>` : '<p class="muted small pad">このタイムラインには、見られるクリップがありません。</p>');
+  }
+
+  /** この試合の、自分の「自分だけ」のクリップをまとめて全員に公開する（v2.1。公開し忘れを防ぐ） */
+  async function publishMine() {
+    const ids = myClips().filter(isPrivate).map((c) => c.id);
+    if (!ids.length) return;
+    if (!(await confirmBox(`この試合の ${ids.length}本を全員に公開しますか？`, '自分が作った「自分だけ」のクリップが、チームの全員のクリップタブに出るようになります。', '全員に公開する', ''))) return;
+    put('clips', ids.map((id) => ({ id, visibility: 'all' })));
+    toast(`${ids.length}本を全員に公開しました`, '', 8000, ['元に戻す', () => {
+      const back = ids.filter((id) => get('clips', id));
+      if (back.length) put('clips', back.map((id) => ({ id, visibility: 'private' })));
+      toast('「自分だけ」に戻しました');
+    }]);
   }
 
   function updatePlayBtn() { const b = $('[data-t="play"]', el); if (b) b.textContent = A.player && !A.player.paused ? '❚❚' : '▶'; }
@@ -908,6 +936,7 @@ S.views.analyze = (() => {
 
   function bindEvents() {
     el.addEventListener('click', (e) => {
+      if (e.target.closest('#anPub')) return publishMine();
       const t = e.target.closest('[data-t]');
       if (t) {
         const P = A.player;
@@ -983,12 +1012,12 @@ S.views.analyze = (() => {
     });
 
     // 映像とタイムラインの境目をドラッグして比率を変える
-    $('#anSplit').addEventListener('mousedown', (e) => {
+    $('#anSplit').addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const y0 = e.clientY, h0 = A.tlh;
       const mv = (ev) => { A.tlh = clamp(h0 - (ev.clientY - y0), 90, Math.round(innerHeight * 0.7)); sizeCanvas(); };
-      const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); try { localStorage.setItem('kfr.tlh', String(A.tlh)); } catch (_) {} };
-      addEventListener('mousemove', mv); addEventListener('mouseup', up);
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); try { localStorage.setItem('kfr.tlh', String(A.tlh)); } catch (_) {} };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
     });
 
     // タイムライン操作
@@ -1225,4 +1254,6 @@ S.views.analyze = (() => {
 })();
 
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
-function openAnalyze(gameId, t) { const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
+function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
+
+/* kfr-build:2.1.0-web-20261218-1426 */

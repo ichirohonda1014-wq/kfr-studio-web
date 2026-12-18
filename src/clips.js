@@ -19,6 +19,7 @@ S.views.clips = (() => {
             <select class="sel" id="clSort">
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
             </select>
+            ${window.KFR_WEB ? '<button class="btn sec phone-only" id="clFilterBtn">絞り込み</button>' : ''}
             <button class="btn" id="clUpload" title="短い動画をクリップとしてそのまま追加">＋ クリップをアップロード</button>
           </div>
           <div class="cl-acts" id="clActs"></div>
@@ -450,7 +451,7 @@ S.views.clips = (() => {
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
         ...(ids.length === 1 && isCoach() ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
         { label: 'mp4で書き出し', value: 'export' },
-        ...(ids.length === 1 ? [{ label: '分析で開く', value: 'analyze' }] : []),
+        ...(ids.length === 1 && !window.KFR_PHONE ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
         { label: '削除', value: 'del' },
       ]);
@@ -498,6 +499,7 @@ S.views.clips = (() => {
     el.addEventListener('click', (e) => {
       const t = e.target;
       if (t.closest('#clUpload')) return uploadClips();
+      if (t.closest('#clFilterBtn')) { $('#clFilter').classList.toggle('open'); return; }
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
       const a = t.closest('[data-a]'); if (a) return act(a.dataset.a, a);
       const tg = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
@@ -555,3 +557,5 @@ S.views.clips = (() => {
 
   return { show: render, hide: () => C.player && C.player.pause(), onKey };
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

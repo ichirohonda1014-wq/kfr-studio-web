@@ -189,7 +189,7 @@ S.views.settings = (() => {
 
         <section class="panel" data-sg="about">
           <div class="ph">アプリの情報</div>
-          <p class="small">KEIO FILM ROOM Studio <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
+          <p class="small">Keio Film Studio <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
           <p class="muted small">慶應義塾体育会バスケットボール部の試合映像を分析・クリップ化・共有するアプリです。データはチームの Google ドライブのフォルダに保存されます。</p>
         </section>
         ${window.KFR_WEB ? '' : updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
@@ -671,3 +671,5 @@ S.views.settings = (() => {
   function openSection(k) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (S.tab === 'settings') render(); else setTab('settings'); }
   return { show: render, open: openSection, menu: menuItems };
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

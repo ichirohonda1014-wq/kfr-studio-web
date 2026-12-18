@@ -366,3 +366,5 @@ function playErrorHtml(g) {
   if (src.where === 'team') return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）が動いているか、ネット接続を確認してください。よく使う試合は Finder でファイルを右クリック →「オフラインで使用可能にする」にすると、速く再生できます。</small>`;
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
+
+/* kfr-build:2.1.0-web-20261218-1426 */

@@ -134,3 +134,5 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRMarks;
   else root.KFRMarks = KFRMarks;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* kfr-build:2.1.0-web-20261218-1426 */

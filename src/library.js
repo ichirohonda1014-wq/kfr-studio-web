@@ -336,7 +336,7 @@ S.views.library = (() => {
         <div class="badges">${badges}<span class="bdg sub">クリップ ${n}本</span></div>
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
-          <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
+          <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
           <button class="btn sm sec" data-act="more">編集 ▾</button>
         </div>
       </div>
@@ -371,7 +371,7 @@ S.views.library = (() => {
           <span>${counts[g.id] || 0}本</span>
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
-            <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>分析する</button>
+            <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
           <button class="btn sm sec" data-act="more">編集 ▾</button>
           </div>
         </div>`;
@@ -514,3 +514,5 @@ S.views.library = (() => {
 
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent };
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

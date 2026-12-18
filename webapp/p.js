@@ -123,8 +123,8 @@
     } catch (_) {}
   }
   function renderWho() {
-    document.title = (DATA.name ? DATA.name + ' - ' : '') + 'KEIO FILM ROOM';
-    app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
+    document.title = (DATA.name ? DATA.name + ' - ' : '') + 'Keio Film Studio';
+    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
       '<div class="p-who"><div class="q">あなたの名前を選んでください</div>' +
       '<div class="n">このページを開いたこと・見たクリップは、コーチに伝わります。次からは聞きません。</div>' +
       '<div class="p-who-list">' + DATA.roster.map(function (n, i) { return '<button data-w="' + i + '">' + esc(n) + '</button>'; }).join('') + '</div></div>';
@@ -149,9 +149,9 @@
     return t;
   }
   function renderHome() {
-    document.title = (DATA.name ? DATA.name + ' - ' : '') + 'KEIO FILM ROOM';
+    document.title = (DATA.name ? DATA.name + ' - ' : '') + 'Keio Film Studio';
     var list = (DATA.bundles || []);
-    app.innerHTML = '<div class="p-head"><div class="p-brand">KEIO FILM ROOM</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div>' +
+    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div>' +
       (who() ? '<div class="p-me">' + esc(who()) + ' さんとして見ています ・ <button id="pWho">名前を変える</button></div>' : '') + '</div>' +
       (DATA._offline ? '<div class="p-msgbox">' + esc(DATA._offline.title) + '。前に読み込んだ一覧を出しています（映像は見られないことがあります）。<br>' + esc(DATA._offline.body) + '<div class="p-code">' + esc(DATA._offline.code) + '</div></div>' : '') +
       '<div class="p-list">' + (list.length ? list.map(function (b) {
@@ -419,3 +419,5 @@
   document.addEventListener('visibilitychange', function () { if (document.hidden && P && P.v) P.v.pause(); });
   start();
 })();
+
+/* kfr-build:2.1.0-web-20261218-1426 */

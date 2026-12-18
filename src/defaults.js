@@ -54,3 +54,5 @@ function seedDefaultsIfEmpty() {
   put('fr_config', { id: 'analysis', seeded: true, seededAt: Date.now() }, { silent: true });
   changed('codes');
 }
+
+/* kfr-build:2.1.0-web-20261218-1426 */

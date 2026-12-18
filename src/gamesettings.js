@@ -192,3 +192,5 @@ async function openTrimEditor(gid) {
   if (st.onKey) document.removeEventListener('keydown', st.onKey, true);
   if (st.P) st.P.unload();
 }
+
+/* kfr-build:2.1.0-web-20261218-1426 */
