@@ -27,7 +27,7 @@ S.views.library = (() => {
 
   async function importFiles(files) {
     files = files.filter(Boolean);
-    if (!files.length) return;
+    if (!files.length || offlineStop('試合映像の追加は')) return;
     let r;
     try { r = await api.probeGames(files); } catch (e) { return toast(e.message, 'err'); }
     for (const e of r.errors) toast(`${e.file}: ${e.error}`, 'err', 6000);
@@ -210,6 +210,7 @@ S.views.library = (() => {
 
   /** 前回途中で止まった自分のコピーをやり直す */
   function resumeUploads() {
+    if (S.health && S.health.cutOff) return; // つながったらやり直す
     for (const g of S.db.games) {
       const v = g.video || {};
       const L = S.local.games[g.id] || {};
@@ -243,16 +244,18 @@ S.views.library = (() => {
         if (S.present[k] !== v.exists || JSON.stringify(S.sync[k]) !== JSON.stringify(v)) diff = true;
         S.present[k] = v.exists; S.sync[k] = v;
       }
-      // メンバーに知らせる状態（自分の記録ファイルの sync 欄）
-      const mine = {};
-      const old = ((TEAM.files[TEAM.mine] || {}).sync) || {};
-      for (const g of games) {
-        const st = r[gameRel(g)] || {};
-        const s = !st.exists ? 'missing' : g.uploadedBy === S.me && !st.uploaded ? 'uploading' : st.local ? 'local' : 'cloud';
-        mine[g.id] = old[g.id] && old[g.id].s === s ? old[g.id] : { s, t: Date.now() };
+      // メンバーに知らせる状態（自分の記録ファイルの sync 欄）。オフラインの間は確かめられないので、前の状態のまま
+      if (!S.offline) {
+        const mine = {};
+        const old = ((TEAM.files[TEAM.mine] || {}).sync) || {};
+        for (const g of games) {
+          const st = r[gameRel(g)] || {};
+          const s = !st.exists ? 'missing' : g.uploadedBy === S.me && !st.uploaded ? 'uploading' : st.local ? 'local' : 'cloud';
+          mine[g.id] = old[g.id] && old[g.id].s === s ? old[g.id] : { s, t: Date.now() };
+        }
+        if (TEAM.files[TEAM.mine]) TEAM.files[TEAM.mine].sync = mine;
+        api.teamMeta('sync', mine).catch(() => {});
       }
-      if (TEAM.files[TEAM.mine]) TEAM.files[TEAM.mine].sync = mine;
-      api.teamMeta('sync', mine).catch(() => {});
       if (diff && S.tab === 'library') render();
     } catch (_) {}
   }
@@ -266,6 +269,7 @@ S.views.library = (() => {
     const who = g.uploadedBy === S.me ? '' : `（${g.uploaderName || userName(g.uploadedBy) || '追加した人'}のPC）`;
     if (v.state === 'copying') return `チームのフォルダに準備中${who}`;
     if (v.state === 'failed') return `チームのフォルダに置けませんでした${who}: ${v.error || ''}`;
+    if (S.offline) return '';
     if (v.state === 'ready' && S.present[v.rel] === false && !(S.local.games[g.id] || {}).fileOk) return 'Google ドライブの同期を待っています（届くと再生できます）';
     return '';
   }
@@ -394,7 +398,7 @@ S.views.library = (() => {
         <p class="muted small">${L.savedFrom && L.fileOk
           ? `このMacに保存してあります（${esc(shortPath(L.file))}）。読み込みを待たずに再生できます。`
           : L.file && L.fileOk ? `このMacの元ファイルで再生しています（${esc(shortPath(L.file))}）。読み込みの待ちはありません。`
-          : 'いまは Google ドライブから少しずつ取り寄せて再生しています。<b>このMacに保存すると、読み込みの待ち時間がなくなります</b>（このMacの容量を使います）。'}</p>
+          : 'いまは Google ドライブから少しずつ取り寄せて再生しています。<b>このMacに保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（このMacの容量を使います）。'}</p>
         <div class="addrow">${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">このMacから消す</button>'
           : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">このMacに保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
       </div>`}`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
@@ -410,7 +414,7 @@ S.views.library = (() => {
       toast(`「${g.title}」をこのMacに保存しています。上の進み具合で確かめられます`);
       const v = await api.saveGameLocal({ id: g.id, rel: g.video.rel, title: g.title, jobId: startJob('このMacに保存') });
       setLocal(g.id, v);
-      toast(`「${g.title}」をこのMacに保存しました。これからは待たずに再生できます`, '', 6000);
+      toast(`「${g.title}」をこのMacに保存しました。これからは待たずに再生でき、オフラインでも使えます`, '', 6000);
       render();
     } catch (e) { jobError(e); }
   }
@@ -431,6 +435,10 @@ S.views.library = (() => {
     items.push({ label: '試合の情報を編集…', value: 'edit' });
     items.push({ label: `分析の設定（モード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
     if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
+    if (!window.KFR_WEB) {
+      if (L.savedFrom && L.fileOk) items.push({ label: 'このMacから消す（保存した映像）…', value: 'unsave' });
+      else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `このMacに保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
+    }
     items.push({ sep: true });
     if (v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
@@ -442,6 +450,8 @@ S.views.library = (() => {
     if (a === 'edit') return editGame(g);
     if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
     if (a === 'trim') { await openTrimEditor(g.id); render(); return; }
+    if (a === 'save') return saveLocal(g);
+    if (a === 'unsave') return unsaveLocal(g);
     if (a === 'revealTeam') api.reveal(teamPath(v.rel));
     if (a === 'syncInfo') {
       const st = S.sync[v.rel] || {};
@@ -458,10 +468,12 @@ S.views.library = (() => {
       try { const nv = await api.relinkGame(g.id, g.title, g.duration); if (nv) { setLocal(g.id, nv); render(); toast('このPCの元ファイルで再生するようにしました'); } } catch (e) { toast(e.message, 'err'); }
     }
     if (a === 'retry') {
+      if (offlineStop('映像を置くことは')) return;
       put('games', { id: g.id, video: { ...v, state: 'copying', error: '' } });
       startCopy(g.id, L.file, infoOf(g), L.playable);
     }
     if (a === 'remove') {
+      if (offlineStop('試合の削除は')) return;
       const ok = await confirmBox(`「${g.title}」をチームから削除しますか？`,
         `チームのフォルダの映像と、この試合のクリップ ${n}本 が全員から削除されます（プレイリストからも外れます）。映像ファイルは Google ドライブのゴミ箱に入り、30日間は戻せます。各自のPCにある元ファイルは削除しません。`, '削除する');
       if (!ok) return;
@@ -507,8 +519,9 @@ S.views.library = (() => {
   }
 
   onChange((w) => {
-    if (w === 'games') refreshPresent();
-    if (['games', 'clips', 'role', 'sync'].includes(w) && S.tab === 'library') render();
+    if (w === 'games' || w === 'offline') refreshPresent();
+    if (w === 'offline' && !S.offline) resumeUploads();
+    if (['games', 'clips', 'role', 'sync', 'offline'].includes(w) && S.tab === 'library') render();
   });
   setInterval(() => { if (S.tab === 'library' || S.tab === 'analyze') refreshPresent(); }, 15000);
   api.on('menu', (m) => { if (m === 'import') api.pickVideos().then(importFiles, (err) => toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000)); });
@@ -516,4 +529,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent };
 })();
 
-/* kfr-build:2.2.2-web-20261218-1555 */
+/* kfr-build:2.3.0-web-20261219-1025 */

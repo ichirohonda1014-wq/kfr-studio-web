@@ -181,6 +181,8 @@ function gameSource(g) {
   // スマホの画面では、選手用の軽い版（720p）があればそれで再生する（早く始まる。時刻は元の映像と同じ）
   if (window.KFR_PHONE && g.shareLite && g.shareLite.state === 'ready') { const u = fileUrl(teamPath(g.shareLite.rel)); if (u) return { url: u, where: 'team' }; }
   const rel = gameRel(g);
+  // オフライン: チームのフォルダの映像は、中身がこのMacにあるときだけ
+  if (S.offline && !(S.sync[rel] || {}).local) return { url: '', where: '' };
   if (rel && S.present[rel] !== false) return { url: fileUrl(teamPath(rel)), where: 'team' };
   return { url: '', where: '' };
 }
@@ -532,6 +534,7 @@ function syncLabel(g) {
   if (v.state === 'copying') return { cls: 'warn', text: 'チームのフォルダに準備中' };
   if (v.state === 'failed') return { cls: 'err', text: 'エラー' };
   const st = S.sync[v.rel];
+  if (S.offline) return gameSource(g).url ? { cls: 'ok', text: 'オフラインで使えます' } : { cls: 'warn', text: 'オフラインでは使えません' };
   if (!v.rel || !st) return { cls: 'sub', text: '確認中…' };
   if (!st.exists) return { cls: 'warn', text: 'このMacに未着（同期待ち）' };
   if (g.uploadedBy === S.me && !st.uploaded) return { cls: 'warn', text: 'Google ドライブへアップロード中' };
@@ -918,14 +921,29 @@ function keyName(e) {
 /* ------------------------------------------------------------------ 記録の状態（画面の上の帯）
  * 保存できない・自分の記録を控えから戻した・他の人の記録が消えた/壊れた・時計のずれ を知らせる（lib/team.js health）
  */
-function setHealth(h) { S.health = h; renderHealth(); }
+function setHealth(h) {
+  const was = S.offline, first = !S.health;
+  S.health = h;
+  S.offline = !!(h && h.offline);
+  renderHealth();
+  if (first || was === S.offline) return;
+  if (!S.offline) toast('インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
+  changed('offline');
+}
+/** オフラインのためにできない操作なら、知らせて true（映像の追加・削除・選手に送る など） */
+function offlineStop(what) {
+  if (!S.health || !S.health.cutOff) return false;
+  toast(`オフラインの間は、${what}できません。インターネットにつながってから、もう一度試してください`, 'err', 6000);
+  return true;
+}
 function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || e || '名前の分からない人')}さん`; }
 function healthItems() {
   const h = S.health; if (!h) return [];
   const here = window.KFR_WEB ? 'この端末' : 'このMac'; // Web 版（iPad）では「この端末」
   const out = [];
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
-  if (h.saveError) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
+  if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>タグ・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
+  if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
   const n = h.mineNote;
   if (n) {
     const msg = n.kind === 'newer-local' ? `前回チームのフォルダに保存できなかった変更を、${here}の控えから保存しました。`
@@ -1073,4 +1091,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.2.2-web-20261218-1555 */
+/* kfr-build:2.3.0-web-20261219-1025 */

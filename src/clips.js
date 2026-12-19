@@ -335,6 +335,7 @@ S.views.clips = (() => {
 
   /** 短い動画を「クリップ」としてそのままアップロード */
   async function uploadClips() {
+    if (offlineStop('クリップのアップロードは')) return;
     let files;
     try { files = await api.pickVideos(); } catch (e) { return toast('ファイルを選ぶ画面を開けませんでした: ' + e.message, 'err', 6000); }
     if (!files || !files.length) return;
@@ -371,6 +372,7 @@ S.views.clips = (() => {
 
   /** アップロードしたクリップを消したら、入れ物（映像ファイル）も片付ける */
   function cleanupSingles(gameIds) {
+    if (S.health && S.health.cutOff) return; // オフライン: 映像ファイルを消せないので、入れ物は残す（一覧には出ない）
     for (const gid of new Set(gameIds)) {
       const g = game(gid);
       if (!isSingle(g) || S.db.clips.some((c) => c.gameId === gid)) continue;
@@ -558,4 +560,4 @@ S.views.clips = (() => {
   return { show: render, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.2.2-web-20261218-1555 */
+/* kfr-build:2.3.0-web-20261219-1025 */

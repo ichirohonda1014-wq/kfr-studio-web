@@ -356,6 +356,7 @@ function playErrorHtml(g) {
   if (!g) return '映像を読み込めません。';
   const v = g.video || {};
   const src = gameSource(g);
+  if (!src.url && S.offline) return `<b>オフラインでは、この映像を再生できません</b><br>${esc(g.title)}<br><small>このMacに保存していない試合です。インターネットにつながっているときに、「試合映像」の「編集 ▾」→「このMacに保存」をしておくと、オフラインでも使えます。</small>`;
   if (!src.url) {
     if (v.state === 'copying') return `<b>まだ再生できません</b><br>${esc(g.title)}<br><small>追加した人のPCで、チームのフォルダに準備しています（「試合映像」タブで確認できます）。</small>`;
     if (v.state === 'ready') return `<b>まだこのPCに届いていません</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。</small>`;
@@ -367,4 +368,4 @@ function playErrorHtml(g) {
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.2.2-web-20261218-1555 */
+/* kfr-build:2.3.0-web-20261219-1025 */
