@@ -679,6 +679,23 @@ async function confirmBox(title, body, okLabel = '削除する', kind = 'danger'
   return r.act === 'ok';
 }
 
+/**
+ * 削除した試合・クリップの映像ファイルを、チームのフォルダから片付ける（Google ドライブのゴミ箱へ）。
+ * 移せなかったときは、閉じるまで消えない画面で知らせる。移せたら true
+ */
+async function removeTeamFiles(rels) {
+  // 残ったファイル名: Mac 版は返り値で、ウェブ版はエラーで届く（Mac 版のエラーは、画面に届くまでに名前が落ちる）
+  let failed;
+  try { failed = ((await api.teamRemove(rels)) || {}).failed || []; } catch (e) { failed = e.failed || rels; }
+  if (!failed.length) return true;
+  const names = failed.map((r) => `<li>${esc(r)}</li>`).join('');
+  await modal('映像ファイルが残っています', `<p>画面からは削除しましたが、次のファイルを Google ドライブのゴミ箱に移せませんでした。</p>
+    <ul class="small">${names}</ul>
+    <p class="muted small">チームのフォルダで消す権限がないか、インターネットや Google ドライブがうまく動いていない可能性があります。管理者に、Google ドライブでこのファイルをゴミ箱に移すよう伝えてください。</p>`,
+    [['ok', '閉じる', '']], { width: 520 });
+  return false;
+}
+
 async function promptBox(title, labelText, value = '') {
   const r = await modal(title, `<label class="fld"><span>${esc(labelText)}</span><input type="text" name="v" value="${esc(value)}"></label>`);
   return r.act === 'ok' ? String(r.vals.v || '').trim() : null;
@@ -1091,4 +1108,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.3.0-web-20261219-1025 */
+/* kfr-build:2.4.1-web-20261221-2342 */

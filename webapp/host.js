@@ -335,6 +335,37 @@
     return map;
   }
 
+  /**
+   * チームのフォルダの映像・画像を Google ドライブのゴミ箱に移す（完全には消さない。30日間は戻せる）。
+   * 記録のフォルダ（データ）には触らない。移せなかったファイルがあれば、残りを移してからエラーで知らせる
+   */
+  async function teamRemove(rels) {
+    const want = (rels || []).filter((r) => ['games', 'singles', 'thumbs'].some((k) => r.startsWith(`${DIRS[k]}/`)));
+    if (want.some((r) => !H.rel2id[r])) await scanMedia().catch(() => {}); // 他の人が追加したばかりのファイルは、一覧を取り直して探す
+    const failed = [];
+    for (const rel of want) {
+      try {
+        const id = H.rel2id[rel];
+        if (!id) { await checkGone(rel); continue; }
+        await req('PATCH', `/drive/v3/files/${id}`, { params: { ...common, fields: 'id' }, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+        delete H.rel2id[rel];
+      } catch (e) {
+        if (e.status === 404) { delete H.rel2id[rel]; continue; } // もうない
+        console.warn('trash', rel, e.message, e.detail || '');
+        failed.push(rel);
+      }
+    }
+    if (failed.length) throw Object.assign(new Error('Google ドライブのゴミ箱に移せませんでした'), { failed });
+    return true;
+  }
+  /** 一覧にないファイル: 本当にないのかを確かめる（一覧が取れないときは、なかったことにしない） */
+  async function checkGone(rel) {
+    const key = ['games', 'singles', 'thumbs'].find((k) => rel.startsWith(`${DIRS[k]}/`));
+    if (!H.dirIds[key]) return;
+    const hit = (await children(H.dirIds[key])).find((f) => `${DIRS[key]}/${f.name}` === rel);
+    if (hit) { H.rel2id[rel] = hit.id; throw new Error('一覧の取り直しに失敗しました'); }
+  }
+
   /*
    * フォルダの一覧の先読み（v2.1）: 前に開いたときのフォルダの番号を覚えておき、開くときに全部いっぺんに聞く。
    * 番号はいつも今の一覧で確かめてから使うので、フォルダが作り直されていても間違ったものは読まない。
@@ -816,7 +847,7 @@
     teamExists: async (rels) => Object.fromEntries(rels.map((r) => [r, !!H.rel2id[r]])),
     teamSyncState: async (rels) => Object.fromEntries(rels.map((r) => [r, H.rel2id[r] ? { exists: true, local: false, cachedPct: 0, uploaded: true } : { exists: false }])),
     teamStatus: async () => ({}),
-    teamRemove: notWeb, teamCreate: notWeb, teamPick: notWeb,
+    teamRemove, teamCreate: notWeb, teamPick: notWeb,
 
     clipThumb: async ({ gameId }) => {
       const g = ((typeof S !== 'undefined' && S.db && S.db.games) || []).find((x) => x.id === gameId); // S は window には付かない（v2.1 まで、いつも「なし」になっていた）
@@ -900,4 +931,4 @@
   };
 })();
 
-/* kfr-build:2.3.0-web-20261219-1025 */
+/* kfr-build:2.4.1-web-20261221-2342 */

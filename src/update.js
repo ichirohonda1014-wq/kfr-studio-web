@@ -2,11 +2,13 @@
 /* アプリの更新: バナーと設定タブの「アプリの更新」欄。自動更新はしない（押したときだけ更新する） */
 
 S.update = {
-  state: 'unknown',   // unknown / checking / uptodate / available / tooOld / downloading / installing / error
+  state: 'unknown',   // unknown / checking / uptodate / available / tooOld / macTooOld / downloading / installing / error
   current: '',
   latest: '',
   notes: '',
   manifest: null,
+  macOS: '',          // この Mac の macOS と、新しい版に必要な macOS（macTooOld のとき）
+  minMacOS: '',
   checkedAt: '',
   ratio: null,        // ダウンロードの進み具合（0〜1）
   received: 0,
@@ -26,6 +28,15 @@ function updateState(patch) {
  */
 function updateBannerHTML() {
   const u = S.update;
+  if (u.state === 'macTooOld' && u.hiddenNow !== u.latest) {
+    return `<div class="upd-banner slim">
+    <span class="upd-dot"></span>
+    <b>新しいバージョン v${esc(u.latest)} には macOS ${esc(u.minMacOS)} 以上が必要です</b><span class="muted small">このMac: macOS ${esc(u.macOS)}</span>
+    <button class="link small" data-upd="mac">更新のしかた</button>
+    <div class="hspacer"></div>
+    <button class="x" data-upd="hide" title="閉じる（アプリを開き直すとまた出ます）">×</button>
+  </div>`;
+  }
   if (u.state !== 'available' && u.state !== 'downloading' && u.state !== 'installing') return '';
   if (u.state === 'available' && u.hiddenNow === u.latest) return '';
   const busy = u.state === 'downloading' || u.state === 'installing';
@@ -69,6 +80,7 @@ function updateStatusText() {
     case 'uptodate': return `最新の状態です${u.checkedAt ? `（確認: ${new Date(u.checkedAt).toLocaleString('ja-JP')}）` : ''}`;
     case 'available': return `新しいバージョン v${u.latest} があります${u.checkedAt ? `（確認: ${new Date(u.checkedAt).toLocaleString('ja-JP')}）` : ''}`;
     case 'tooOld': return `このバージョン（v${u.current}）からは直接更新できません。管理者に連絡してください。`;
+    case 'macTooOld': return `新しいバージョン v${u.latest} には macOS ${u.minMacOS} 以上が必要です（このMacは macOS ${u.macOS}）。今のバージョンはこのまま使えます。`;
     case 'downloading': return updateProgressText();
     case 'installing': return 'アプリを終了して更新します…終わったら自動で開き直します。';
     case 'error': return u.error || '更新の確認に失敗しました';
@@ -84,7 +96,16 @@ function updateStateHTML() {
       ${(u.state === 'downloading' || u.state === 'installing') ? `<div class="upd-bar"><div class="job-bar"><i id="updSetBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updSetBarText" class="small">${esc(updateProgressText())}</span></div>` : ''}`;
   }
   if (u.state === 'tooOld') return `<p class="small" style="margin:4px 0 0">このバージョンからは直接更新できません。</p>${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}`;
+  if (u.state === 'macTooOld') return `<p class="small" style="margin:4px 0 0"><b>v${esc(u.latest)}</b> を入れるには、先に macOS を新しくしてください。<button class="link small" data-upd="mac">更新のしかた</button></p>${u.notes ? `<div class="upd-notes">${esc(u.notes)}</div>` : ''}`;
   return '';
+}
+
+/** macOS が古くて新しい版を入れられないときの説明 */
+function showMacUpdateHelp() {
+  const u = S.update;
+  modal('先に macOS を新しくしてください', `<p>Keio Film Studio v${esc(u.latest)} には <b>macOS ${esc(u.minMacOS)} 以上</b>が必要です。このMacは macOS ${esc(u.macOS)} です。</p>
+    <ol><li>画面の左上のりんごのマーク →「このMacについて」を開く</li><li>「ソフトウェアアップデート」を押して、macOS を新しくする（1時間ほどかかることがあります）</li><li>終わったらこのアプリを開き、上のお知らせの「アップデートする」を押す</li></ol>
+    <p class="muted small">macOS を新しくするまで、今のバージョンはこのまま使えます。試合やクリップのデータは消えません。</p>`, [['ok', '閉じる', 'sec']], { width: 520 });
 }
 
 /** 設定タブに置く「アプリの更新」欄（settings.js の render() が使う） */
@@ -108,11 +129,13 @@ function applyUpdateCheck(r) {
   if (!r) return false;
   if (r.skipped && !r.manifest) return false; // 前回の確認から24時間以内で、前回の結果が残っていない
   updateState({
-    state: r.tooOld ? 'tooOld' : r.available ? 'available' : 'uptodate',
+    state: r.tooOld ? 'tooOld' : r.macTooOld ? 'macTooOld' : r.available ? 'available' : 'uptodate',
     current: r.current || S.update.current,
     latest: r.latest || '',
     notes: r.notes || '',
     manifest: r.manifest || null,
+    macOS: r.macOS || '',
+    minMacOS: r.minMacOS || '',
     checkedAt: r.checkedAt || S.update.checkedAt,
     error: '',
   });
@@ -129,7 +152,8 @@ async function checkUpdateNow(force, quiet = false) {
     if (!applyUpdateCheck(r)) updateState({ state: before === 'checking' ? 'unknown' : before });
     else if (quiet) { /* 自動の確認: 新しい版があれば上の帯が出る。それ以外は何も出さない */ }
     else if (r && r.available && !r.dismissed) toast(`新しいバージョン v${r.latest} があります`);
-    else if (r && !r.skipped && !r.available && !r.tooOld) toast('アプリは最新の状態です');
+    else if (r && !r.skipped && !r.available && !r.tooOld && !r.macTooOld) toast('アプリは最新の状態です');
+    else if (r && r.macTooOld) toast(`v${r.latest} には macOS ${r.minMacOS} 以上が必要です`, 'err', 6000);
     else if (r && r.tooOld) toast('このバージョンからは直接更新できません', 'err', 6000);
   } catch (e) {
     if (quiet) updateState({ state: before === 'checking' ? 'unknown' : before });
@@ -174,6 +198,8 @@ function onUpdateEvent(p) {
     updateState({ state: 'available', current: p.current, latest: p.latest, notes: p.notes || '', manifest: p.manifest || null, error: '' });
   } else if (p.type === 'tooOld') {
     updateState({ state: 'tooOld', current: p.current, latest: p.latest, notes: p.notes || '', manifest: p.manifest || null, error: '' });
+  } else if (p.type === 'macTooOld') {
+    updateState({ state: 'macTooOld', current: p.current, latest: p.latest, notes: p.notes || '', manifest: p.manifest || null, macOS: p.macOS || '', minMacOS: p.minMacOS || '', error: '' });
   } else if (p.type === 'progress') {
     updateState({ state: 'downloading', ratio: p.ratio, received: p.received || 0, total: p.total || null });
     const f2 = $('#updSetBarFill'); if (f2) f2.style.width = `${Math.round((p.ratio || 0) * 100)}%`;
@@ -199,15 +225,16 @@ function initUpdateUI() {
     if (a === 'install') installUpdateNow();
     if (a === 'dismiss') dismissUpdateNow();
     if (a === 'hide') updateState({ hiddenNow: S.update.latest });
+    if (a === 'mac') showMacUpdateHelp();
     if (a === 'notes') modal(`v${S.update.latest} の変更点`, `<div class="upd-notes" style="max-height:50vh">${esc(S.update.notes || '')}</div>`, [['ok', '閉じる', 'sec']], { width: 560 });
   });
   // 新しい版が出たら気づけるように、インターネットにつながったときと、1時間ごとに確かめる
   const recheck = () => {
-    if (!navigator.onLine || ['checking', 'available', 'downloading', 'installing'].includes(S.update.state)) return;
+    if (!navigator.onLine || ['checking', 'available', 'macTooOld', 'downloading', 'installing'].includes(S.update.state)) return;
     checkUpdateNow(true, true);
   };
   window.addEventListener('online', () => setTimeout(recheck, 3000));
   setInterval(recheck, 60 * 60 * 1000);
 }
 
-/* kfr-build:2.3.0-web-20261219-1025 */
+/* kfr-build:2.4.1-web-20261221-2342 */

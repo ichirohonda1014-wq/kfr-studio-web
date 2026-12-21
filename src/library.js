@@ -440,10 +440,10 @@ S.views.library = (() => {
       else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `このMacに保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
     }
     items.push({ sep: true });
-    if (v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
+    if (!window.KFR_WEB && v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
     if (L.fileOk) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
-    items.push({ label: L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
+    if (!window.KFR_WEB) items.push({ label: L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' }); // ウェブ版には「この端末の元ファイル」はない
     if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
@@ -459,8 +459,8 @@ S.views.library = (() => {
       const r = await modal(`同期状態: ${g.title}`, `
         <p><b>このMac:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
         <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(m.email)}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : 'warn'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
-        <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
-      [['close', '閉じる', 'sec'], ['reveal', 'Finder で表示', '']], { width: 560 });
+        <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
+      [['close', '閉じる', 'sec'], ...(window.KFR_WEB ? [] : [['reveal', 'Finder で表示', '']])], { width: 560 });
       if (r.act === 'reveal') api.reveal(teamPath(v.rel));
     }
     if (a === 'reveal') api.reveal(L.file);
@@ -477,11 +477,11 @@ S.views.library = (() => {
       const ok = await confirmBox(`「${g.title}」をチームから削除しますか？`,
         `チームのフォルダの映像と、この試合のクリップ ${n}本 が全員から削除されます（プレイリストからも外れます）。映像ファイルは Google ドライブのゴミ箱に入り、30日間は戻せます。各自のPCにある元ファイルは削除しません。`, '削除する');
       if (!ok) return;
-      await api.teamRemove([v.rel, g.thumbRel].filter(Boolean)).catch(() => {});
+      const moved = removeTeamFiles([v.rel, g.thumbRel].filter(Boolean));
       del('games', [g.id]);
       setLocal(g.id, null);
-      api.dropLocal(g.id, 'all').catch(() => {});
-      toast('削除しました');
+      if (!window.KFR_WEB) api.dropLocal(g.id, 'all').catch(() => {});
+      if (await moved) toast('削除しました');
     }
   }
 
@@ -529,4 +529,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent };
 })();
 
-/* kfr-build:2.3.0-web-20261219-1025 */
+/* kfr-build:2.4.1-web-20261221-2342 */

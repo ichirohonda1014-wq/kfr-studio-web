@@ -373,12 +373,14 @@ S.views.clips = (() => {
   /** アップロードしたクリップを消したら、入れ物（映像ファイル）も片付ける */
   function cleanupSingles(gameIds) {
     if (S.health && S.health.cutOff) return; // オフライン: 映像ファイルを消せないので、入れ物は残す（一覧には出ない）
+    const rels = [];
     for (const gid of new Set(gameIds)) {
       const g = game(gid);
       if (!isSingle(g) || S.db.clips.some((c) => c.gameId === gid)) continue;
-      api.teamRemove([(g.video || {}).rel, g.thumbRel].filter(Boolean)).catch(() => {});
+      rels.push(...[(g.video || {}).rel, g.thumbRel].filter(Boolean));
       del('games', [gid]);
     }
+    if (rels.length) removeTeamFiles(rels); // まとめて1回。移せなかったら知らせる
   }
 
   // ---------------------------------------------------------------- プレビュー再生
@@ -560,4 +562,4 @@ S.views.clips = (() => {
   return { show: render, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.3.0-web-20261219-1025 */
+/* kfr-build:2.4.1-web-20261221-2342 */
