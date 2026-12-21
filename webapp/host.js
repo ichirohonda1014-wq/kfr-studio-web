@@ -231,7 +231,7 @@
       const r = await req('GET', '/drive/v3/files', { params: {
         ...common, includeItemsFromAllDrives: 'true', pageSize: '1000',
         q: `'${folderId}' in parents and trashed = false`,
-        fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, md5Checksum)',
+        fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, md5Checksum, shortcutDetails)',
         ...(pageToken ? { pageToken } : {}),
       } });
       out.push(...r.files); pageToken = r.nextPageToken || '';
@@ -385,6 +385,27 @@
     return p ? p.catch(() => children(id)) : children(id);
   }
 
+  /*
+   * 同じ名前の記録ファイルは、本体をショートカット（近道）より優先して選ぶ。
+   * 近道は中身を読めない（fileNotDownloadable）。自分の記録が近道だけのときは、近道の先を読み（書き換えない）、
+   * チームのフォルダに本体を新しく作る（共有ドライブへ移したとき、別の人が持ち主のファイルは近道になる）
+   */
+  const SHORTCUT = 'application/vnd.google-apps.shortcut';
+  const isShortcut = (f) => f.mimeType === SHORTCUT;
+  const better = (f, cur) => !cur || (isShortcut(f) !== isShortcut(cur) ? isShortcut(cur) : String(f.modifiedTime) > String(cur.modifiedTime));
+  const pickByName = (list) => { const m = {}; for (const f of list) if (better(f, m[f.name])) m[f.name] = f; return m; };
+  /** 自分の記録の近道の先。先がもうなければ null。ほかの理由で確かめられなければエラー（開かない） */
+  async function shortcutTarget(f) {
+    const id = (f.shortcutDetails || {}).targetId;
+    if (!id) return null;
+    try {
+      const t = await req('GET', `/drive/v3/files/${id}`, { params: { ...common, fields: 'id, modifiedTime, size, trashed' } });
+      return t.trashed ? null : t;
+    } catch (e) {
+      if (e.status === 404) return null;
+      throw new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`);
+    }
+  }
   async function openTeam(me) {
     const folderId = localStorage.getItem('kfr.folderId') || '';
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
@@ -413,8 +434,7 @@
     const list = (await listOnce(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.'));
     H.team = await teamP;
     // 全員のファイル（同じ名前が複数あれば新しいものを使う）。自分の記録を読む・書くのと同時に読む
-    const byName = {};
-    for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
+    const byName = pickByName(list);
     const files = {};
     const names = Object.keys(byName).filter((n) => n !== H.mineName);
     let done = 0;
@@ -429,10 +449,13 @@
       };
       await Promise.all(Array.from({ length: 8 }, one));
     })();
-    const mineF = newest(list.filter((f) => f.name === H.mineName));
+    let mineF = byName[H.mineName];
+    const viaShortcut = !!mineF && isShortcut(mineF);
+    if (viaShortcut) mineF = await shortcutTarget(mineF);
+    H.mineId = ''; // 近道の先には書かない（下で、チームのフォルダに本体を新しく作る）
     let mine = null, note = null;
     if (mineF) {
-      H.mineId = mineF.id;
+      if (!viaShortcut) H.mineId = mineF.id;
       let text;
       try { text = await readText(mineF.id); } catch (e) {
         throw new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`);
@@ -477,8 +500,7 @@
     polling = true;
     try {
       const list = (await children(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.') && f.name !== H.mineName);
-      const byName = {};
-      for (const f of list) if (!byName[f.name] || String(f.modifiedTime) > String(byName[f.name].modifiedTime)) byName[f.name] = f;
+      const byName = pickByName(list);
       for (const [n, f] of Object.entries(byName)) {
         if (H.seen[n] === stamp(f)) continue;
         try { const d = await readCached(f, null); H.seen[n] = stamp(f); emit('team:changed', { file: n, data: d }); } catch (_) {}
@@ -931,4 +953,4 @@
   };
 })();
 
-/* kfr-build:2.4.1-web-20261221-2342 */
+/* kfr-build:2.4.2-web-20261221-2352 */
