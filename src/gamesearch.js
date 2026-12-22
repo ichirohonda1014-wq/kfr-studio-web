@@ -1,0 +1,56 @@
+'use strict';
+/*
+ * 試合映像の一覧の、キーワード検索と並べ替え（画面に関係しない部分。src/library.js とテストで共有）
+ */
+(function (root) {
+  /** 全角・半角、大文字・小文字、ひらがな・カタカナの違いをなくす */
+  const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  const words = (q) => norm(q).split(/\s+/).filter(Boolean);
+  /** 日付は「2026-12-22」「2026/12/22」「12/22」「12月22日」のどれでも探せるように */
+  function dateWords(date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+    if (!m) return [String(date || '')];
+    return [date, `${m[1]}/${m[2]}/${m[3]}`, `${+m[1]}/${+m[2]}/${+m[3]}`, `${+m[1]}年${+m[2]}月${+m[3]}日`];
+  }
+  /** この試合に、入れた言葉がすべて入っているか。extra は画面側で足す言葉（モード・チーム・追加した人の名前など） */
+  function matches(g, q, extra = []) {
+    const ws = words(q);
+    if (!ws.length) return true;
+    const hay = norm([g.title, g.opponent, g.series, g.memo, ...dateWords(g.date), ...(g.parts || []).map((p) => p && p.name), ...extra].filter(Boolean).join('\n'));
+    return ws.every((w) => hay.includes(w));
+  }
+
+  const str = (a, b) => String(a || '').localeCompare(String(b || ''), 'ja', { numeric: true });
+  /** 今の映像の大きさ（トリミングした部分を削除した後は、小さくなった大きさ） */
+  const sizeOf = (g) => { const v = g.video || {}; return (Array.isArray(v.removed) && v.removed.length && v.size) || g.originalSize || v.size || 0; };
+  // 列の見出しを押したときは [最初の向き, 反対の向き] を行き来する
+  const SORTS = [
+    ['date-desc', '日付（新しい順）'], ['date-asc', '日付（古い順）'],
+    ['title', '名前（あいうえお順）'], ['title-desc', '名前（逆の順）'],
+    ['added-desc', '追加した順（新しい順）'], ['added-asc', '追加した順（古い順）'],
+    ['clips-desc', 'クリップの多い順'], ['clips-asc', 'クリップの少ない順'],
+    ['dur-desc', '長い順'], ['dur-asc', '短い順'],
+    ['size-desc', 'サイズの大きい順'], ['size-asc', 'サイズの小さい順'],
+  ];
+  const HEADS = { title: ['title', 'title-desc'], date: ['date-desc', 'date-asc'], dur: ['dur-desc', 'dur-asc'], size: ['size-desc', 'size-asc'], clips: ['clips-desc', 'clips-asc'] };
+  const nextSort = (col, cur) => (HEADS[col] ? (cur === HEADS[col][0] ? HEADS[col][1] : HEADS[col][0]) : cur);
+  function sort(games, key, counts = {}) {
+    const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0);
+    const num = (f) => (a, b) => f(b) - f(a) || 0;
+    const added = num((g) => g.createdAt || 0), clips = num((g) => counts[g.id] || 0), dur = num((g) => g.duration || 0), size = num(sizeOf);
+    const flip = (f) => (a, b) => -f(a, b);
+    const then = (f) => (a, b) => f(a, b) || byDate(a, b);
+    const title = (a, b) => str(a.title, b.title);
+    const cmp = {
+      'date-desc': byDate, 'date-asc': flip(byDate), title: then(title), 'title-desc': then(flip(title)), 'added-desc': added, 'added-asc': flip(added),
+      'clips-desc': then(clips), 'clips-asc': then(flip(clips)), 'dur-desc': then(dur), 'dur-asc': then(flip(dur)), 'size-desc': then(size), 'size-asc': then(flip(size)),
+    }[key] || byDate;
+    return [...games].sort(cmp);
+  }
+
+  const KFRGameSearch = { norm, matches, SORTS, HEADS, nextSort, sort, sizeOf };
+  if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
+  else root.KFRGameSearch = KFRGameSearch;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+/* kfr-build:2.5.0-web-20261222-1154 */

@@ -84,7 +84,7 @@ S.views.analyze = (() => {
       <div class="empty big hidden" id="anEmpty"><h3>分析する試合を選んでください</h3><p>「試合映像」タブで試合を追加し、「分析する」を押してください。</p><button class="btn" data-goto="library">試合映像へ</button></div>`;
 
     A.player = new Player($('#anVideo'), {
-      getCuts: () => (A.showCuts ? null : gameCuts(curGame())),
+      getCuts: () => skipCuts(curGame(), A.showCuts),
       onError: (g) => { const m = $('#anMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); },
     });
     const v = $('#anVideo');
@@ -1256,4 +1256,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

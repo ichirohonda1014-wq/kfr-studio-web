@@ -83,8 +83,11 @@
     return { roles, admins, owner };
   }
 
-  /** 全員の記録を合成する。me = 画面を見ている人のメールアドレス（「自分だけ」の判定に使う） */
-  function mergeTeam(team, files, me) {
+  /**
+   * 全員の記録を合成する。me = 画面を見ている人のメールアドレス（「自分だけ」の判定に使う）
+   * withPrivate: 他の人の「自分だけ」も含める（トリミングした部分を映像から消すとき、そこにクリップがないかを確かめるためだけ。画面には出さない）
+   */
+  function mergeTeam(team, files, me, { withPrivate = false } = {}) {
     const rejected = [];
     const reject = (file, a, key, field, reason, t) => { if (rejected.length < MAX_REJECTED) rejected.push({ file, email: a, key, field, reason, t }); };
     files = trustedFiles(files, rejected);
@@ -155,7 +158,7 @@
         const creator = o.createdBy || '';
         const vis = creator && r.__vis && r.__vis[creator];
         o.visibility = vis ? vis[0] : 'all';
-        if (o.visibility === 'private' && creator !== me) continue; // 「自分だけ」は作った人の画面にだけ出す
+        if (o.visibility === 'private' && creator !== me && !withPrivate) continue; // 「自分だけ」は作った人の画面にだけ出す
       }
       db[coll].push(o);
     }
@@ -203,4 +206,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

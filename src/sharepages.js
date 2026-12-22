@@ -566,7 +566,20 @@ S.views.share = (() => {
   });
   onChange((w) => { if (['sharePages', 'shares', 'shareConfig', 'clips', 'games', 'playlists', 'role'].includes(w)) render(); });
 
-  return { show: render, hide() {} };
+  /**
+   * 試合映像のファイルが変わったとき（トリミングした部分の削除）: その試合の映像を使っている公開中の選手ページを公開し直す。
+   * 選手ページは映像を番号で覚えているので、前のファイルをゴミ箱に移す前に行う。全部できたら true（届き待ちが残れば false）
+   */
+  async function republishGame(gid, oldRel) {
+    const g = game(gid); if (!g) return true;
+    const uses = (page) => SH.payloadRels(payloadOf(page.id)).includes(gameRel(g));
+    for (const page of pages().filter((p) => p.fileId && uses(p))) {
+      if (!(await publish(page.id, { quiet: true })) || waiting(page.id)) { console.warn('republish', page.id, oldRel); return false; }
+    }
+    return true;
+  }
+
+  return { show: render, hide() {}, republishGame };
 })();
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

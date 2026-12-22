@@ -42,7 +42,7 @@ const DEFAULTS = (() => {
 /** コード・ラベルがまだ1つもなければ初期値を登録（コーチ・管理者のみ） */
 function seedDefaultsIfEmpty() {
   if (!isCoach()) return;
-  if (S.offline) return; // オフラインでは全員の記録がそろっていないことがある。「まだない」と思って足さない
+  if (S.offline || (S.health && S.health.cutOff)) return; // オフラインでは全員の記録がそろっていないことがある。「まだない」と思って足さない
   // 最初のコードリスト「基本」（以前からあるコードはここに入る）
   if (!S.db.codeLists.length) put('codeLists', { id: DEFAULT_LIST, name: '基本', order: 0 }, { silent: true });
   if (!S.db.labelSets.length) put('labelSets', { id: DEFAULT_LSET, name: '基本', order: 0 }, { silent: true });
@@ -56,4 +56,4 @@ function seedDefaultsIfEmpty() {
   changed('codes');
 }
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

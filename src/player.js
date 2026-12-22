@@ -177,6 +177,8 @@ class Player {
     if (this.gameId !== gameId || this.v.getAttribute('src') !== url) {
       this.gameId = gameId;
       this.v.src = url;
+      // 目次を読む前に行き先を伝えておく（最初の場面を読んでから移動すると、読み込みが2回になって遅い）
+      if (t > 0) { try { this.v.currentTime = t; } catch (_) {} }
       const ok = await new Promise((res) => {
         const done = (v) => { this.v.removeEventListener('loadedmetadata', y); this.v.removeEventListener('error', n); res(v); };
         const y = () => done(true), n = () => done(false);
@@ -193,11 +195,12 @@ class Player {
   seek(t) {
     return new Promise((res) => {
       const target = clamp(t, 0, this.duration || t);
-      if (Math.abs(this.v.currentTime - target) < 0.001) return res();
+      const there = Math.abs(this.v.currentTime - target) < 0.001;
+      if (there && !this.v.seeking) return res();
       const done = () => { this.v.removeEventListener('seeked', done); clearTimeout(to); res(); };
       const to = setTimeout(done, 4000);
       this.v.addEventListener('seeked', done);
-      this.v.currentTime = target;
+      if (!there) this.v.currentTime = target; // もう向かっているなら、着くのを待つだけ
     });
   }
 
@@ -368,4 +371,4 @@ function playErrorHtml(g) {
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

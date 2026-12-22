@@ -139,7 +139,6 @@ S.views.clips = (() => {
     const g = game(c.gameId) || {};
     const playing = C.queue[C.qi] === c.id;
     return `<div class="ccard lrow${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
-      <div class="cthumb"><img data-clipthumb="${c.id}" alt=""></div>
       <i class="dot" style="background:${esc(clipColor(c))}"></i>
       <div class="ct2"><b>${lockIcon(c)}${esc(clipTitle(c))}</b>${isSingle(g) ? '' : `<small>${esc(gameLabel(g))}</small>`}</div>
       ${shownCols.map((col) => col.cell(c)).join('')}
@@ -156,12 +155,12 @@ S.views.clips = (() => {
     const grid = $('#clGrid');
     const st = grid.scrollTop;
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
-    shownCols = COLS.filter((col) => L.some(col.has));
-    grid.style.setProperty('--clcols', `88px 10px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
-    grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + L.map(row).join('')) :
+    const narrow = window.KFR_WEB && innerWidth <= 1400; // iPad は幅がせまいので、列を減らす
+    shownCols = COLS.filter((col) => !(narrow && ['team', 'len', 'note'].includes(col.k)) && L.some(col.has));
+    grid.style.setProperty('--clcols', `14px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
+    grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + L.map(row).join('')) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブで試合を再生しながらコードボタンを押すと、クリップが作られます。'}</p></div>`;
     grid.scrollTop = st;
-    observeThumbs(grid);
     $('#clSort').value = C.sort;
   }
 
@@ -562,4 +561,4 @@ S.views.clips = (() => {
   return { show: render, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

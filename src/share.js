@@ -19,6 +19,7 @@
 
   // 止める印（src/marks.js）。Mac のメインの処理・テストは require、画面は先に読み込んだもの
   const KM = (typeof module === 'object' && module.exports) ? require('./marks.js') : root.KFRMarks;
+  const KT = (typeof module === 'object' && module.exports) ? require('./trimplan.js') : root.KFRTrim;
   const byId = (list) => new Map((list || []).map((o) => [o.id, o]));
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const readyRel = (v) => (v && v.state === 'ready' && v.rel ? v.rel : '');
@@ -28,6 +29,13 @@
     if (!g) return '';
     if (useLite) { const l = readyRel(g.shareLite); if (l) return l; }
     return readyRel(g.video);
+  }
+
+  /** 試合まるごとで飛ばす部分: トリミングと、映像のファイルから消してある部分 */
+  function skipOf(g) {
+    const ok = (l) => (Array.isArray(l) ? l : []).filter((c) => c && c.e > c.s).map((c) => ({ s: +c.s, e: +c.e }));
+    const gone = ok(g.video && g.video.removed);
+    return gone.length && KT ? KT.union(ok(g.cuts), gone) : ok(g.cuts);
   }
 
   /** 切り出したクリップのファイル名。同じクリップ・同じ範囲なら、別のまとめでも同じファイルを使い回す */
@@ -51,7 +59,7 @@
         const dur = num(g.duration, 0);
         out.push({
           key, kind: 'game', title: it.title || g.title || '試合', note: it.note || '', rel, s: 0, e: dur || null,
-          skip: (Array.isArray(g.cuts) ? g.cuts : []).filter((c) => c && c.e > c.s).map((c) => ({ s: +c.s, e: +c.e })),
+          skip: skipOf(g),
           ...(rel ? {} : { problem: 'video' }),
         });
         return;
@@ -313,4 +321,4 @@
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

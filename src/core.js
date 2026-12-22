@@ -45,7 +45,12 @@ const get = (coll, id) => (S.db[coll] || []).find((x) => x.id === id);
 const sorted = (coll) => [...S.db[coll]].sort(byOrder);
 const game = (id) => get('games', id);
 /** 試合映像の「トリミング」（管理者が決める。再生で飛ばす）[{ s, e }] */
-const gameCuts = (g) => (g && Array.isArray(g.cuts) ? g.cuts.filter((c) => c && c.e > c.s) : []);
+const okCuts = (list) => (Array.isArray(list) ? list.filter((c) => c && c.e > c.s) : []);
+/** 映像のファイルからもう消してある部分（中身がないので、いつも飛ばす。トリミングを取り消しても戻らない） */
+const gameRemoved = (g) => okCuts(g && g.video && g.video.removed);
+const gameCuts = (g) => { const r = gameRemoved(g); return r.length ? KFRTrim.union(okCuts(g.cuts), r) : okCuts(g && g.cuts); };
+/** 再生で飛ばす部分。「トリミングした部分も表示する」のときも、消してある部分は飛ばす */
+const skipCuts = (g, showAll) => (showAll ? gameRemoved(g) : gameCuts(g));
 /** クリップだけをアップロードしたときの入れ物（試合映像の一覧には出さない） */
 const isSingle = (g) => !!g && g.kind === 'single';
 const realGames = () => S.db.games.filter((g) => !isSingle(g));
@@ -940,9 +945,11 @@ function keyName(e) {
  */
 function setHealth(h) {
   const was = S.offline, first = !S.health;
+  const joined = !first && S.health.cutOff && !(h && h.cutOff); // すぐ開いた後、Google ドライブにつなぎ終わった
   S.health = h;
   S.offline = !!(h && h.offline);
   renderHealth();
+  if (!first && was === S.offline && joined) changed('offline'); // 待っていたこと（途中の送り直しなど）を始める
   if (first || was === S.offline) return;
   if (!S.offline) toast('インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
   changed('offline');
@@ -950,6 +957,7 @@ function setHealth(h) {
 /** オフラインのためにできない操作なら、知らせて true（映像の追加・削除・選手に送る など） */
 function offlineStop(what) {
   if (!S.health || !S.health.cutOff) return false;
+  if (!S.offline) { toast('Google ドライブにつないでいるところです。数秒待ってから、もう一度試してください', '', 5000); return true; }
   toast(`オフラインの間は、${what}できません。インターネットにつながってから、もう一度試してください`, 'err', 6000);
   return true;
 }
@@ -1108,4 +1116,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+/* kfr-build:2.5.0-web-20261222-1154 */

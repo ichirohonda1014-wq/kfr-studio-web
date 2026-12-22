@@ -103,8 +103,10 @@ async function openTrimEditor(gid) {
     const out = [];
     for (const c of xs) { const last = out[out.length - 1]; if (last && c.s <= last.e + 0.5) last.e = Math.max(last.e, c.e); else out.push({ ...c }); }
     for (const c of out) { c.s = Math.round(c.s * 10) / 10; c.e = Math.round(c.e * 10) / 10; }
+    // 映像から消してある部分は、取り消しても見られないので、いつもトリミングのまま
     put('games', { id: gid, cuts: out });
   }
+  const goneIn = (c) => KFRTrim.overlaps(gameRemoved(game(gid)), c);
 
   const listHtml = () => {
     const cs = gameCuts(game(gid));
@@ -118,10 +120,11 @@ async function openTrimEditor(gid) {
         <button type="button" class="btn sec sm" data-tr="tail" title="今の位置から映像の最後までをトリミングします">今の位置〜最後</button>
       </div>
       <div class="ph" style="margin:10px 0 4px">トリミング <small>${cs.length ? `${cs.length}か所・計 ${fmtTime(total)}` : 'まだありません'}</small></div>
+      ${!cs.length ? '' : window.KFR_WEB ? '<p class="muted small">トリミングした部分を映像から削除して、ドライブの容量を減らすのは、Mac 版でできます。</p>' : `<div class="cutbtns"><button type="button" class="btn danger sm" data-tr="purge" title="トリミングした部分を、Google ドライブの映像のファイルから消して、小さくします">トリミングした部分を映像から削除…</button></div>`}
       ${cs.length ? `<div class="cutlist">${cs.map((c, i) => `<div class="cutrow">
-        <span class="mono">${fmtTime(c.s)} 〜 ${fmtTime(c.e)}</span><small class="muted">${fmtTime(c.e - c.s)}</small><div class="hspacer"></div>
+        <span class="mono">${fmtTime(c.s)} 〜 ${fmtTime(c.e)}</span><small class="muted">${fmtTime(c.e - c.s)}${goneIn(c) ? ' ・ 映像から削除済み' : ''}</small><div class="hspacer"></div>
         <button type="button" class="btn sec xs" data-tr="check:${i}" title="少し前から再生して、飛ばし方を確かめます">▶ 確かめる</button>
-        <button type="button" class="btn sec xs" data-tr="del:${i}" title="このトリミングを取り消します">✕</button></div>`).join('')}</div>` : ''}
+        ${goneIn(c) ? '' : `<button type="button" class="btn sec xs" data-tr="del:${i}" title="このトリミングを取り消します">✕</button>`}</div>`).join('')}</div>` : ''}
       <label class="ck sm"><input type="checkbox" data-tr-show${st.show ? ' checked' : ''}> トリミングした部分も表示する（この画面だけ）</label>`;
   };
   const barCss = () => { // シークバーの背景に、トリミングした部分を灰色で描く
@@ -132,7 +135,7 @@ async function openTrimEditor(gid) {
   };
 
   await modal(`トリミング: ${g0.title}`, `
-    <p class="muted small" style="margin-top:0">ハーフタイム・タイムアウト・前後の余計な部分など、チームの全員が見るときに表示しない部分（トリミング）を決めます。映像のファイルやクリップはそのままです。</p>
+    <p class="muted small" style="margin-top:0">ハーフタイム・タイムアウト・前後の余計な部分など、チームの全員が見るときに表示しない部分（トリミング）を決めます。決めただけでは、映像のファイルやクリップはそのままです（いつでも取り消せます）。</p>
     <div class="vwrap tr-video"><video preload="auto"></video><div class="vmsg hidden"></div></div>
     <div class="tr-ctl">
       <button type="button" class="btn sec sm" data-tr="b5" title="5秒戻る">«5</button>
@@ -146,7 +149,7 @@ async function openTrimEditor(gid) {
     width: 880,
     onOpen: (ov) => {
       const v = ov.querySelector('video'), bar = ov.querySelector('.tr-bar'), time = ov.querySelector('.tr-time'), box = ov.querySelector('#trList');
-      const P = new Player(v, { getCuts: () => (st.show ? null : gameCuts(game(gid))), onError: (g) => { const m = ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
+      const P = new Player(v, { getCuts: () => skipCuts(game(gid), st.show), onError: (g) => { const m = ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
       st.P = P;
       v.addEventListener('click', () => P.toggle());
       attachScrub(ov.querySelector('.tr-video'), { getPlayer: () => P });
@@ -161,6 +164,7 @@ async function openTrimEditor(gid) {
       redraw();
       const act = (a) => {
         const cs = gameCuts(game(gid)); const t = now(); const d = dur();
+        if (a === 'purge') { st.purge = true; ov.querySelector('[data-act="close"]').click(); return; } // 映像を閉じてから、確認の画面を出す
         if (a === 'play') return P.toggle();
         if (a === 'b5') return P.skip(-5);
         if (a === 'f5') return P.skip(5);
@@ -191,6 +195,40 @@ async function openTrimEditor(gid) {
   });
   if (st.onKey) document.removeEventListener('keydown', st.onKey, true);
   if (st.P) st.P.unload();
+  if (st.purge) await purgeTrim(gid);
 }
 
-/* kfr-build:2.4.2-web-20261221-2352 */
+// ---------------------------------------------------------------- トリミングした部分を映像から削除（管理者だけ・Mac 版だけ）
+/** この試合のクリップ全部（他の人の「自分だけ」も）。そこを消してしまわないためだけに使う（中身・本数の内訳は画面に出さない） */
+const allClipsOf = (gid) => KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me, { withPrivate: true }).db.clips.filter((c) => c.gameId === gid);
+const TRIMMING = new Set();
+async function purgeTrim(gid) {
+  if (!isAdmin()) return toast('映像から削除できるのは管理者だけです', 'err');
+  const g = game(gid); const rel = gameRel(g);
+  if (!g || !rel) return toast('この試合の映像は、まだチームのフォルダに届いていません', 'err');
+  if (offlineStop('映像からの削除は')) return;
+  if (TRIMMING.has(gid) || (g.video.next && g.video.next.from === rel)) return toast('この試合は、いま削除の作業をしているところです');
+  const removed = gameRemoved(g);
+  const p = KFRTrim.plan({ cuts: gameCuts(g), removed, clips: allClipsOf(gid) });
+  if (!p.ranges.length) return toast(p.kept ? 'トリミングした部分にはクリップがあるため、消せる部分がありません' : '消せる部分がありません（もう削除してあるか、短すぎます）', '', 7000);
+  const sec = KFRTrim.total(p.ranges), size = g.video.size || g.originalSize || 0;
+  const live = Math.max(1, (g.duration || 0) - KFRTrim.total(removed));
+  const ok = await confirmBox(`「${g.title}」のトリミングした部分を映像から削除しますか？`,
+    `${p.ranges.length}か所・計 ${fmtTime(sec)} を、Google ドライブの映像から消します（${fmtSize(size)} のうち 約${fmtSize(size * Math.min(1, sec / live))} 減る見込み）。`
+    + '消した部分は、トリミングを取り消しても見られなくなります。アプリからは元に戻せません。'
+    + (p.kept ? ` トリミングした部分にクリップが ${p.kept}本 あるので、その前後は残します。` : '')
+    + ' クリップ・プレイリストの位置は変わりません。元の映像は Google ドライブのゴミ箱に入り、ゴミ箱から消えたとき（最大30日後）に空き容量が増えます。'
+    + ' 終わるまでアプリを開いたままにしてください。', '映像から削除する');
+  if (!ok) return;
+  TRIMMING.add(gid);
+  try {
+    const r = await api.trimDelete({ gameId: gid, title: g.title, rel, ranges: p.ranges, jobId: startJob('トリミングした部分を削除') });
+    const cur = game(gid);
+    if (!cur || gameRel(cur) !== rel) { removeTeamFiles([r.rel]); return toast('作業の間に試合映像が変わったので、削除をやめました', 'err', 8000); }
+    put('games', { id: gid, video: { ...cur.video, next: { rel: r.rel, size: r.size, removed: KFRTrim.union(removed, r.removed), from: rel, by: S.me } } });
+    toast('小さくした映像を Google ドライブに送っています。届いたら自動で切り替えます（アプリを開いたままにしてください）', '', 8000);
+    S.views.library.finishTrims();
+  } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
+}
+
+/* kfr-build:2.5.0-web-20261222-1154 */
