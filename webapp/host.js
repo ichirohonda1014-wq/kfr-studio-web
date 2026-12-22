@@ -33,6 +33,9 @@
     if (h.get('client') || h.get('folder')) history.replaceState(null, '', location.pathname + location.search);
   })();
 
+  // ログインの設定とチームのフォルダ: リンクで受け取ったものが先。なければ公開ページに入っているもの
+  const cfg = (k) => localStorage.getItem('kfr.' + k) || (window.KFR_DEFAULTS || {})[k] || '';
+
   const H = {
     token: '', exp: 0, email: '', gisClient: null, waiting: [],
     folderId: '', dirIds: {}, rel2id: {}, team: null,
@@ -113,7 +116,7 @@
     LS.set('kfr.silent', { state, at: Date.now() });
     if ((LS.get('kfr.silent', null) || {}).state !== state) return false; // 覚えられない端末では行かない
     const u = new URL(AUTH_URL);
-    for (const [k, v] of Object.entries({ client_id: localStorage.getItem('kfr.clientId') || '', redirect_uri: hereUrl(), response_type: 'token', scope: SCOPE, prompt: 'none', login_hint: email, state })) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ client_id: cfg('clientId'), redirect_uri: hereUrl(), response_type: 'token', scope: SCOPE, prompt: 'none', login_hint: email, state })) u.searchParams.set(k, v);
     location.replace(u.href);
     await new Promise(() => {});
     return true;
@@ -121,7 +124,7 @@
 
   function gis() {
     if (MOCK) return { requestAccessToken: () => setTimeout(() => saveToken('test-token', 3600), 50) };
-    const clientId = localStorage.getItem('kfr.clientId') || '';
+    const clientId = cfg('clientId');
     if (!clientId) throw new Error('ログインの設定（クライアント ID）がありません。管理者から届いたリンクを開き直してください');
     if (!window.google || !google.accounts || !google.accounts.oauth2) throw new Error('Google のサインインの部品を読み込み中です。少し待ってからもう一度押してください');
     if (H.gisClient) return H.gisClient;
@@ -372,7 +375,7 @@
    */
   const PRE = new Map();
   function prefetch() {
-    const folderId = localStorage.getItem('kfr.folderId') || '';
+    const folderId = cfg('folderId');
     if (!folderId || !tokenOk() || PRE.size) return;
     const d = LS.get('kfr.dirs', null);
     const ids = [folderId, ...(d && d.folderId === folderId ? d.ids : [])];
@@ -407,7 +410,7 @@
     }
   }
   async function openTeam(me) {
-    const folderId = localStorage.getItem('kfr.folderId') || '';
+    const folderId = cfg('folderId');
     if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
     const prog = (ratio, text) => emit('team:progress', { ratio, text }); // 読み込みの割合（画面に出す。ver2）
     prog(0.05, 'Google ドライブにつないでいます…');
@@ -551,7 +554,7 @@
     fileUrl: (p) => { if (/^webfile:/.test(p || '')) return (LOCAL[p] || {}).url || ''; const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
     signIn, silentSignIn, flush, poll, prefetch, tokenOk, needToken, startSW, authError: () => H.authError || '',
     state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
-    hasConfig: () => !!localStorage.getItem('kfr.clientId') && !!localStorage.getItem('kfr.folderId'),
+    hasConfig: () => !!cfg('clientId') && !!cfg('folderId'),
     // 貼り付けた専用のリンク（…#client=…&folder=…）から設定を覚える。ホーム画面に追加したアプリは
     // Safari と保存場所が別なので、そこでは一度リンクを貼ってもらう（iPad の決まり）
     setConfigFromLink: (text) => {
@@ -953,4 +956,4 @@
   };
 })();
 
-/* kfr-build:2.5.0-web-20261222-1154 */
+/* kfr-build:2.5.1-web-20261222-1317 */

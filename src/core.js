@@ -1116,4 +1116,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.5.0-web-20261222-1154 */
+/* kfr-build:2.5.1-web-20261222-1317 */
