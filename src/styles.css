@@ -1045,4 +1045,4 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .vwrap:fullscreen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
 .vwrap:-webkit-full-screen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

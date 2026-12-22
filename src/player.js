@@ -21,11 +21,14 @@ class Player {
     video.addEventListener('error', () => {
       this._loadDone();
       if (!this.v.getAttribute('src')) return;
+      if (window.KFR_WEB && !KFR_WEB.tokenOk()) this._authLost = true;
       const g = game(this.gameId);
       this.onErrorCb && this.onErrorCb(g);
     });
     this._initLoading();
     this._initView();
+    // ウェブ版: サインインが切れて読めなかった映像は、入り直したら同じ場面から読み直す（1回だけ）
+    if (window.KFR_WEB) api.on('auth', (a) => { if (a.ok && this._authLost && this.v.getAttribute('src')) { this._authLost = false; this.reload(); } });
   }
 
   // ---------------------------------------------------------------- 全画面・音を消す（映像の右下のボタン。キーは設定で変えられる）
@@ -140,9 +143,9 @@ class Player {
     const b = this._loadBox(); if (!b || !this._ld.since) return;
     const sec = Math.floor((Date.now() - this._ld.since) / 1000);
     if (sec >= 180) {
-      b.innerHTML = `<div class="vload-in"><b>読み込みが終わりません</b><small>インターネット接続を確認してください。Google ドライブ（パソコン版）が動いているかも確かめてください。</small><button class="btn sm" data-vreload>再読み込み</button></div>`;
+      b.innerHTML = `<div class="vload-in"><b>読み込みが終わりません</b><small>インターネット接続を確認してください。${window.KFR_WEB || (S.team && S.team.cloud) ? '' : 'Google ドライブ（パソコン版）が動いているかも確かめてください。'}</small><button class="btn sm" data-vreload>再読み込み</button></div>`;
     } else {
-      b.innerHTML = `<div class="vload-in"><i class="spin"></i><b>読み込み中です…</b>${sec >= 5 ? `<small>${sec}秒 ・ 映像を取り寄せています。終わったら自動で再生します${sec >= 20 ? '<br>よく見る試合は「試合映像」タブの「このMacに保存」を使うと、待たずに再生できます' : ''}</small>` : ''}</div>`;
+      b.innerHTML = `<div class="vload-in"><i class="spin"></i><b>読み込み中です…</b>${sec >= 5 ? `<small>${sec}秒 ・ 映像を取り寄せています。終わったら自動で再生します${sec >= 20 ? '<br>よく見る試合は「試合映像」の「編集 ▾」→「' + HERE + 'に保存」を使うと、待たずに再生できます' : ''}</small>` : ''}</div>`;
     }
     b.classList.remove('hidden');
   }
@@ -359,16 +362,17 @@ function playErrorHtml(g) {
   if (!g) return '映像を読み込めません。';
   const v = g.video || {};
   const src = gameSource(g);
-  if (!src.url && S.offline) return `<b>オフラインでは、この映像を再生できません</b><br>${esc(g.title)}<br><small>このMacに保存していない試合です。インターネットにつながっているときに、「試合映像」の「編集 ▾」→「このMacに保存」をしておくと、オフラインでも使えます。</small>`;
+  if (!src.url && S.offline) return `<b>オフラインでは、この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}に保存していない試合です。インターネットにつながっているときに、「試合映像」の「編集 ▾」→「${HERE}に保存」をしておくと、オフラインでも使えます。</small>`;
   if (!src.url) {
     if (v.state === 'copying') return `<b>まだ再生できません</b><br>${esc(g.title)}<br><small>追加した人のPCで、チームのフォルダに準備しています（「試合映像」タブで確認できます）。</small>`;
-    if (v.state === 'ready') return `<b>まだこのPCに届いていません</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。</small>`;
-    return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCにもチームのフォルダにも映像が見つかりません。</small>`;
+    if (v.state === 'ready') return window.KFR_WEB ? `<b>映像がまだ Google ドライブに届いていません</b><br>${esc(g.title)}<br><small>届くと再生できます（1分ごとに確かめます）。</small>` : `<b>まだこのPCに届いていません</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。</small>`;
+    return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}にもチームのフォルダにも映像が見つかりません。</small>`;
   }
+  if (window.KFR_WEB && src.where === 'team' && !KFR_WEB.tokenOk()) return `<b>続けるには確認が必要です</b><br>${esc(g.title)}<br><small>しばらく時間がたったので、映像を読めません。画面の上の「続ける」を押すと、続きから見られます。</small>`;
   // ウェブ版・Mac 版の Google でサインイン（ver2）は Google ドライブから直接読むので、パソコン版・Finder の案内は出さない
-  if (src.where === 'team' && (window.KFR_WEB || (S.team && S.team.cloud))) return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>インターネットにつながっているか確認して、もう一度開いてください。${window.KFR_WEB ? '' : 'よく使う試合は「編集 ▾」→「試合の情報を編集」→「このMacに保存」にすると、速く再生できます。'}</small>`;
+  if (src.where === 'team' && (window.KFR_WEB || (S.team && S.team.cloud))) return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>インターネットにつながっているか確認して、もう一度開いてください。よく使う試合は「編集 ▾」→「${HERE}に保存」にすると、速く再生できます。</small>`;
   if (src.where === 'team') return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）が動いているか、ネット接続を確認してください。よく使う試合は Finder でファイルを右クリック →「オフラインで使用可能にする」にすると、速く再生できます。</small>`;
-  return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>このPCのファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
+  return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

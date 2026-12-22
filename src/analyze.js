@@ -961,7 +961,7 @@ S.views.analyze = (() => {
       const lb = e.target.closest('[data-label]'); if (lb) { pressLabel(lb.dataset.label); lb.blur(); return; }
       const ul = e.target.closest('[data-unlabel]'); if (ul) return pressLabel(ul.dataset.unlabel);
       const row = e.target.closest('[data-cid]');
-      if (row) return (e.shiftKey || e.metaKey) ? select(row.dataset.cid, { add: true, scroll: false }) : select(row.dataset.cid, { play: true, scroll: false });
+      if (row) return (e.shiftKey || cmdKey(e)) ? select(row.dataset.cid, { add: true, scroll: false }) : select(row.dataset.cid, { play: true, scroll: false });
       const s = e.target.closest('[data-s]');
       if (s && ['none', 'plmany', 'labelsmany', 'delmany', 'copymany'].includes(s.dataset.s)) {
         const ids = [...A.sel];
@@ -1027,7 +1027,7 @@ S.views.analyze = (() => {
       const r = cv.getBoundingClientRect(); const x = e.clientX - r.left, y = e.clientY - r.top;
       if (x < GUT) return;
       const c = y > RULER ? clipAt(x, y, W()) : null;
-      if (c) { if (e.shiftKey || e.metaKey) { select(c.id, { add: true }); return; } select(c.id); manualSeek(() => A.player.seek(c.start)); return; }
+      if (c) { if (e.shiftKey || cmdKey(e)) { select(c.id, { add: true }); return; } select(c.id); manualSeek(() => A.player.seek(c.start)); return; }
       if (y > RULER && (A.selId || A.sel.size)) select(null, { scroll: false }); // クリップのない所を押すと選択を解除（再生位置も動かす）
       A.drag = true;
       const seekTo = (cx) => manualSeek(() => { A.player.v.currentTime = clamp(xt(cx - r.left, W()), 0, game(A.gameId).duration); });
@@ -1187,7 +1187,7 @@ S.views.analyze = (() => {
     if (c === 'Meta+e') { e.preventDefault(); const ids = selIds(); if (ids.length && !viewingMine()) return readOnlyToast(); return ids.length ? labelPicker($('#anSel'), ids) : toast('先にクリップを選択してください'); }
     if (c === 'Meta+a') { e.preventDefault(); return selectAll(); }
     if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); return ids.length ? addToPlaylistMenu($('#anSel'), ids) : toast('先にクリップを選択してください'); }
-    if (e.metaKey && e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) { e.preventDefault(); return resizeSplit(e.code === 'Comma' ? 40 : -40); }
+    if (cmdKey(e) && e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) { e.preventDefault(); return resizeSplit(e.code === 'Comma' ? 40 : -40); }
     if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return laneStep(c === 'Tab' ? 1 : -1); } // 選んでいないときは、最初のレーンの最初（⇧Tab は最後）のクリップから
     if (c === 'Enter') { e.preventDefault(); return openLaneEdit(); }
     if (c === 'Delete' || c === 'Backspace') { e.preventDefault(); return deleteSel(); }
@@ -1256,4 +1256,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

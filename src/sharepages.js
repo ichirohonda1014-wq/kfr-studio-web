@@ -391,12 +391,14 @@ S.views.share = (() => {
   }
   /** 切り出し・軽い版を作れるか。ウェブ版の古いブラウザでは作れない（そのときは元の試合映像の範囲で送る） */
   const canCut = async () => !window.KFR_WEB || api.canConvert();
-  async function editShare(page, sh) {
-    const isNew = !sh;
+  async function editShare(page, sh, again = false) { // again: 新しいまとめを、入れ直してもらうとき
+    const isNew = !sh || again;
     let items = sh ? sh.items.map((x) => ({ ...x })) : [];
     let kind = 'clip';
     const web = !!window.KFR_WEB;
     const cut = await canCut();
+    const hasGame = () => items.some((it) => it.k === 'game');
+    const hadGame = !!sh && hasGame() && sh.lite != null; // ウェブ版: 前に選んでいなければ、どちらも選んでいない形で出す（本多の指定）
     const itemCaption = (it) => { const c = it.k === 'clip' && get('clips', it.id); return c ? String(c.note || '').replace(/\s+/g, ' ').slice(0, 40) : ''; };
     const itemsHtml = () => {
       const res = SH.resolveItems({ id: 'x', items, lite: false }, S.db, { clipTitle });
@@ -415,7 +417,10 @@ S.views.share = (() => {
           <div class="sp-opts">
             ${!cut ? '<div class="small muted">クリップは、試合映像の中の範囲として送ります（このブラウザでは、送る分だけの切り出し・軽い版を作れません）。</div>'
     : `<div class="small muted">クリップは、送る分だけを切り出して送ります（数MBなので、すぐ届きます。元の試合映像は渡しません）。${web ? '切り出しが終わるまで、この画面を開いたままにしてください。' : ''}</div>
-            <label><input type="checkbox" name="lite"${(sh ? sh.lite : !web) ? ' checked' : ''}> 試合まるごとは軽い版にする（720p。スマホの通信量が少ない。できるまでは元の映像で送り、できたら自動で差し替えます${web ? '。長い試合は時間がかかるので、Mac 版で作るのがおすすめです' : ''}）</label>`}
+            ${web ? `<div id="spLite" class="note-ro" hidden><b>試合まるごとは、どちらで送りますか？</b>
+              <label class="ck"><input type="radio" name="liteWeb" value="orig"${hadGame && !sh.lite ? ' checked' : ''}> 元の映像のまま送る（すぐ見られる。スマホの通信量は多い）</label>
+              <label class="ck"><input type="radio" name="liteWeb" value="lite"${hadGame && sh.lite ? ' checked' : ''}> 軽い版（720p）を作って送る（通信量が少ない。作り終わるまで、この画面を開いたままにします。長い試合は時間がかかります。できるまでは元の映像で送ります）</label></div>`
+    : `<label><input type="checkbox" name="lite"${(sh ? sh.lite : true) ? ' checked' : ''}> 試合まるごとは軽い版にする（720p。スマホの通信量が少ない。できるまでは元の映像で送り、できたら自動で差し替えます）</label>`}`}
           </div>
           <div class="ph" style="margin-top:8px">送るもの（この順に再生）</div>
           <div id="spItems" class="sp-items">${itemsHtml()}</div>
@@ -436,7 +441,9 @@ S.views.share = (() => {
           src.innerHTML = rows.length ? rows.map((x) => `<div class="sp-srow"><div class="t">${x.lock ? '🔒 ' : ''}${esc(x.t)}<small class="muted">${esc(x.s)}</small></div><button class="btn sm sec" data-add="${esc(x.id)}" data-k="${x.k}">＋</button></div>`).join('')
             : '<div class="empty sm">見つかりません</div>';
         };
-        const drawItems = () => { list.innerHTML = itemsHtml(); };
+        const drawLite = () => { const b = $('#spLite', ov); if (b) b.hidden = !hasGame(); };
+        const drawItems = () => { list.innerHTML = itemsHtml(); drawLite(); };
+        drawLite();
         $('#spKind', ov).addEventListener('click', (e) => {
           const b = e.target.closest('[data-k]'); if (!b) return;
           kind = b.dataset.k; $$('#spKind button', ov).forEach((x) => x.classList.toggle('on', x === b)); drawSrc();
@@ -465,7 +472,9 @@ S.views.share = (() => {
     });
     if (r.act !== 'ok') return;
     const title = String(r.vals.title || '').trim();
-    if (!items.length) { toast('送るものがありません', 'err'); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items }); }
+    if (!items.length) { toast('送るものがありません', 'err'); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items }, isNew); }
+    if (web && cut && hasGame() && !r.vals.liteWeb) { toast('試合まるごとを「元の映像」で送るか「軽い版」で送るかを選んでください', 'err', 6000); return editShare(page, { ...(sh || {}), title, message: r.vals.message, items, lite: undefined }, isNew); }
+    const lite = cut && (web ? hasGame() && r.vals.liteWeb === 'lite' : !!r.vals.lite);
     const priv = items.filter((it) => it.k === 'clip' && isPrivate(get('clips', it.id))).length;
     if (priv && !(await confirmBox('「自分だけ」のクリップが入っています', `${priv}本は「自分だけ」のクリップです。選手ページに入れると、リンクを開いた選手に見えます。送りますか？`, '送る', ''))) return;
     // クリップはいつも切り出して送る。前に切り出したファイルは、範囲を変えていなければそのまま使う
@@ -476,7 +485,7 @@ S.views.share = (() => {
     };
     const rec = {
       id: sh ? sh.id : undefined, pageId: page.id, title: title || '（題名なし）', message: String(r.vals.message || '').trim(),
-      lite: cut && !!r.vals.lite, cut,
+      lite, cut,
       items: items.map((it) => {
         const rel = it.k === 'clip' ? keepRel(it) : undefined; const note = String(it.note || '').trim();
         return { k: it.k, id: it.id, ...(rel ? { rel } : {}), ...(note ? { note } : {}) };
@@ -582,4 +591,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

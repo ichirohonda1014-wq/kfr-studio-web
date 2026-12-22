@@ -19,8 +19,12 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
  * 取り置き（v2.1。2回目からの読み込みを速くする）
  *  - 画面のファイル（src/・webapp/ の ?v=<版> つき）: 版ごとに取り置く。中にその版の印があるものだけを置くので、
  *    公開の切り替わりの途中で古いファイルが届いても、新しい版として覚えてしまうことはない
- *  - 画像（サムネイル）: 中身の印（stamp）ごとに取り置く。映像は大きいので取り置かない
+ *  - 画像（サムネイル）: 中身の印（stamp）ごとに取り置く
+ *  - 最初のページ（index.html）: いつもインターネットから読み、つながらないときだけ取り置きを出す（オフライン。2026-12-22）。
+ *    開き終わった画面から keep が届いたら、その版のファイルが全部そろったのを確かめて page の印を置き、そこで古い版を消す
+ *  - 見た映像: 2MB ずつ取り置く（3GB まで。古いものから消す）。もう一度見るとき・戻したときに速い
  */
+const VID = 'kfr-vid-1', BLOCK = 2 * 1024 * 1024, VID_MAX = 1536; // 2MB × 1536 = 3GB
 const APP = 'kfr-app-', IMG = 'kfr-img-1', IMG_MAX = 400;
 async function appFile(req, v) {
   const name = APP + v;
@@ -33,10 +37,32 @@ async function appFile(req, v) {
       const t = await copy.clone().text();
       if (!t.includes(`kfr-build:${v}`)) return;
       await c.put(req.url, copy);
-      for (const k of await caches.keys()) if (k.startsWith(APP) && k !== name) await caches.delete(k);
     })().catch(() => {});
   }
   return r;
+}
+/** 開き終わった版のファイルを全部取り置く。そろったら古い版を消す */
+async function keep({ v, urls, page, more = [] }) {
+  const name = APP + v, c = await caches.open(name);
+  if (await c.match(page)) return;
+  const text = async (u) => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(u); return [r.clone(), await r.text()]; };
+  for (const u of urls) if (!(await c.match(u))) { const [r, t] = await text(u); if (!t.includes(`kfr-build:${v}`)) return; await c.put(u, r); }
+  for (const u of more) if (!(await c.match(u))) await c.put(u, (await text(u))[0]);
+  const [r, t] = await text(page);
+  if (!t.includes(`?v=${v}`)) return; // もう次の版が公開されている
+  await c.put(page, r);
+  for (const k of await caches.keys()) if (k.startsWith(APP) && k !== name) await caches.delete(k);
+}
+/** 取り置きの中から探す（どの版でもよい） */
+async function kept(url) {
+  for (const k of await caches.keys()) if (k.startsWith(APP)) { const r = await (await caches.open(k)).match(url); if (r) return r; }
+  return null;
+}
+/** 最初のページ: インターネットから。つながらない・長く返事がないときは取り置き */
+async function firstPage(req, url) {
+  const key = url.origin + url.pathname, have = await kept(key);
+  if (!have) return fetch(req);
+  try { return await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]); } catch (_) { return have; }
 }
 async function image(id, m, get) {
   const c = await caches.open(IMG);
@@ -54,7 +80,8 @@ self.addEventListener('message', (e) => {
   const d = e.data || {};
   if (d.type === 'token') { S.token = d.token || ''; if (d.drive) S.drive = d.drive; }
   if (d.type === 'meta') setMeta(d.meta);
-  if (d.type === 'forget') { S.token = ''; S.meta.clear(); e.waitUntil(caches.delete(IMG)); }
+  if (d.type === 'forget') { S.token = ''; S.meta.clear(); e.waitUntil(Promise.all([caches.delete(IMG), caches.delete(VID)])); }
+  if (d.type === 'keep') e.waitUntil(keep(d).catch((err) => note('取り置き: ' + err.message)));
   if (d.type === 'log' && e.source) e.source.postMessage({ type: 'log', log: S.log.slice(-40) });
 });
 
@@ -85,6 +112,8 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   const v = url.searchParams.get('v');
   if (v && e.request.method === 'GET' && /\/(src|webapp)\/[\w.-]+\.(js|css)$/.test(url.pathname)) { e.respondWith(appFile(e.request, v).catch(() => fetch(e.request))); return; }
+  if (e.request.mode === 'navigate' && e.request.method === 'GET' && /\/(index\.html)?$/.test(url.pathname)) { e.respondWith(firstPage(e.request, url)); return; }
+  if (/\/webapp\/vendor\/mediabunny\.js$/.test(url.pathname)) { e.respondWith(fetch(e.request).catch(async (err) => { const r = await kept(url.href); if (r) return r; throw err; })); return; }
   const m = /\/media\/([\w-]+)$/.exec(url.pathname);
   if (!m) return; // それ以外はいつも通り
   e.respondWith(proxy(e.request, m[1], e.clientId).catch((err) => { note('失敗: ' + err.message); return new Response('', { status: 502 }); }));
@@ -125,7 +154,7 @@ async function proxy(req, id, clientId) {
   if (m.stamp && /^image\//.test(m.type) && !req.headers.get('range')) return image(id, m, () => media(req, id, m, clientId));
   return media(req, id, m, clientId);
 }
-async function media(req, id, { size, type }, clientId) {
+async function media(req, id, { size, type, stamp }, clientId) {
   const t0 = Date.now();
   const rh = req.headers.get('range') || '';
   const mm = /bytes=(\d*)-(\d*)/.exec(rh);
@@ -139,6 +168,13 @@ async function media(req, id, { size, type }, clientId) {
     return new Response('', { status: 416, headers: { 'content-range': `bytes */${size}` } });
   }
   const url = `/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`;
+  if (stamp && size && /^video\//.test(type)) {
+    const s = await videoStream(id, stamp, size, start, end, (from) => driveFetch(url, { Range: `bytes=${from}-${end}` }, clientId));
+    if (s.bad) { note(`${rh} → Google ${s.bad.status}`); return new Response(await s.bad.text(), { status: s.bad.status }); }
+    note(`${rh || '(全体)'} → ${s.from} ${start}-${end}/${size} ${Date.now() - t0}ms`);
+    const h = { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) };
+    return new Response(s.body, mm ? { status: 206, headers: { ...h, 'content-range': `bytes ${start}-${end}/${size}` } } : { status: 200, headers: h });
+  }
   const r = await driveFetch(url, { Range: `bytes=${start}-${end}` }, clientId);
   note(`${rh || '(全体)'} → Google ${r.status} ${start}-${end}/${size} ${Date.now() - t0}ms`);
   if (!r.ok) return new Response(await r.text(), { status: r.status });
@@ -147,4 +183,51 @@ async function media(req, id, { size, type }, clientId) {
   if (!mm) return new Response(r.body, { status: 200, headers });
   headers['content-range'] = `bytes ${start}-${end}/${size}`;
   return new Response(r.body, { status: 206, headers });
+}
+
+// ---------------------------------------------------------------- 見た映像の取り置き
+const blockKey = (id, stamp, n) => new URL(`vid/${id}/${encodeURIComponent(stamp)}/${n}`, self.registration.scope).href;
+let puts = 0;
+async function putBlock(key, bytes) {
+  const c = await caches.open(VID);
+  const trim = async (n) => { const ks = await c.keys(); for (const k of ks.slice(0, n(ks.length))) await c.delete(k); };
+  try { await c.put(key, new Response(bytes)); } catch (_) { await trim((len) => Math.min(len, 50)); return; } // 空きがない: 古いものを消す（今回は置かない）
+  if (++puts % 20 === 0) await trim((len) => Math.max(0, len - VID_MAX));
+}
+/**
+ * start〜end を順に渡す。取り置きのある所は取り置きから、なくなった所から先は Google ドライブから続けて読み、
+ * 通ったついでに（1かたまり全部がそろったものだけ）取り置く。読む側が止めたら Google への通信も止める
+ */
+async function videoStream(id, stamp, size, start, end, open) {
+  const c = await caches.open(VID);
+  let pos = start, net = null, buf = null, fill = 0;
+  const cached = async () => { const n = Math.floor(pos / BLOCK), r = await c.match(blockKey(id, stamp, n)); return r ? new Uint8Array(await r.arrayBuffer()).subarray(pos - n * BLOCK, Math.min(BLOCK, end + 1 - n * BLOCK)) : null; };
+  const connect = async () => { const r = await open(pos); if (!r.ok || (r.status === 200 && pos > 0)) return r.ok ? new Response('', { status: 502 }) : r; net = r.body.getReader(); return null; };
+  const keepBytes = (b) => {
+    for (let at = 0; at < b.length;) {
+      const abs = pos + at, n = Math.floor(abs / BLOCK), off = abs - n * BLOCK, len = Math.min(BLOCK, size - n * BLOCK), take = Math.min(b.length - at, len - off);
+      if (off === 0) { buf = new Uint8Array(len); fill = 0; }
+      if (buf && fill === off) { buf.set(b.subarray(at, at + take), off); fill += take; if (fill === len) { putBlock(blockKey(id, stamp, n), buf); buf = null; } }
+      at += take;
+    }
+  };
+  let first = await cached();
+  const from = first ? '取り置き' : 'Google';
+  if (!first) { const bad = await connect(); if (bad) return { bad }; }
+  const body = new ReadableStream({
+    async pull(ctl) {
+      if (pos > end) return ctl.close();
+      if (!net) {
+        const b = first || await cached(); first = null;
+        if (b && b.length) { pos += b.length; ctl.enqueue(b); if (pos > end) ctl.close(); return; }
+        const bad = await connect(); if (bad) throw new Error('映像を読めません（' + bad.status + '）');
+      }
+      const { done, value } = await net.read();
+      if (done) { if (pos <= end) throw new Error('映像が途中で切れました'); return ctl.close(); }
+      keepBytes(value); pos += value.length; ctl.enqueue(value);
+      if (pos > end) ctl.close();
+    },
+    cancel() { if (net) net.cancel().catch(() => {}); },
+  }, { highWaterMark: 0 });
+  return { body, from };
 }

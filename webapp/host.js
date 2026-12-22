@@ -4,7 +4,7 @@
  * Mac 版では Electron（main.js・lib/team.js）が担っている「チームのフォルダの読み書き」を、
  * Google ドライブ API で行い、Mac 版と同じ形の window.api を画面（src/*.js）に渡す。
  *
- * - データの形・書き方は lib/team.js と同じ（自分のファイル 1 つにだけ書く）
+ * - データの形・書き方は lib/team.js と同じ（自分のファイル 1 つにだけ書く）。読み書きの決まりは webapp/records.js
  * - 他の人のファイルは約20秒ごとに更新時刻を確かめ、変わったものだけ取り直す
  * - 映像・画像は sw.js（Service Worker）が合言葉を付けて Google ドライブから読む（media/<ファイルID>）
  */
@@ -39,13 +39,13 @@
   const H = {
     token: '', exp: 0, email: '', gisClient: null, waiting: [],
     folderId: '', dirIds: {}, rel2id: {}, team: null,
-    mineName: '', mineId: '', mine: null, files: {}, seen: {},
-    saveTimer: 0, saving: false, dirty: false, pollTimer: 0,
+    rec: null, linked: false, localGames: {}, pollTimer: 0, recent: {}, leaving: false, // rec: 記録の読み書き（records.js）
     listeners: {},
   };
   const emit = (ch, data) => (H.listeners[ch] || []).forEach((f) => { try { f(data); } catch (e) { console.error(e); } });
   const lc = (s) => String(s || '').toLowerCase();
   const safe = (s) => lc(s).replace(/[^\w@.+-]/g, '_');
+  const KFR_NEWER = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
   const notWeb = () => Promise.reject(new Error('この操作は Mac 版の Keio Film Studio で行ってください'));
 
   // ---------------------------------------------------------------- 設定（この端末）
@@ -53,15 +53,17 @@
     get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
     set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
   };
-  const DEFAULT_SETTINGS = { theme: 'dark', naturalScroll: true, gestureInvert: false, keymap: {} }; // 公開範囲の既定は書かない（クリップは「自分だけ」、プレイリストは「全員」。core.js defaultVisibility）
+  const DEFAULT_SETTINGS = { exportPreset: '1080p', gapSeconds: 0, burnTitle: true, theme: 'dark', naturalScroll: true, gestureInvert: false, keymap: {} }; // 公開範囲の既定は書かない（クリップは「自分だけ」、プレイリストは「全員」。core.js defaultVisibility）
   const settings = () => Object.assign({}, DEFAULT_SETTINGS, LS.get('kfr.settings', {}));
-  function machineId() {
+  /** この端末の番号。localStorage と IndexedDB の両方に覚える（片方だけ消えても、同じ記録ファイルを使い続けるため） */
+  async function machineId() {
+    const ok = (m) => /^[0-9a-f]{12}$/.test(m || '');
     let m = localStorage.getItem('kfr.machine');
-    if (!/^[0-9a-f]{12}$/.test(m || '')) {
-      const b = new Uint8Array(6); crypto.getRandomValues(b);
-      m = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-      localStorage.setItem('kfr.machine', m);
-    }
+    const kept = await BK.get('machine');
+    if (!ok(m)) m = ok(kept) ? kept : [...crypto.getRandomValues(new Uint8Array(6))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('kfr.machine', m); } catch (_) {}
+    if (kept !== m) BK.put('machine', m);
+    H.machine = m;
     return m;
   }
 
@@ -107,11 +109,16 @@
     if (!s || !s.state || s.state !== BACK.state) return; // 自分が頼んだものでなければ使わない
     if (BACK.token && BACK.scope.split(' ').includes(SCOPE)) { localStorage.removeItem('kfr.silent'); saveToken(BACK.token, BACK.sec); } else LS.set('kfr.silent', { off: Date.now() + DAY });
   })();
+  /** インターネットにつながっているか（この公開ページの小さいファイルを、取り置きなしで読んでみる） */
+  async function reachable() {
+    if (navigator.onLine === false) return false;
+    try { return (await fetch('version.json?t=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined })).ok; } catch (_) { return false; }
+  }
   /** 何も押さずに入り直す。行けるときはページを離れるので戻らない。行けないときは false */
   async function silentSignIn(email) {
     const s = LS.get('kfr.silent', null) || {};
     if (s.state) { LS.set('kfr.silent', { off: Date.now() + DAY }); return false; } // 前に行ったきり戻っていない
-    if ((s.off || 0) > Date.now() || !email || navigator.onLine === false || (MOCK && !qs.get('silent'))) return false;
+    if ((s.off || 0) > Date.now() || !email || (MOCK && !qs.get('silent')) || !(await reachable())) return false; // つながらないときに行くと、画面が開けなくなる
     const state = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
     LS.set('kfr.silent', { state, at: Date.now() });
     if ((LS.get('kfr.silent', null) || {}).state !== state) return false; // 覚えられない端末では行かない
@@ -142,11 +149,14 @@
         if (og.hasGrantedAllScopes && !og.hasGrantedAllScopes(r, SCOPE)) {
           return fail('Google ドライブを使う許可にチェックが入っていませんでした。もう一度「Google でサインイン」を押し、確認画面で「Google ドライブのすべてのファイルの参照、編集、作成、削除」にチェックを入れて「続行」を押してください');
         }
-        H.authError = '';
-        localStorage.removeItem('kfr.silent');
-        saveToken(r.access_token, +r.expires_in);
+        const accept = () => { H.authError = ''; localStorage.removeItem('kfr.silent'); saveToken(r.access_token, +r.expires_in); };
+        if (!H.rec) return accept();
+        // 使っている途中で入り直したとき: 別の人を選んでいたら使わない（その人の名前で書かれてしまうため）
+        fetch(`${DRIVE}/drive/v3/about?fields=user(emailAddress)`, { headers: { Authorization: 'Bearer ' + r.access_token } }).then((x) => x.json())
+          .then((x) => (lc((x.user || {}).emailAddress) === H.email ? accept() : fail(`別のアカウントが選ばれました。${H.email} を選んでください`)))
+          .catch(() => fail('サインインを確かめられませんでした。もう一度押してください'));
       },
-      error_callback: () => { const w = H.waiting; H.waiting = []; w.forEach((f) => f(false)); emit('auth', { ok: false, error: 'closed' }); },
+      error_callback: () => { const w = H.waiting; H.waiting = []; w.forEach((f) => f(false)); emit('auth', { ok: false, error: 'サインインの画面が閉じられました。もう一度押してください' }); },
     });
     return H.gisClient;
   }
@@ -159,7 +169,15 @@
     });
   }
   // 合言葉の期限が近いときは、画面を触ったついでに更新する（Safari は操作の中でないと画面を出せない）
-  document.addEventListener('pointerdown', () => { if (H.token && Date.now() > H.exp - 5 * 60e3 && !H.waiting.length) signIn(false); }, true);
+  const renewSoon = () => { if (H.token && Date.now() > H.exp - 5 * 60e3 && !H.waiting.length && Date.now() - (H.renewAt || 0) > 60e3) { H.renewAt = Date.now(); signIn(false); } };
+  document.addEventListener('pointerdown', renewSoon, true);
+  document.addEventListener('keydown', (e) => { if (!e.repeat && !['Meta', 'Shift', 'Alt', 'Control'].includes(e.key)) renewSoon(); }, true);
+  /** 画面のファイルを全部、この端末に取り置く（オフラインでも開けるように。sw.js の keep） */
+  function keepPage() {
+    const sw = navigator.serviceWorker && navigator.serviceWorker.controller; if (!sw) return;
+    const urls = [...document.querySelectorAll('script[src], link[rel="stylesheet"]')].map((x) => x.src || x.href).filter((u) => u.startsWith(location.origin) && /[?&]v=/.test(u));
+    if (urls.length) sw.postMessage({ type: 'keep', v: new URL(urls[0]).searchParams.get('v'), urls, page: location.origin + location.pathname, more: [new URL('webapp/vendor/mediabunny.js', location.href).href] });
+  }
   /** 合言葉が必要。切れていたら「続ける」をお願いして待つ */
   function needToken() {
     if (tokenOk()) return Promise.resolve(true);
@@ -204,13 +222,30 @@
   }
 
   // ---------------------------------------------------------------- Google ドライブ API
-  async function req(method, path, { params = {}, body, headers = {}, raw = false, upload = false } = {}) {
-    await needToken();
+  const timeout = (ms) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
+  /**
+   * noWait: サインインが切れていたら待たずにエラー（auth）にする（記録の保存・定期の受け取り）。
+   * 読むだけの通信は、混んでいる・一時的な失敗のとき、間をあけて3回までやり直す（作る・書くはここではやり直さない）
+   */
+  async function req(method, path, { params = {}, body, headers = {}, raw = false, upload = false, noWait = false } = {}) {
+    const need = async () => { if (tokenOk()) return; if (noWait) { emit('auth', { ok: false, expired: true }); throw Object.assign(new Error('サインインの確認が必要です'), { auth: true }); } await needToken(); };
+    await need();
     const u = new URL(DRIVE + (upload ? '/upload' : '') + path);
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-    const go = () => fetch(u, { method, body, headers: { ...headers, Authorization: 'Bearer ' + H.token } });
-    let r = await go();
-    if (r.status === 401) { H.exp = 0; await needToken(); r = await go(); }
+    const go = async () => {
+      try { return await fetch(u, { method, body, headers: { ...headers, Authorization: 'Bearer ' + H.token }, signal: timeout(raw || upload ? 120e3 : 40e3) }); }
+      catch (e) { throw Object.assign(new Error('インターネットにつながりませんでした'), { network: true, detail: e.message }); }
+    };
+    let r, tries = 0, renewed = false;
+    for (;;) {
+      try { r = await go(); } catch (e) {
+        if (method !== 'GET' || tries >= 2 || navigator.onLine === false) throw e;
+        await new Promise((f) => setTimeout(f, 700 * 3 ** tries++)); continue;
+      }
+      if (r.status === 401 && !renewed) { renewed = true; H.exp = 0; await need(); continue; }
+      if (method === 'GET' && tries < 2 && (r.status === 429 || r.status >= 500)) { await new Promise((f) => setTimeout(f, 700 * 3 ** tries++)); continue; }
+      break;
+    }
     if (!r.ok) {
       const t = await r.text().catch(() => '');
       // Google が返した理由（例: insufficientPermissions = ドライブの許可のチェックがない）
@@ -228,10 +263,10 @@
     return raw ? r : r.json();
   }
   const common = { supportsAllDrives: 'true' };
-  async function children(folderId) {
+  async function children(folderId, opt = {}) {
     const out = []; let pageToken = '';
     do {
-      const r = await req('GET', '/drive/v3/files', { params: {
+      const r = await req('GET', '/drive/v3/files', { ...opt, params: {
         ...common, includeItemsFromAllDrives: 'true', pageSize: '1000',
         q: `'${folderId}' in parents and trashed = false`,
         fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, md5Checksum, shortcutDetails)',
@@ -241,16 +276,13 @@
     } while (pageToken);
     return out;
   }
-  const readText = async (id) => (await req('GET', `/drive/v3/files/${id}`, { params: { ...common, alt: 'media' }, raw: true })).text();
+  const readText = async (id, opt = {}) => (await req('GET', `/drive/v3/files/${id}`, { ...opt, params: { ...common, alt: 'media' }, raw: true })).text();
   const readJson = async (id) => JSON.parse(await readText(id));
-  const validRec = (d) => d && typeof d === 'object' && d.rec && typeof d.rec === 'object' && !Array.isArray(d.rec);
 
   /*
    * 記録の控え（Mac 版の lib/team.js と同じ考え方。改善提案書 P2-1）
-   *  - 自分の記録は、Google ドライブに書く前に、この iPad（ブラウザの保存場所 IndexedDB）にも控えを書く
-   *  - 自分の記録ファイルが壊れていたら上書きせず「<名前>.broken-<日時>」として残し、控えから戻す
-   *  - 通信の失敗などで読めないときは、開かずにエラーにする（空で上書きしない）
-   *  - 控えの方が新しければ（前回 Google ドライブに保存できなかった）控えを使う
+   *  - 自分の記録は、変えるたびにすぐ、この端末（ブラウザの保存場所 IndexedDB）に控えを書く。他の人の記録の写しもここに置く
+   *  - 使い方の決まりは webapp/records.js
    */
   const BK = (() => {
     let dbp = null;
@@ -264,12 +296,17 @@
       const db = await open();
       return new Promise((res, rej) => {
         const t = db.transaction('files', mode); const q = fn(t.objectStore('files'));
-        t.oncomplete = () => res(q ? q.result : undefined); t.onerror = () => rej(t.error);
+        t.oncomplete = () => res(q ? q.result : undefined); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('控えを書けませんでした'));
       });
     };
     return {
       get: (k) => run('readonly', (st) => st.get(k)).catch(() => null),
       put: (k, v) => run('readwrite', (st) => st.put(JSON.parse(JSON.stringify(v)), k)).catch((e) => console.warn('backup', e)),
+      putBlob: (k, v) => run('readwrite', (st) => st.put(v, k)).catch(() => {}),
+      count: (prefix) => run('readonly', (st) => st.count(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => 0),
+      del: (k) => run('readwrite', (st) => st.delete(k)).catch(() => {}),
+      /** 読んで書き換える（1つの取引の中で行うので、別のタブの書き込みと混ざらない）。書けなければエラー */
+      update: (k, fn) => run('readwrite', (st) => { const q = st.get(k); q.onsuccess = () => st.put(JSON.parse(JSON.stringify(fn(q.result))), k); }),
       range: (prefix) => run('readonly', (st) => st.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => []),
       drop: (prefix) => run('readwrite', (st) => st.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => {}),
     };
@@ -278,7 +315,7 @@
   /*
    * 読み込みを速くするための取り置き（v2.1）。記録の決まり・合成は変えない
    *  - 記録のファイルは、時刻・大きさ・中身の印（stamp）が前と同じなら、Google ドライブから取り直さずに取り置きを使う。
-   *    どのファイルがあるかは毎回 Google ドライブに聞く（消えた人の記録を、取り置きで出し続けることはしない）
+   *    どのファイルがあるかは毎回 Google ドライブに聞く（消えた人の記録は、写しを出しながら帯で知らせる。records.js）
    *  - 自分の記録は安全のため取り置きを使わず、いつも読む
    *  - サインアウトすると消す
    */
@@ -297,17 +334,16 @@
     BK.put(cacheKey(f.name), { name: f.name, stamp: stamp(f), data });
     return data;
   }
-  const mineKey = () => `${H.folderId}|mine|${H.mineName}`;
-  const stampNow = () => { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
   /** 同じ名前が複数あるとき（Google ドライブでは起こりうる）は、いちばん新しいものを使う */
   const newest = (list) => [...list].sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0];
   const stamp = (f) => `${f.modifiedTime}|${f.size}|${f.md5Checksum || ''}`;
 
-  async function createJson(parentId, name, data) {
+  async function createJson(parentId, name, data, opt = {}) {
+    if (typeof data !== 'string') data = JSON.stringify(data);
     const boundary = 'kfr' + Math.random().toString(16).slice(2);
     const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parentId], mimeType: 'application/json' })}\r\n`
-      + `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}\r\n--${boundary}--`;
-    const r = await req('POST', '/drive/v3/files', { upload: true, params: { ...common, uploadType: 'multipart', fields: 'id' }, body, headers: { 'Content-Type': `multipart/related; boundary=${boundary}` } });
+      + `--${boundary}\r\nContent-Type: application/json\r\n\r\n${data}\r\n--${boundary}--`;
+    const r = await req('POST', '/drive/v3/files', { ...opt, upload: true, params: { ...common, uploadType: 'multipart', fields: 'id' }, body, headers: { 'Content-Type': `multipart/related; boundary=${boundary}` } });
     return r.id;
   }
   /** 壊れていた記録ファイルを、中身そのままで別の名前で残す（.json で終わらないので読まれない） */
@@ -318,13 +354,13 @@
     const r = await req('POST', '/drive/v3/files', { upload: true, params: { ...common, uploadType: 'multipart', fields: 'id' }, body, headers: { 'Content-Type': `multipart/related; boundary=${boundary}` } });
     return r.id;
   }
-  const updateJson = (id, data) => req('PATCH', `/drive/v3/files/${id}`, { upload: true, params: { ...common, uploadType: 'media', fields: 'id' }, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
+  const updateJson = (id, data, opt = {}) => req('PATCH', `/drive/v3/files/${id}`, { ...opt, upload: true, params: { ...common, uploadType: 'media', fields: 'id' }, body: typeof data === 'string' ? data : JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
 
   // ---------------------------------------------------------------- チームのフォルダ
   /** 映像・画像のフォルダの中身を覚える（相対パス → ファイルID） */
   const MEDIA_KEYS = ['games', 'singles', 'thumbs', 'fr', 'shareMedia'];
   async function scanMedia(list = children) {
-    const map = {}, meta = {};
+    const map = {}, meta = {}, t0 = Date.now();
     const keys = MEDIA_KEYS.filter((k) => H.dirIds[k]);
     const lists = await Promise.all(keys.map((k) => list(H.dirIds[k]))); // 同時に聞く（v2.1）
     keys.forEach((key, i) => {
@@ -333,9 +369,24 @@
         meta[f.id] = { size: +f.size || 0, mimeType: f.mimeType || '', name: f.name, stamp: stamp(f) };
       }
     });
+    // 一覧を聞いている間に送り終わったもの・送ったばかりでまだ一覧に出ないものを、なかったことにしない
+    for (const [rel, x] of Object.entries(H.recent)) {
+      if (map[rel] && x.at < t0) { delete H.recent[rel]; continue; }
+      if (Date.now() - x.at > 5 * 60e3) { delete H.recent[rel]; continue; }
+      map[rel] = x.id; meta[x.id] = x.meta;
+    }
     H.rel2id = map; H.meta = meta;
     sendMeta();
     return map;
+  }
+
+  /** 送ったばかりのファイルを覚える */
+  function addFile(rel, id, size, mimeType) {
+    const meta = { size: size || 0, mimeType: mimeType || '', name: rel.split('/').pop(), stamp: '' };
+    H.recent[rel] = { id, meta, at: Date.now() };
+    H.rel2id[rel] = id; (H.meta || (H.meta = {}))[id] = meta;
+    sendMeta();
+    return id;
   }
 
   /**
@@ -351,9 +402,9 @@
         const id = H.rel2id[rel];
         if (!id) { await checkGone(rel); continue; }
         await req('PATCH', `/drive/v3/files/${id}`, { params: { ...common, fields: 'id' }, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
-        delete H.rel2id[rel];
+        delete H.rel2id[rel]; delete H.recent[rel];
       } catch (e) {
-        if (e.status === 404) { delete H.rel2id[rel]; continue; } // もうない
+        if (e.status === 404) { delete H.rel2id[rel]; delete H.recent[rel]; continue; } // もうない
         console.warn('trash', rel, e.message, e.detail || '');
         failed.push(rel);
       }
@@ -388,15 +439,6 @@
     return p ? p.catch(() => children(id)) : children(id);
   }
 
-  /*
-   * 同じ名前の記録ファイルは、本体をショートカット（近道）より優先して選ぶ。
-   * 近道は中身を読めない（fileNotDownloadable）。自分の記録が近道だけのときは、近道の先を読み（書き換えない）、
-   * チームのフォルダに本体を新しく作る（共有ドライブへ移したとき、別の人が持ち主のファイルは近道になる）
-   */
-  const SHORTCUT = 'application/vnd.google-apps.shortcut';
-  const isShortcut = (f) => f.mimeType === SHORTCUT;
-  const better = (f, cur) => !cur || (isShortcut(f) !== isShortcut(cur) ? isShortcut(cur) : String(f.modifiedTime) > String(cur.modifiedTime));
-  const pickByName = (list) => { const m = {}; for (const f of list) if (better(f, m[f.name])) m[f.name] = f; return m; };
   /** 自分の記録の近道の先。先がもうなければ null。ほかの理由で確かめられなければエラー（開かない） */
   async function shortcutTarget(f) {
     const id = (f.shortcutDetails || {}).targetId;
@@ -406,13 +448,11 @@
       return t.trashed ? null : t;
     } catch (e) {
       if (e.status === 404) return null;
-      throw new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`);
+      throw Object.assign(new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`), { network: e.network, auth: e.auth, status: e.status });
     }
   }
-  async function openTeam(me) {
-    const folderId = cfg('folderId');
-    if (!folderId) throw new Error('チームのフォルダが設定されていません。管理者から届いたリンクを開き直してください');
-    const prog = (ratio, text) => emit('team:progress', { ratio, text }); // 読み込みの割合（画面に出す。ver2）
+  /** チームのフォルダの中を確かめて、フォルダの番号・チームの情報・記録と映像の一覧をそろえる */
+  async function findFolder(folderId, prog) {
     prog(0.05, 'Google ドライブにつないでいます…');
     prefetch();
     const cacheP = loadCache(folderId);
@@ -420,7 +460,7 @@
     const dir = (n) => (top.find((f) => f.mimeType === FOLDER_MIME && f.name === n) || {}).id || '';
     H.dirIds = { data: dir(DIRS.data), games: dir(DIRS.games), singles: dir(DIRS.singles), thumbs: dir(DIRS.thumbs), pages: dir(DIRS.pages), shareMedia: dir(DIRS.shareMedia) };
     if (!H.dirIds.data) throw new Error('チームのフォルダではないようです（「データ」フォルダがありません）');
-    H.folderId = folderId;
+    H.folderId = folderId; H.leaving = false;
     const mediaP = scanMedia(listOnce); mediaP.catch(() => {}); // 映像の一覧は、記録を読むのと同時に
     const dataItems = await listOnce(H.dirIds.data);
     const teamFile = newest(dataItems.filter((f) => f.name === 'チーム.json'));
@@ -432,129 +472,183 @@
     if (!H.dirIds.people) throw new Error('「データ/メンバー」フォルダがありません');
     LS.set('kfr.dirs', { folderId, ids: [H.dirIds.data, H.dirIds.people, ...MEDIA_KEYS.map((k) => H.dirIds[k])].filter(Boolean) });
 
-    // 自分のファイル
-    H.mineName = `${safe(me.email)}__${machineId()}.json`;
-    const list = (await listOnce(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.'));
+    const list = await listOnce(H.dirIds.people);
     H.team = await teamP;
-    // 全員のファイル（同じ名前が複数あれば新しいものを使う）。自分の記録を読む・書くのと同時に読む
-    const byName = pickByName(list);
-    const files = {};
-    const names = Object.keys(byName).filter((n) => n !== H.mineName);
-    let done = 0;
-    prog(0.2, `メンバーの記録を読んでいます（0 / ${names.length}）`);
-    const othersP = (async () => {
-      const q = [...names];
-      const one = async () => {
-        for (let n = q.shift(); n; n = q.shift()) {
-          try { files[n] = await readCached(byName[n], cache); H.seen[n] = stamp(byName[n]); } catch (_) {}
-          done++; prog(0.2 + 0.65 * done / names.length, `メンバーの記録を読んでいます（${done} / ${names.length}）`);
-        }
-      };
-      await Promise.all(Array.from({ length: 8 }, one));
-    })();
-    let mineF = byName[H.mineName];
-    const viaShortcut = !!mineF && isShortcut(mineF);
-    if (viaShortcut) mineF = await shortcutTarget(mineF);
-    H.mineId = ''; // 近道の先には書かない（下で、チームのフォルダに本体を新しく作る）
-    let mine = null, note = null;
-    if (mineF) {
-      if (!viaShortcut) H.mineId = mineF.id;
-      let text;
-      try { text = await readText(mineF.id); } catch (e) {
-        throw new Error(`自分の記録ファイルを読めませんでした（${e.message}）。通信を確かめて、開き直してください。記録は書き換えていません。`);
-      }
-      try { mine = JSON.parse(text); if (!validRec(mine)) throw new Error('形が違います'); } catch (_) {
-        mine = null;
-        const moved = `${H.mineName}.broken-${stampNow()}`;
-        try { await createRaw(H.dirIds.people, moved, text); } catch (e) {
-          throw new Error(`自分の記録ファイルが壊れていて、退避もできませんでした（${e.message}）。記録は書き換えていません。`);
-        }
-        note = { kind: 'broken', moved };
-      }
-    }
-    const bk = await BK.get(mineKey());
-    const bkOk = validRec(bk) ? bk : null;
-    if (!mine && bkOk) { mine = bkOk; note = note ? { ...note, restored: true } : { kind: 'missing', restored: true }; }
-    else if (mine && bkOk && (bkOk.updatedAt || 0) > (mine.updatedAt || 0)) { mine = bkOk; note = { kind: 'newer-local', restored: true }; }
-    else if (note) note.restored = false;
-    if (!mine) mine = { v: 1, email: me.email, name: me.name, rec: {} };
-    mine.email = me.email; mine.name = me.name; mine.updatedAt = Date.now();
-    H.mine = mine;
-    H.health = { saveError: '', savedAt: 0, mineNote: note, missing: {}, broken: {}, clock: {} };
-    await BK.put(mineKey(), mine);
-    if (H.mineId) await updateJson(H.mineId, mine); else H.mineId = await createJson(H.dirIds.people, H.mineName, mine);
-
-    await othersP;
-    files[H.mineName] = H.mine;
-    H.files = files;
+    return { list, mediaP };
+  }
+  async function openTeam(me) {
+    const folderId = cfg('folderId');
+    if (!folderId) throw Object.assign(new Error('チームのフォルダがまだ決まっていません'), { noFolder: true });
+    const prog = (ratio, text) => emit('team:progress', { ratio, text }); // 読み込みの割合（画面に出す。ver2）
+    const { list, mediaP } = await findFolder(folderId, prog);
+    const machine = await machineId();
+    prog(0.2, 'メンバーの記録を読んでいます…');
+    if (H.rec) await H.rec.close().catch(() => {});
+    const rec = makeRecords();
+    const r = await rec.open({ me, folderId, machine, list, progress: (n, all) => prog(0.2 + 0.65 * n / Math.max(1, all), `メンバーの記録を読んでいます（${n} / ${all}）`) });
+    H.rec = rec;
     prog(0.88, '映像の一覧を読んでいます…');
     await mediaP;
     PRE.clear();
-    clearInterval(H.pollTimer);
+    H.linked = true;
+    saveSnap();
+    watch();
+    LS.set('kfr.me', r.me);
+    // 控えを、空きが少ないときに勝手に消されないよう頼む（断られることもある）
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {});
+    return { dir: TEAM_DIR, team: H.team, files: r.files, mine: r.mine, me: r.me, health: r.health };
+  }
+
+  /** 開いている間の定期の確認: 20秒ごとに受け取る。つながっていないときは4秒ごとに確かめる */
+  function watch() {
+    clearInterval(H.pollTimer); clearInterval(H.linkTimer);
     H.pollTimer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else flush(); });
-    LS.set('kfr.me', me);
-    return { dir: TEAM_DIR, team: H.team, files, mine: H.mineName, me, health: JSON.parse(JSON.stringify(H.health)) };
+    H.linkTimer = setInterval(() => { if (!document.hidden) comeBack(); }, 4000);
+    if (!H.watching) { H.watching = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) { comeBack(); poll(); } else { H.rec.keep(); flush(); } }); }
+  }
+
+  /*
+   * すぐ開く・オフライン（2026-12-22。決まりはデータ仕様書 9.4。Mac 版と同じ）
+   *  - 前に開いたことがあれば、この端末の控え（自分の記録・ほかの人の写し・フォルダの一覧）で先に開き、裏でつなぐ
+   *  - つなぎ終わるまで（linked が false の間）は Google ドライブに何も書かない。つながったら、先に受け取ってから送る
+   */
+  const SNAP = 'snap|';
+  const saveSnap = () => BK.put(SNAP + H.folderId, { email: H.email, dirIds: H.dirIds, team: H.team, rel2id: H.rel2id, meta: H.meta });
+  /** 控えで開く。開けなければ null */
+  async function openKept(me, offline) {
+    const folderId = cfg('folderId'); if (!folderId) return null;
+    const s = await BK.get(SNAP + folderId);
+    if (!s || !s.team || s.email !== lc(me.email)) return null;
+    const machine = await machineId();
+    Object.assign(H, { dirIds: s.dirIds, team: s.team, rel2id: s.rel2id || {}, meta: s.meta || {}, folderId, email: lc(me.email), leaving: false, linked: false });
+    if (H.rec) await H.rec.close().catch(() => {});
+    const rec = makeRecords();
+    const r = await rec.openKept({ me, folderId, machine, offline });
+    if (!r) return null;
+    H.rec = rec;
+    sendMeta();
+    return { dir: TEAM_DIR, team: H.team, files: r.files, mine: r.mine, me: r.me, health: r.health };
+  }
+  /** 通信に失敗した: 本当につながらないのかを確かめて、オフラインの形にする */
+  async function netDown() { if (H.rec && !H.rec.offline && !(await reachable())) H.rec.setOffline(true); }
+  /** つながっていないとき・まだつないでいないとき: つながったら、受け取ってから送る */
+  let coming = false;
+  async function comeBack() {
+    if (coming || !H.rec || H.leaving || (H.linked && !H.rec.offline)) return;
+    coming = true;
+    const rec = H.rec;
+    try {
+      if (!(await reachable())) return rec.setOffline(true);
+      loadGis();
+      if (!tokenOk()) { if (rec.standin) rec.setOffline(false); if (!H.waiting.length) emit('auth', { ok: false, expired: true }); return; }
+      if (!H.linked) {
+        const me = H.email, who = await window.KFR_WEB.whoAmI();
+        if (who.email !== me) { H.email = me; localStorage.removeItem('kfr.token'); return await openFully(); } // 別の人の合言葉では書かない
+        const { list, mediaP } = await findFolder(H.folderId, () => {});
+        await rec.rejoin({ list });
+        await mediaP;
+        PRE.clear(); H.linked = true; saveSnap(); H.lastSync = Date.now();
+      } else {
+        await rec.poll();
+        rec.setOffline(false);
+        flush();
+      }
+    } catch (e) {
+      console.warn('link', e.message);
+      if (e.network) await netDown();
+      else if (!e.auth && !H.linked && !(e.status === 429 || e.status >= 500)) await openFully(); // フォルダが見えないなど: 最初の画面で理由を出す
+    } finally { coming = false; }
+  }
+  /** 控えを使わずに開き直す（変更は控えに残っている） */
+  async function openFully() {
+    await H.rec.keep();
+    sessionStorage.setItem('kfr.full', '1'); H.leaving = true; location.reload();
+    return new Promise(() => {});
+  }
+  /** オフラインで開いたときは Google のサインインの部品が読めていないので、つながったら読む */
+  function loadGis() {
+    if (MOCK || window.google || H.gisLoading) return;
+    H.gisLoading = true;
+    const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = s.onerror = () => { H.gisLoading = false; };
+    document.head.appendChild(s);
+  }
+
+  /** 記録の読み書き（records.js）に、Google ドライブ・この端末の控え・ほかのタブとのやり取りを渡す */
+  function makeRecords() {
+    const N = { noWait: true };
+    const dir = () => H.dirIds.people;
+    let post = null;
+    const rec = KFRRecords.createRecords({
+      drive: {
+        list: () => children(dir(), N), readText: (f) => readText(f.id, N),
+        create: (name, text) => createJson(dir(), name, text, N), createRaw: (name, text) => createRaw(dir(), name, text),
+        update: (id, text) => updateJson(id, text, N), shortcutTarget,
+      },
+      bk: BK, stamp, emit, ready: tokenOk, needAuth: () => emit('auth', { ok: false, expired: true }), lock: withLock, netDown, post: (m) => { if (post) post(m); },
+    });
+    if (window.BroadcastChannel) {
+      if (H.chan) H.chan.close();
+      H.chan = new BroadcastChannel('kfr-rec-' + H.folderId);
+      H.chan.onmessage = (e) => rec.onPost(e.data);
+      post = (m) => H.chan.postMessage(m);
+    }
+    return rec;
+  }
+  /** 同じブラウザのほかのタブと順番に行う。止まったままのタブが鍵を持ち続けていたら、40秒で引き継ぐ（書く前に合わせるので安全） */
+  async function withLock(name, fn) {
+    if (!navigator.locks) return fn();
+    let got = false;
+    try { return await navigator.locks.request(name, { signal: timeout(40e3) }, () => { got = true; return fn(); }); }
+    catch (e) {
+      if (got || (e.name !== 'TimeoutError' && e.name !== 'AbortError')) throw e;
+      return navigator.locks.request(name, { steal: true }, fn);
+    }
   }
 
   let polling = false, lastScan = 0;
   async function poll() {
-    if (polling || !H.dirIds.people || !tokenOk()) return;
+    if (polling || !H.rec || !H.linked || H.rec.offline) return; // つながっていないときは comeBack が確かめる
+    if (!tokenOk()) { if (!H.waiting.length) emit('auth', { ok: false, expired: true, idle: true }); return; } // 他の人の変更が届かなくなっていることを知らせる
     polling = true;
     try {
-      const list = (await children(H.dirIds.people)).filter((f) => f.name.endsWith('.json') && !f.name.startsWith('.') && f.name !== H.mineName);
-      const byName = pickByName(list);
-      for (const [n, f] of Object.entries(byName)) {
-        if (H.seen[n] === stamp(f)) continue;
-        try { const d = await readCached(f, null); H.seen[n] = stamp(f); emit('team:changed', { file: n, data: d }); } catch (_) {}
-      }
-      for (const n of Object.keys(H.seen)) if (!byName[n]) { delete H.seen[n]; emit('team:changed', { file: n, data: null }); }
-      if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia(); emit('present'); }
+      await H.rec.poll();
+      if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia((id) => children(id, { noWait: true })); emit('present'); saveSnap(); }
       H.lastSync = Date.now();
-    } catch (e) { console.warn('poll', e); } finally { polling = false; }
+    } catch (e) { console.warn('poll', e); if (e.network) netDown(); } finally { polling = false; }
   }
+  const flush = () => (H.rec ? H.rec.flush() : Promise.resolve(true));
+  H.listeners.auth = [(a) => { if (a.ok && H.rec) { if (H.linked && !H.rec.offline) { flush(); poll(); } else comeBack(); } }]; // 入り直したら、待っていた分をすぐ送り・受け取る
+  window.addEventListener('pagehide', () => { if (H.rec && H.rec.dirty) { H.rec.keep(); flush(); } });
+  window.addEventListener('online', () => { if (H.rec) { if (H.linked && !H.rec.offline) { flush(); poll(); } else comeBack(); } });
+  window.addEventListener('offline', () => netDown());
+  // 送れていない変更があるまま閉じようとしたら確かめる（変更はこの端末の控えにあり、次に開いたとき送る）
+  window.addEventListener('beforeunload', (e) => { if (H.rec && H.rec.dirty && !H.leaving && !(H.rec.offline && !H.rec.health().unkept)) { e.preventDefault(); e.returnValue = ''; } });
 
-  /** 自分の変更を記録する（lib/team.js の write と同じ） */
-  function write(patches) {
-    const t = Date.now();
-    for (const p of patches) {
-      if (!p || !/^[\w-]+\/[\w@.+-]+$/.test(p.k || '')) continue;
-      const r = H.mine.rec[p.k] || (H.mine.rec[p.k] = {});
-      for (const [field, value] of Object.entries(p.f || {})) {
-        if (value === undefined) continue;
-        r[field] = [value, p.t || t];
-      }
-    }
-    schedule();
+  /** サインインしたアカウントで見えるチームのフォルダを探す（Mac 版 lib/cloud.js findTeams と同じ探し方。読むだけ） */
+  async function findTeams() {
+    const r = await req('GET', '/drive/v3/files', { params: { ...common, includeItemsFromAllDrives: 'true', corpora: 'allDrives', pageSize: '100', q: "name = 'チーム.json' and trashed = false", fields: 'files(id, name, parents)' } });
+    const get = (id, fields) => req('GET', `/drive/v3/files/${id}`, { params: { ...common, fields } });
+    const seen = new Set();
+    const out = await Promise.all((r.files || []).map(async (f) => {
+      try {
+        const data = await get(f.parents[0], 'id, name, parents'); if (data.name !== DIRS.data) return null;
+        const id = data.parents[0]; if (seen.has(id)) return null; seen.add(id);
+        const t = await get(id, 'id, name, driveId');
+        const dr = t.driveId ? await req('GET', `/drive/v3/drives/${t.driveId}`, { params: { fields: 'name' } }).catch(() => ({})) : null;
+        return { folderId: id, name: t.name || 'チームのフォルダ', shared: !!dr, where: dr ? `共有ドライブ${dr.name ? `「${dr.name}」` : ''}` : 'マイドライブ・共有アイテム' };
+      } catch (_) { return null; }
+    }));
+    return out.filter(Boolean).sort((a, b) => (b.shared - a.shared) || a.name.localeCompare(b.name));
   }
-  function schedule() { H.dirty = true; clearTimeout(H.saveTimer); H.saveTimer = setTimeout(flush, 1200); emit('saving', { pending: true }); }
-  async function flush() {
-    clearTimeout(H.saveTimer);
-    if (!H.dirty || !H.mine || !H.mineId) return;
-    if (H.saving) { H.saveTimer = setTimeout(flush, 800); return; }
-    H.saving = true; H.dirty = false;
-    try {
-      H.mine.updatedAt = Date.now();
-      await BK.put(mineKey(), H.mine); // 先にこの iPad の控えへ
-      await updateJson(H.mineId, H.mine);
-      emit('saving', { pending: H.dirty, savedAt: Date.now() });
-    } catch (e) {
-      H.dirty = true;
-      emit('saving', { pending: true, error: e.message });
-      H.saveTimer = setTimeout(flush, 15000); // 電波がないときなどは後でもう一度
-    } finally { H.saving = false; }
-  }
-  window.addEventListener('pagehide', () => { if (H.dirty) flush(); });
-  window.addEventListener('online', () => { if (H.dirty) flush(); });
 
   const relOf = (p) => (p && p.startsWith(TEAM_DIR + '/') ? p.slice(TEAM_DIR.length + 1) : '');
 
   // ---------------------------------------------------------------- 画面に渡す（Mac 版の window.api と同じ名前）
   window.KFR_WEB = {
-    fileUrl: (p) => { if (/^webfile:/.test(p || '')) return (LOCAL[p] || {}).url || ''; const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
+    fileUrl: (p) => { if (/^blob:/.test(p || '')) return p; if (/^webthumb:/.test(p || '')) return THUMBS[p] ? THUMB_URL[p] || (THUMB_URL[p] = URL.createObjectURL(THUMBS[p])) : ''; if (/^webfile:/.test(p || '')) return (LOCAL[p] || {}).url || ''; const id = H.rel2id[relOf(p)]; return id ? `media/${id}` : ''; },
     signIn, silentSignIn, flush, poll, prefetch, tokenOk, needToken, startSW, authError: () => H.authError || '',
-    state: () => ({ email: H.email, exp: H.exp, dirty: H.dirty, lastSync: H.lastSync, folderId: H.folderId }),
-    hasConfig: () => !!cfg('clientId') && !!cfg('folderId'),
+    state: () => ({ email: H.email, exp: H.exp, dirty: !!H.rec && H.rec.dirty, lastSync: H.lastSync, folderId: H.folderId }),
+    hasConfig: () => !!cfg('clientId'), // チームのフォルダは、分からなければサインインの後に探す
     // 貼り付けた専用のリンク（…#client=…&folder=…）から設定を覚える。ホーム画面に追加したアプリは
     // Safari と保存場所が別なので、そこでは一度リンクを貼ってもらう（iPad の決まり）
     setConfigFromLink: (text) => {
@@ -574,14 +668,30 @@
       return { email: H.email, name: r.user.displayName || '' };
     },
     savedMe: () => LS.get('kfr.me', null),
+    emit, canPick: () => canPick(), findTeams, openKept, reachable, keepPage,
+    /** 控えで開いた画面が出そろった後に、裏でつなぎ始める（先に始めると、届いた変更を画面が受け取れない） */
+    link: () => { watch(); comeBack(); },
+    /** 開くチームのフォルダを変える（この端末に覚える） */
+    setFolder: (id) => { localStorage.setItem('kfr.folderId', id); H.folderId = ''; },
+    folderId: () => cfg('folderId'),
+    machine: () => H.machine || '',
+    leaving: () => { H.leaving = true; },
+    /** この試合の映像が、もう Google ドライブに届いているか（名前に [試合の番号] を付けている。届き終わったものだけが一覧に出る） */
+    uploaded(gameId) {
+      const hit = Object.keys(H.rel2id).filter((r) => (r.startsWith(DIRS.games + '/') || r.startsWith(DIRS.singles + '/')) && r.includes(`[${gameId}].`)).map((rel) => ({ rel, size: ((H.meta || {})[H.rel2id[rel]] || {}).size || 0 })).filter((x) => x.size > 0);
+      return hit[0] || null;
+    },
+    /** 別のタブでこの試合を送っている途中か */
+    async sending(gameId) { if (!navigator.locks || !navigator.locks.query) return false; const q = await navigator.locks.query(); return q.held.some((l) => l.name === 'kfr-up-' + gameId); },
     signOut() {
-      try { if (!MOCK && H.token && google.accounts.oauth2.revoke) google.accounts.oauth2.revoke(H.token, () => {}); } catch (_) {}
+      // この端末のサインインだけを消す（2026-12-22 本多の決定）。Google の許可まで取り消すと、同じ人のほかの端末や Mac 版まで切れることがあるため
+      H.leaving = true;
       sessionStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.me');
       H.token = ''; H.exp = 0;
       // 取り置き（ほかの人の記録・サムネイル）は、この端末に残さない。自分の記録の控えは残す
       const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
       if (sw) sw.postMessage({ type: 'forget' });
-      return BK.drop(CACHE);
+      return Promise.all([BK.drop(CACHE), BK.drop(CTHUMB), BK.drop(SNAP), dropSaved()]);
     },
   };
 
@@ -591,13 +701,103 @@
   // AVI・WMV など、ブラウザで読めない古い形式は Mac 版で追加してもらう。
   const LOCAL = {};   // 'webfile:<番号>' → { file, url }
   const THUMBS = {};  // 'webthumb:<番号>' → Blob（JPEG）
+  const THUMB_URL = {};
   let localSeq = 0;
   const JOBC = {};    // 中止を押した仕事
   function addLocal(file) { const k = `webfile:${++localSeq}`; LOCAL[k] = { file, url: URL.createObjectURL(file) }; return k; }
-  function pickFiles() {
+  /** この端末にある、その試合の映像（選んだ元のファイル・保存したもの） */
+  const localFile = (gameId) => { const L = H.localGames[gameId]; return (L && L.fileOk && L.playable && LOCAL[L.file] && LOCAL[L.file].file) || null; };
+
+  // ---------------------------------------------------------------- 試合映像を「この端末に保存」（Mac 版の「このMacに保存」と同じ。オフラインでも使える）
+  // 端末の中の置き場所（OPFS の kfr-saved）に置く。どの試合のものかは localStorage の kfr.saved = { 試合: { rel, name, size, title } }
+  const savedInfo = () => LS.get('kfr.saved', {}) || {};
+  const savedDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('kfr-saved', { create: true });
+  let savedP = null;
+  /** 前に保存した映像を使えるようにする（開いたときに1回。ブラウザが消していたものは、なかったことにする） */
+  const loadSaved = () => savedP || (savedP = (async () => {
+    const all = savedInfo(); if (!Object.keys(all).length) return;
+    const dir = await savedDir();
+    for (const [id, x] of Object.entries(all)) {
+      const f = await dir.getFileHandle(x.name).then((h) => h.getFile()).catch(() => null);
+      if (f && f.size === x.size) useSaved(id, x, f); else { delete all[id]; dir.removeEntry(x.name).catch(() => {}); }
+    }
+    LS.set('kfr.saved', all);
+  })().catch((e) => console.warn('saved', e)));
+  function useSaved(id, x, f) {
+    const k = addLocal(new File([f], x.name, { type: 'video/mp4' })); // .mov も mp4 として渡す（sw.js と同じ理由）
+    LOCAL[k].asIs = true;
+    return (H.localGames[id] = { file: k, fileOk: true, playable: true, savedFrom: x.rel });
+  }
+  async function saveGameLocal({ id, rel, title, jobId }) {
+    return runJob(jobId, `${HERE}に保存（${title || ''}）`, (cancelled) => (window.KFR_CONV ? KFR_CONV.hold : (f) => f())(async () => {
+      const src = await driveSrc(rel);
+      if (navigator.storage.persist) await navigator.storage.persist().catch(() => {});
+      const est = await navigator.storage.estimate().catch(() => null);
+      if (est && est.quota && est.quota - est.usage < src.size * 1.02) throw new Error(`この端末の空き容量が足りません（${(src.size / 1e9).toFixed(1)}GB 必要です）`);
+      const dir = await savedDir(), name = `${id}-${Date.now()}.mp4`;
+      const fh = await dir.getFileHandle(name, { create: true });
+      if (!fh.createWritable) { await dir.removeEntry(name); throw new Error('このブラウザでは保存できません。ブラウザ（iPad は iPadOS）を新しくしてください'); }
+      const w = await fh.createWritable();
+      try {
+        // 8MB ずつ、3つ先まで同時に受け取り、順番に書く
+        const STEP = 8 * 1024 * 1024, wait = [];
+        let at = 0, got = 0;
+        const next = () => { if (at < src.size) { const p = src.read(at, Math.min(at + STEP, src.size)); p.catch(() => {}); wait.push(p); at += STEP; } };
+        next(); next(); next();
+        while (wait.length) {
+          const b = await wait.shift(); stopIf(cancelled); next();
+          await w.write(b); got += b.length;
+          job(jobId, { ratio: got / src.size, message: `${Math.round(got / 1e6)} / ${Math.round(src.size / 1e6)} MB（${KEEP}）` });
+        }
+        await w.close();
+      } catch (e) { await w.abort().catch(() => {}); await dir.removeEntry(name).catch(() => {}); throw e; }
+      const old = savedInfo()[id], x = { rel, name, size: src.size, title: title || '' };
+      LS.set('kfr.saved', { ...savedInfo(), [id]: x });
+      if (old) dir.removeEntry(old.name).catch(() => {});
+      return useSaved(id, x, await fh.getFile());
+    }));
+  }
+  async function removeGameLocal(id) {
+    const all = savedInfo(), x = all[id]; if (!x) throw new Error('この端末に保存した映像ではありません');
+    await (await savedDir()).removeEntry(x.name).catch(() => {});
+    delete all[id]; LS.set('kfr.saved', all);
+    delete H.localGames[id];
+    return {};
+  }
+  /** 保存した映像を全部消す（サインアウトのとき。人に渡す端末に試合映像を残さない） */
+  async function dropSaved() {
+    localStorage.removeItem('kfr.saved');
+    await (await navigator.storage.getDirectory()).removeEntry('kfr-saved', { recursive: true }).catch(() => {});
+  }
+  /** この端末の使い具合（設定の「データ系」） */
+  async function webStorage() {
+    const est = await navigator.storage.estimate().catch(() => ({}));
+    let seen = 0; try { seen = (await (await caches.open('kfr-vid-1')).keys()).length * 2 * 1024 * 1024; } catch (_) {}
+    return { free: est.quota ? est.quota - est.usage : null, seen, persisted: !!H.persisted, saved: Object.entries(savedInfo()).map(([id, x]) => ({ id, title: x.title, size: x.size })) };
+  }
+  let warming = false;
+  const warmed = new Set();
+  /** 上から数本の映像の最初と最後（目次）を先に読んで、取り置く（sw.js）。通信量を抑える設定のときはしない */
+  async function warmVideos(rels) {
+    if (warming || !tokenOk() || !H.linked || window.KFR_PHONE || (navigator.connection && navigator.connection.saveData)) return false;
+    warming = true;
+    try {
+      const B = 2 * 1024 * 1024;
+      for (const rel of rels) {
+        const id = H.rel2id[rel], size = id && ((H.meta || {})[id] || {}).size;
+        if (!size || warmed.has(id)) continue;
+        warmed.add(id);
+        const tail = Math.floor((size - 1) / B) * B;
+        for (const [s, e] of tail ? [[0, B - 1], [tail, size - 1]] : [[0, size - 1]]) await fetch(`media/${id}`, { headers: { Range: `bytes=${s}-${e}` } }).then((r) => r.arrayBuffer());
+      }
+      return true;
+    } catch (_) { return false; } finally { warming = false; }
+  }
+
+  function pickFiles(multiple = true) {
     return new Promise((resolve) => {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.multiple = true; inp.accept = 'video/*,.mp4,.mov,.m4v,.mkv,.webm,.ts,.mts,.m2ts';
+      inp.type = 'file'; inp.multiple = multiple; inp.accept = 'video/*,.mp4,.mov,.m4v,.mkv,.webm,.ts,.mts,.m2ts';
       inp.style.display = 'none'; document.body.appendChild(inp);
       let fin = false;
       const end = (list) => { if (fin) return; fin = true; inp.remove(); resolve(list); };
@@ -625,6 +825,7 @@
     if (!ok) {
       if (!p) throw new Error('この形式の映像は、ウェブ版では読めません（AVI・WMV などの古い形式）。Mac 版で追加してください');
       if (!conv) throw new Error('この映像は変換が必要ですが、このブラウザではできません。ブラウザを新しくするか、Mac 版で追加してください');
+      if (!p.canDecodeAudio) throw new Error('この映像の音声の形式（AC-3 など）は、このブラウザでは変換できません。Mac 版で追加してください');
       if (!copyable && !p.canDecode) throw new Error('この映像は、このブラウザでは変換できません。Mac 版で追加してください');
     }
     // どの端末でも再生できる形ならそのまま送る。変換できないブラウザでは、ここで再生できればそのまま送る（前の版と同じ）
@@ -635,6 +836,7 @@
       hasAudio: p ? p.hasAudio : v.audioTracks ? v.audioTracks.length > 0 : (v.mozHasAudio != null ? v.mozHasAudio : true),
       size: L.file.size, format: p && /transport/i.test(p.format) ? 'mpegts' : (L.file.name.match(/\.([^.]+)$/) || ['', 'mp4'])[1].toLowerCase(),
     };
+    L.asIs = ok; // この端末でそのまま再生できるか
     let thumb = null;
     if (!ok) {
       const blob = await KFR_CONV.thumb(L.file, Math.min(info.duration * 0.1, 600));
@@ -668,10 +870,14 @@
     }
     PUBLIC_DONE.add(id);
   }
+  const MIN_SHARE_BYTES = 20000; // Mac 版（main.js）と同じ
+  const shareBroken = (rel) => rel.startsWith(DIRS.shareMedia + '/') && !!H.rel2id[rel] && !!(H.meta || {})[H.rel2id[rel]] && H.meta[H.rel2id[rel]].size < MIN_SHARE_BYTES;
   async function sharePublish({ rel, payload }) {
     await scanMedia(); // アップロードしたばかりの映像も見つけられるように
     // まだ Google ドライブに無い映像は、今回は外して公開し、あとで足す
-    const { payload: out, missing, waiting } = KFRShare.withIds(payload, H.rel2id, { dropMissing: true });
+    // 送る用に作った映像が空・途中までのものは、外して公開し、画面で作り直す（Mac 版と同じ）
+    const broken = KFRShare.payloadRels(payload).filter((r) => shareBroken(r));
+    const { payload: out, missing, waiting } = KFRShare.withIds(payload, Object.fromEntries(Object.entries(H.rel2id).filter(([r]) => !broken.includes(r))), { dropMissing: true });
     for (const id of new Set(KFRShare.payloadRels(out))) await makePublic(id);
     if (!H.dirIds.pages) H.dirIds.pages = await createFolder(H.folderId, DIRS.pages);
     const name = rel.split('/').pop();
@@ -679,7 +885,7 @@
     let fileId;
     if (ex) { fileId = ex.id; await updateJson(fileId, out); } else fileId = await createJson(H.dirIds.pages, name, out);
     await makePublic(fileId);
-    return { fileId, missing, waiting };
+    return { fileId, missing, waiting, broken };
   }
   /** 選手がこの選手ページを開けるか、鍵だけで確かめる（このページの場所から聞くので、鍵の「ウェブサイトの制限」にそのまま合う） */
   const shareCheck = ({ apiKey, fileId }) => KFRShare.checkAccess({ apiKey, fileId, fetchFn: (u, o) => fetch(u, o), base: DRIVE });
@@ -702,20 +908,39 @@
   }
   /** 試合映像・クリップ素材・サムネイルのフォルダ（なければ作る） */
   async function ensureDir(key) {
-    if (!H.dirIds[key]) H.dirIds[key] = await createFolder(H.folderId, DIRS[key]);
+    if (!H.dirIds[key]) { // 作る前に、ほかの人が作っていないか確かめる（同じ名前のフォルダを2つ作らない）
+      const hit = (await children(H.folderId)).find((f) => f.mimeType === FOLDER_MIME && f.name === DIRS[key]);
+      H.dirIds[key] = hit ? hit.id : await createFolder(H.folderId, DIRS[key]);
+    }
     return H.dirIds[key];
   }
   /**
    * 大きなファイルを、少しずつ（8MB ごと）Google ドライブへ送る（途切れても続きから送り直す）
    * https://developers.google.com/drive/api/guides/manage-uploads#resumable
    */
-  async function uploadBlob(parentId, name, blob, onProgress = () => {}, cancelled = () => false) {
-    await needToken();
-    const init = await fetch(`${DRIVE}/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id`, {
-      method: 'POST',
+  async function uploadBlob(parentId, name, blob, onProgress = () => {}, cancelled = () => false, replaceId = '') {
+    const work = () => sendBlob(parentId, name, blob, onProgress, cancelled, replaceId);
+    return window.KFR_CONV ? KFR_CONV.hold(work) : work(); // 送り終わるまで画面を暗くせず、閉じようとしたら知らせる
+  }
+  /** replaceId: 同じ名前のファイルがもうあるとき、新しく作らずに中身を差し替える（番号が変わらないので、公開中の選手ページもそのまま使える） */
+  async function sendBlob(parentId, name, blob, onProgress, cancelled, replaceId) {
+    const start = async () => {
+      await needToken();
+      return fetch(`${DRIVE}/upload/drive/v3/files${replaceId ? '/' + replaceId : ''}?uploadType=resumable&supportsAllDrives=true&fields=id`, {
+      method: replaceId ? 'PATCH' : 'POST',
       headers: { Authorization: 'Bearer ' + H.token, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'application/octet-stream', 'X-Upload-Content-Length': String(blob.size) },
-      body: JSON.stringify({ name, parents: [parentId] }),
-    });
+      body: JSON.stringify(replaceId ? {} : { name, parents: [parentId] }),
+      });
+    };
+    let init = null;
+    for (let tries = 0; ; tries++) {
+      try { init = await start(); } catch (_) { init = null; }
+      if (init && init.status === 401 && tries < 2) { H.exp = 0; continue; }
+      if (init && init.status < 500 && init.status !== 429) break;
+      if (tries >= 3) { if (!init) throw new Error('インターネットにつながらないため、アップロードを始められませんでした'); break; }
+      if (cancelled()) throw Object.assign(new Error('中止しました'), { cancelled: true });
+      await new Promise((res) => setTimeout(res, 1500 * (tries + 1)));
+    }
     if (!init.ok) throw new Error(init.status === 403 ? 'Google ドライブで許可されていません（フォルダが「編集者」で共有されているか確かめてください）' : `アップロードを始められませんでした（${init.status}）`);
     const loc = init.headers.get('Location') || init.headers.get('location');
     if (!loc) throw new Error('アップロードを始められませんでした（Google ドライブから送り先が返ってきませんでした）');
@@ -782,14 +1007,39 @@
     } catch (e) { job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message }); throw e; }
   }
   const stopIf = (c) => { if (c()) throw Object.assign(new Error('中止しました'), { cancelled: true }); };
+  // ---------------------------------------------------------------- クリップごとのサムネイル（プレイリストの一覧など）
+  const CTHUMB = 'cthumb|', CTHUMB_MAX = 400;
+  let thumbQ = Promise.resolve();
+  /** その場面の絵を1枚読んで、この端末に取り置く。作れないときは null（試合のサムネイルを出す） */
+  async function clipThumb(clipId, t, gameId, rel) {
+    const key = `${CTHUMB}${H.folderId}|${clipId}|${(+t).toFixed(1)}`;
+    let blob = await BK.get(key);
+    if (!blob) {
+      if (!window.KFR_CONV || typeof VideoDecoder === 'undefined' || !tokenOk()) return null;
+      const f = localFile(gameId); if (!f && !H.rel2id[rel]) return null;
+      const p = thumbQ.then(() => KFR_CONV.clipThumb(f ? 'l:' + gameId : rel, async () => f || driveSrc(rel), +t, 360)); // 1枚ずつ
+      thumbQ = p.catch(() => {});
+      blob = await p; if (!blob) return null;
+      if (await BK.count(CTHUMB) > CTHUMB_MAX) await BK.drop(CTHUMB); // たまりすぎたら一度空にする
+      BK.putBlob(key, blob);
+    }
+    const k = `webthumb:${++localSeq}`; THUMBS[k] = blob; return k;
+  }
   /** できた動画を送り、端末の中の一時的なファイルを消す */
   async function sendMade(made, key, name, onProgress, cancelled) {
     try {
-      const id = await uploadBlob(await ensureDir(key), name, made.blob, onProgress, cancelled);
-      const rel = `${DIRS[key]}/${name}`; H.rel2id[rel] = id;
-      if (H.meta) { H.meta[id] = { size: made.blob.size, mimeType: 'video/mp4', name, stamp: '' }; }
+      const rel = `${DIRS[key]}/${name}`;
+      const id = await uploadBlob(await ensureDir(key), name, made.blob, onProgress, cancelled, H.rel2id[rel]);
+      addFile(rel, id, made.blob.size, 'video/mp4');
       return { rel, size: made.blob.size };
     } finally { await made.drop(); }
+  }
+  /** 選手に送る映像を、送る前に確かめる（映像が入っていて、長さが合うか）。だめなら送らない */
+  async function checkMade(made, sec) {
+    const p = await KFR_CONV.probe(made.blob);
+    if (p && p.width && made.blob.size >= MIN_SHARE_BYTES && (!sec || p.duration > Math.min(sec * 0.8, sec - 1.5))) return;
+    await made.drop();
+    throw new Error('送る用の映像をうまく作れませんでした。もう一度試してください');
   }
   const canPlay = (blob) => new Promise((res) => {
     const v = document.createElement('video'), url = URL.createObjectURL(blob);
@@ -815,36 +1065,140 @@
       await scanMedia();
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        if (H.rel2id[it.out]) continue;
+        if (H.rel2id[it.out] && !shareBroken(it.out)) continue;
         const at = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}本目: ${m}（${KEEP}）` });
         const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.cut(await driveSrc(it.rel), it.start, it.end, { cancelled, onProgress: (r) => at(r * 0.7, '切り出し中') }); });
+        await checkMade(made, it.end - it.start);
         await sendMade(made, 'shareMedia', it.out.split('/').pop(), (r) => at(0.7 + r * 0.3, 'アップロード中'), cancelled);
       }
       return true;
     });
   }
   /** 試合まるごとの、選手用の軽い版（720p） */
-  async function shareLite({ rel, out, title, jobId }) {
+  async function shareLite({ rel, out, title, duration, jobId }) {
     return runJob(jobId, `選手用の軽い版: ${title}`, async (cancelled) => {
       await scanMedia();
-      if (H.rel2id[out]) return { rel: out };
+      if (H.rel2id[out] && !shareBroken(out)) return { rel: out };
       const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.lite(await driveSrc(rel), { cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.8, message: `軽くしています ${pct(r)}（${KEEP}）` }) }); });
+      await checkMade(made, +duration || 0);
       return sendMade(made, 'shareMedia', out.split('/').pop(), (r) => job(jobId, { ratio: 0.8 + r * 0.2, message: `アップロード中 ${pct(r)}` }), cancelled);
     });
   }
 
-  // ---------------------------------------------------------------- 書き出し（再生しながら録画。webapp/record.js）
+  // ---------------------------------------------------------------- 書き出し（convert.js の compose。だめなときは再生しながら録画 = record.js）
   const recItem = (it, extra = {}) => ({ url: H.rel2id[it.rel] ? `media/${H.rel2id[it.rel]}` : '', start: it.start, end: it.end, title: it.title, telop: it.telop, ...extra });
-  async function recordJob(jobId, label, items, opts, name) {
+  // 書き出し先: Chrome・Edge は場所を選べる。ほかのブラウザ（Safari・iPad）はダウンロードに入る
+  const canPick = () => !!window.showSaveFilePicker && !!window.showDirectoryPicker;
+  const aborted = (e) => { if (e.name === 'AbortError') return null; throw new Error('保存する場所を開けませんでした（' + e.message + '）'); };
+  const pickSave = async (name) => (canPick() ? showSaveFilePicker({ suggestedName: sanitize(name || 'プレイリスト') + '.mp4', types: [{ description: '動画（mp4）', accept: { 'video/mp4': ['.mp4'] } }] }).then((file) => ({ file }), aborted) : 'download');
+  const pickDir = async () => (canPick() ? showDirectoryPicker({ mode: 'readwrite' }).then((dir) => ({ dir }), aborted) : 'download');
+  let savedTo = 'download';
+  /** できた動画を、選んだ場所かダウンロードに保存する。名前が重なれば (2) などを付ける */
+  async function saveOut(blob, name, ext, to) {
+    let fh = to && to.file, file = sanitize(name) + ext;
+    if (to && to.dir) {
+      for (let n = 2; await to.dir.getFileHandle(file).then(() => true, () => false); n++) file = `${sanitize(name)} (${n})${ext}`;
+      fh = await to.dir.getFileHandle(file, { create: true });
+    }
+    savedTo = fh ? 'picked' : 'download';
+    if (!fh) { KFR_REC.download(blob, file); return file; }
+    const w = await fh.createWritable(); await blob.stream().pipeTo(w);
+    return fh.name;
+  }
+  /** 書き出しの元の映像: この端末にあればそれ、なければ Google ドライブ */
+  async function exportSrc(it, seen) {
+    const key = it.gameId || it.rel;
+    if (!seen[key]) { const f = localFile(it.gameId); seen[key] = f || await driveSrc(it.rel); }
+    return seen[key];
+  }
+  /** 直接 mp4 を作れるか（作れないブラウザ・形式では、前からの「再生しながら録画」にする） */
+  async function canCompose(items, seen) {
+    if (!window.KFR_CONV || !(await KFR_CONV.supported())) return false;
+    for (const it of items) { const s = await exportSrc(it, seen); if (s.ok == null) s.ok = await KFR_CONV.readable(s); if (!s.ok) return false; }
+    return true;
+  }
+  async function exportPlaylist({ items, name, output, preset, gapSeconds, burnTitle, jobId }) {
+    const label = `プレイリスト書き出し: ${name}`, seen = {};
+    const list = items.map((it) => ({ ...it, burnTitle }));
+    job(jobId, { state: 'running', ratio: 0, message: '準備しています…', label });
+    let direct = false;
+    try { direct = await canCompose(list, seen); } catch (e) { job(jobId, { state: 'error', message: e.message }); throw e; }
+    if (!direct) return recordJob(jobId, label, list.map((it) => recItem(it, { burnTitle })), { preset, gapSeconds }, name, output);
+    return runJob(jobId, label, async (cancelled) => {
+      const [w, h] = KFR_REC.PRESETS[preset] || KFR_REC.PRESETS['1080p'];
+      for (const it of list) it.src = seen[it.gameId || it.rel];
+      const made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.compose(list, { w, h, gap: gapSeconds, draw: KFR_REC.drawText, cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.98, message: `書き出し中 ${pct(r)}（${KEEP}）` }) }); });
+      return saveMade(made, name, output);
+    });
+  }
+  async function saveMade(made, name, to) {
+    const file = await saveOut(made.blob, name, '.mp4', to);
+    if (savedTo === 'picked') await made.drop(); else setTimeout(() => made.drop(), 10 * 60e3); // ダウンロードが終わるまでは消さない
+    return { output: file, size: made.blob.size };
+  }
+  /** 選んだクリップを1本ずつ mp4 に（元の大きさのまま）。1つの仕事として進み具合を出す */
+  async function exportClips({ items, dir, jobId }) {
+    const label = `クリップ書き出し（${items.length}本）`, seen = {}, outs = [];
+    return runJob(jobId, label, async (cancelled) => {
+      const direct = await canCompose(items, seen);
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i], show = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}  ${it.title}${m ? '  ' + m : ''}（${KEEP}）` });
+        if (!direct) { stopIf(cancelled); const r = await recordOne([recItem(it)], { preset: '1080p', cancelled, onProgress: (x) => show(x, '録画中') }); outs.push(await saveOut(r.blob, it.title, r.ext, dir)); continue; }
+        const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.master(await exportSrc(it, seen), it.start, it.end, { cancelled, onProgress: show }); });
+        outs.push((await saveMade(made, it.title, dir)).output);
+      }
+      return outs;
+    });
+  }
+  async function recordOne(items, opts) {
     if (!window.KFR_REC || !KFR_REC.supported()) throw new Error('このブラウザでは書き出しができません（Safari・Chrome の新しい版で開いてください）');
     if (items.some((x) => !x.url)) throw new Error('映像がまだ Google ドライブに届いていないクリップがあります');
+    return KFR_REC.record(items, opts);
+  }
+  async function recordJob(jobId, label, items, opts, name, to) {
     job(jobId, { state: 'running', ratio: 0, message: '再生しながら録画しています（この画面を開いたままにしてください）', label });
     try {
-      const r = await KFR_REC.record(items, { ...opts, cancelled: () => !!JOBC[jobId], onProgress: (x, m) => job(jobId, { ratio: x, message: `録画中 ${Math.round(x * 100)}%  ${m || ''}` }) });
-      const file = sanitize(name) + r.ext;
-      KFR_REC.download(r.blob, file);
-      job(jobId, { state: 'done', ratio: 1, message: 'ダウンロードしました' });
+      const r = await recordOne(items, { ...opts, cancelled: () => !!JOBC[jobId], onProgress: (x, m) => job(jobId, { ratio: x, message: `録画中 ${Math.round(x * 100)}%  ${m || ''}` }) });
+      const file = await saveOut(r.blob, name, r.ext, to);
+      job(jobId, { state: 'done', ratio: 1, message: 'できました' });
       return { output: file, size: r.blob.size };
+    } catch (e) {
+      job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
+      throw e;
+    }
+  }
+
+  /** 送っている試合の印（別のタブが「途中で止まった」と間違えないように） */
+  const upLock = (gameId, fn) => (navigator.locks ? navigator.locks.request('kfr-up-' + gameId, fn) : fn());
+  async function addGameNow({ gameId, title, file, info, playable, jobId, folder }) {
+    const L = LOCAL[file]; if (!L) throw new Error('元のファイルが見つかりません。もう一度選んでください');
+    const key = folder === 'single' ? 'singles' : 'games';
+    if ((!info.asIs || playable === false) && window.KFR_CONV && await KFR_CONV.supported()) {
+      return runJob(jobId, `チームのフォルダへ: ${title}`, async (cancelled) => {
+        const show = (r) => { job(jobId, { ratio: r * 0.6, message: `再生できる形式（mp4）に変換中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'convert', ratio: r }); };
+        const made = await KFR_CONV.queue(async () => {
+          stopIf(cancelled);
+          const force = info.mp4 && playable === false; // mp4 なのに再生できないときは、入れ物を替えても直らない
+          let r = await KFR_CONV.convert(L.file, { force, cancelled, onProgress: show });
+          if (!r.transcoded && !(await canPlay(r.blob))) { await r.drop(); r = await KFR_CONV.convert(L.file, { force: true, cancelled, onProgress: show }); }
+          return r;
+        });
+        const up = await sendMade(made, key, `${sanitize(title)} [${gameId}].mp4`, (r) => { job(jobId, { ratio: 0.6 + r * 0.4, message: `アップロード中 ${pct(r)}` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); }, cancelled);
+        return { ...up, transcoded: true, height: made.height, copied: true };
+      });
+    }
+    const ext = ((L.file.name.match(/\.[^.]+$/) || ['.mp4'])[0]).toLowerCase();
+    const name = `${sanitize(title)} [${gameId}]${ext}`;
+    const label = `Google ドライブへ: ${title}`;
+    job(jobId, { state: 'running', ratio: 0, message: 'アップロード中 0%', label });
+    try {
+      const id = await uploadBlob(await ensureDir(key), name, L.file, (r) => {
+        job(jobId, { ratio: r, message: `アップロード中 ${Math.round(r * 100)}%（${KEEP}・${(r * L.file.size / 1e9).toFixed(2)} / ${(L.file.size / 1e9).toFixed(2)}GB）` });
+        emit('gameadd', { gameId, phase: 'copy', ratio: r });
+      }, () => !!JOBC[jobId]);
+      const rel = `${DIRS[key]}/${name}`; addFile(rel, id, L.file.size, L.file.type || 'video/mp4');
+      job(jobId, { state: 'done', ratio: 1, message: 'アップロードしました' });
+      return { rel, size: L.file.size, transcoded: false, height: info.height, copied: true };
     } catch (e) {
       job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
       throw e;
@@ -854,39 +1208,63 @@
   window.api = {
     env: { web: true },
     on: (ch, f) => { (H.listeners[ch] || (H.listeners[ch] = [])).push(f); },
-    localGet: async () => ({ games: {}, settings: settings(), paths: { root: '', exports: '', share: '', thumbs: '', app: '' }, font: true, free: null, version: window.KFR_WEB_VERSION || '', build: 'web' }),
+    localGet: async () => (await loadSaved(), { games: { ...H.localGames }, settings: settings(), paths: { root: '', exports: '', share: '', thumbs: '', app: '' }, font: true, free: null, version: window.KFR_WEB_VERSION || '', build: 'web' }),
     settings: async (patch) => { const s = { ...LS.get('kfr.settings', {}), ...patch }; LS.set('kfr.settings', s); return s; },
     setTheme: async (theme) => { const s = { ...LS.get('kfr.settings', {}), theme }; LS.set('kfr.settings', s); return theme; },
-    diskFree: async () => null,
+    diskFree: async () => (await webStorage()).free,
+    webStorage, saveGameLocal, removeGameLocal, warmVideos,
+    /** 見た映像の取り置きを消す（保存した試合はそのまま） */
+    clearSeen: () => caches.delete('kfr-vid-1'),
 
     teamOpen: async ({ me }) => openTeam(me),
-    teamWrite: async (patches) => write(patches),
-    // 画面の上の帯（記録の状態）から呼ばれるもの。Web 版は自分の記録の控えだけ（他の人の写しはまだない）
-    teamHealth: async () => JSON.parse(JSON.stringify(H.health || {})),
-    teamFlush: async () => { H.dirty = true; await flush(); return !H.dirty; },
-    teamDismissNote: async () => { if (H.health) { H.health.mineNote = null; emit('team:health', JSON.parse(JSON.stringify(H.health))); } return true; },
-    teamName: async (name) => { if (H.mine) { H.mine.name = name; const m = LS.get('kfr.me', {}); LS.set('kfr.me', { ...m, name }); schedule(); } },
-    teamMeta: async (key, value) => { if (H.mine && key === 'sync' && JSON.stringify(H.mine.sync) !== JSON.stringify(value)) { H.mine.sync = value; schedule(); } },
-    teamClose: async () => { await flush(); clearInterval(H.pollTimer); },
+    teamWrite: async (patches) => H.rec.write(patches),
+    // 画面の上の帯（記録の状態）から呼ばれるもの（records.js）
+    teamHealth: async () => (H.rec ? H.rec.health() : null),
+    teamFlush: async () => (H.rec ? H.rec.sendNow() : true),
+    teamDismissNote: async () => H.rec.dismissNote(),
+    teamRestoreMember: async (f) => H.rec.restoreMember(f),
+    teamForgetMember: async (f) => H.rec.forgetMember(f),
+    teamName: async (name) => { const m = LS.get('kfr.me', {}); LS.set('kfr.me', { ...m, name }); if (H.rec) H.rec.setName(name); },
+    teamMeta: async (key, value) => { if (H.rec) H.rec.setMeta(key, value); },
+    teamClose: async () => { clearInterval(H.pollTimer); return H.rec ? H.rec.close() : true; },
     teamWebUrl: async () => (H.folderId ? `https://drive.google.com/drive/folders/${H.folderId}` : ''),
     teamExists: async (rels) => Object.fromEntries(rels.map((r) => [r, !!H.rel2id[r]])),
-    teamSyncState: async (rels) => Object.fromEntries(rels.map((r) => [r, H.rel2id[r] ? { exists: true, local: false, cachedPct: 0, uploaded: true } : { exists: false }])),
+    teamSyncState: async (rels) => Object.fromEntries(rels.map((r) => [r, H.rel2id[r] ? { exists: true, local: Object.values(H.localGames).some((x) => x.savedFrom === r), cachedPct: 0, uploaded: true, size: ((H.meta || {})[H.rel2id[r]] || {}).size || 0 } : { exists: false }])),
     teamStatus: async () => ({}),
     teamRemove, teamCreate: notWeb, teamPick: notWeb,
 
-    clipThumb: async ({ gameId }) => {
+    clipThumb: async ({ clipId, t, gameId, rel }) => {
+      const own = await clipThumb(clipId, t, gameId, rel).catch((e) => { console.warn('thumb', e.message); return null; });
+      if (own) return own;
       const g = ((typeof S !== 'undefined' && S.db && S.db.games) || []).find((x) => x.id === gameId); // S は window には付かない（v2.1 まで、いつも「なし」になっていた）
       return g && g.thumbRel && H.rel2id[g.thumbRel] ? `${TEAM_DIR}/${g.thumbRel}` : null;
     },
     openExternal: async (url) => { window.open(url, '_blank', 'noopener'); },
     openPath: async () => { toast('ウェブ版では開けません（Mac 版で開いてください）'); },
-    reveal: async () => { toast('ダウンロードしました（ブラウザのダウンロード先に保存されています）', '', 5000); },
+    reveal: async (p) => {
+      const id = H.rel2id[relOf(p)];
+      if (id) return void window.open(`https://drive.google.com/file/d/${id}/view`, '_blank', 'noopener'); // Finder の代わり
+      toast(savedTo === 'picked' ? '選んだ場所に保存しました' : 'ダウンロードしました（ブラウザのダウンロード先に保存されています）', '', 5000);
+    },
     cancelJob: async (id) => { JOBC[id] = true; },
-    checkUpdate: async () => ({ available: false, current: window.KFR_WEB_VERSION || '' }),
-    dismissUpdate: async () => {}, installUpdate: notWeb,
+    /** 新しい版があるか: 公開ページの version.json（make-web が置く）と、いま開いている画面の版を比べる */
+    checkUpdate: async () => {
+      const cur = window.KFR_WEB_VERSION || '', [v, built = ''] = cur.split('-web-');
+      const r = await fetch('version.json', { cache: 'no-store' }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (!r || !r.version) throw new Error('新しい版があるか、確かめられませんでした。インターネット接続を確かめてください');
+      const available = r.version !== v ? KFR_NEWER(r.version, v) : r.built > built;
+      return { available, current: v, latest: r.version, notes: r.notes || '', manifest: available ? { web: true } : null, checkedAt: Date.now() };
+    },
+    dismissUpdate: async () => {},
+    /** 新しい版にする = 変更を送ってから、画面を開き直す */
+    installUpdate: async () => {
+      if (!(await window.api.teamFlush())) throw new Error('送れていない変更があります。インターネット接続を確かめて、保存できてからもう一度押してください');
+      H.leaving = true; location.reload(); return new Promise(() => {});
+    },
 
     // 映像の追加（どの端末でも再生できる形ならそのまま、ほかは mp4 に変換して Google ドライブへ）
     pickVideos: () => pickFiles(),
+    fileTypes: 'mp4・mov・mkv・webm・ts',
     pathForFile: (f) => (f && f.type && /^video\//.test(f.type) || /\.(mp4|mov|m4v|mkv|webm|ts|mts|m2ts)$/i.test((f && f.name) || '') ? addLocal(f) : ''),
     probeGames: async (keys) => {
       const added = [], errors = [];
@@ -895,65 +1273,33 @@
       }
       return { added, errors };
     },
-    linkGameFile: async () => ({}),          // ウェブ版には「この端末の元ファイル」はない
+    // この画面を開いている間は、選んだ元のファイルでそのまま再生できる（送り終わる前から分析できる。閉じると忘れる）
+    linkGameFile: async (id, file) => (H.localGames[id] = { ...(H.localGames[id] || {}), file, savedFrom: '', fileOk: true, playable: !!(LOCAL[file] && LOCAL[file].asIs) }),
+    async relinkGame(id, title, duration, size) {
+      const [k] = await pickFiles(false); if (!k) return null;
+      const it = await probeLocal(k);
+      if (size && LOCAL[k].file.size !== size) throw new Error('追加しようとしたときと違うファイルです。同じファイルを選んでください');
+      if (duration && Math.abs(it.info.duration - duration) > 5 && !(await confirmBox('長さが共有されている映像と違います', 'クリップの時間位置がずれる可能性があります。このファイルを使いますか？', 'このファイルを使う', ''))) return null;
+      const v = await window.api.linkGameFile(id, k);
+      return { ...v, info: it.info };
+    },
     gameThumb: async ({ gameId, thumb }) => {
       const blob = THUMBS[thumb]; if (!blob) throw new Error('サムネイルがありません');
       const name = `${gameId}.jpg`;
-      const id = await uploadBlob(await ensureDir('thumbs'), name, blob);
-      const rel = `${DIRS.thumbs}/${name}`; H.rel2id[rel] = id;
+      const rel = `${DIRS.thumbs}/${name}`;
+      addFile(rel, await uploadBlob(await ensureDir('thumbs'), name, blob, undefined, undefined, H.rel2id[rel]), blob.size, 'image/jpeg');
       return { rel, local: URL.createObjectURL(blob) };
     },
-    addGame: async ({ gameId, title, file, info, playable, jobId, folder }) => {
-      const L = LOCAL[file]; if (!L) throw new Error('元のファイルが見つかりません。もう一度選んでください');
-      const key = folder === 'single' ? 'singles' : 'games';
-      if ((!info.asIs || playable === false) && window.KFR_CONV && await KFR_CONV.supported()) {
-        return runJob(jobId, `チームのフォルダへ: ${title}`, async (cancelled) => {
-          const show = (r) => { job(jobId, { ratio: r * 0.6, message: `再生できる形式（mp4）に変換中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'convert', ratio: r }); };
-          const made = await KFR_CONV.queue(async () => {
-            stopIf(cancelled);
-            const force = info.mp4 && playable === false; // mp4 なのに再生できないときは、入れ物を替えても直らない
-            let r = await KFR_CONV.convert(L.file, { force, cancelled, onProgress: show });
-            if (!r.transcoded && !(await canPlay(r.blob))) { await r.drop(); r = await KFR_CONV.convert(L.file, { force: true, cancelled, onProgress: show }); }
-            return r;
-          });
-          const up = await sendMade(made, key, `${sanitize(title)} [${gameId}].mp4`, (r) => { job(jobId, { ratio: 0.6 + r * 0.4, message: `アップロード中 ${pct(r)}` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); }, cancelled);
-          return { ...up, transcoded: true, height: made.height, copied: true };
-        });
-      }
-      const ext = ((L.file.name.match(/\.[^.]+$/) || ['.mp4'])[0]).toLowerCase();
-      const name = `${sanitize(title)} [${gameId}]${ext}`;
-      const label = `Google ドライブへ: ${title}`;
-      job(jobId, { state: 'running', ratio: 0, message: 'アップロード中 0%', label });
-      try {
-        const id = await uploadBlob(await ensureDir(key), name, L.file, (r) => {
-          job(jobId, { ratio: r, message: `アップロード中 ${Math.round(r * 100)}%（${(r * L.file.size / 1e9).toFixed(2)} / ${(L.file.size / 1e9).toFixed(2)}GB）` });
-          emit('gameadd', { gameId, phase: 'copy', ratio: r });
-        }, () => !!JOBC[jobId]);
-        const rel = `${DIRS[key]}/${name}`; H.rel2id[rel] = id;
-        job(jobId, { state: 'done', ratio: 1, message: 'アップロードしました' });
-        return { rel, size: L.file.size, transcoded: false, height: info.height, copied: true };
-      } catch (e) {
-        job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
-        throw e;
-      }
-    },
-    // 書き出し（再生しながら録画して、ブラウザのダウンロードに保存）
-    pickDir: async () => 'download',
-    pickSave: async (name) => name || 'プレイリスト',
-    exportClips: async ({ items, jobId }) => {
-      const outs = [];
-      for (const it of items) outs.push((await recordJob(jobId, `クリップ書き出し（${items.length}本）`, [recItem(it)], { preset: '1080p' }, it.title)).output);
-      return outs;
-    },
-    exportPlaylist: async ({ items, name, preset, gapSeconds, burnTitle, jobId }) =>
-      recordJob(jobId, `プレイリスト書き出し: ${name}`, items.map((it) => recItem(it, { burnTitle })), { preset, gapSeconds }, name),
+    addGame: (o) => upLock(o.gameId, () => addGameNow(o)),
+    // 書き出し（直接 mp4 を作る。できないブラウザでは再生しながら録画）
+    pickDir, pickSave, exportClips, exportPlaylist,
 
     // Mac 版だけの操作（このMacの元ファイル）
-    startDrag: () => {}, relinkGame: notWeb, dropLocal: notWeb,
-    canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames, shareCut, shareLite,
+    startDrag: () => {}, dropLocal: async (id) => { if (savedInfo()[id]) await removeGameLocal(id); delete H.localGames[id]; },
+    canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames: (o) => upLock(o.gameId, () => joinGames(o)), shareCut, shareLite,
     sharePublish, shareUnpublish, shareCheck, shareViews,
 
   };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

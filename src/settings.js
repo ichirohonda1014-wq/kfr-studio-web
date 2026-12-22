@@ -53,12 +53,25 @@ S.views.settings = (() => {
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
     ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
     ['ui', 'UI', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
-    ['data', 'データ系', 'このPCの保存場所'],
+    ['data', 'データ系', window.KFR_WEB ? 'この端末に保存した映像・空き' : 'このPCの保存場所'],
     ['keys', 'キーバインド', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
-  // ウェブ版には「データ系」（このPCの保存場所）がないので出さない
-  const menuItems = () => ST_MENU.filter(([k]) => !(window.KFR_WEB && k === 'data'));
+  const menuItems = () => ST_MENU;
+  /** ウェブ版: この端末に保存した映像と、取り置きの量 */
+  async function drawWebData() {
+    const w = await api.webStorage(); const el = $('#stWeb'); if (!el) return;
+    el.innerHTML = `${w.saved.map((x) => `<div class="addrow"><span>${esc((game(x.id) || {}).title || x.title || '（消えた試合）')} <small class="muted">${fmtSize(x.size)}</small></span><div class="hspacer"></div><button class="btn sm sec" data-webdata="${esc(x.id)}">この端末から消す</button></div>`).join('') || '<p class="small">まだありません。「試合映像」の「編集 ▾」→「この端末に保存」で、オフラインでも使えるようになります。</p>'}
+      <div class="addrow"><span class="small">見た映像の取り置き: 約${fmtSize(w.seen)}（3GB まで。2回目から速く始まります）</span><div class="hspacer"></div><button class="btn sm sec" data-webdata="">取り置きを消す</button></div>
+      <p class="small">ブラウザで使える空き: <b>${w.free == null ? '不明' : '約' + fmtSize(w.free)}</b></p>`;
+  }
+  /** id があればその試合の保存した映像、なければ見た映像の取り置きを消す（チームのフォルダの映像はそのまま） */
+  async function webDataClear(id) {
+    try {
+      if (id) { setLocal(id, await api.removeGameLocal(id)); toast('この端末から消しました'); } else { await api.clearSeen(); toast('見た映像の取り置きを消しました'); }
+    } catch (e) { toast(e.message, 'err'); }
+    drawWebData();
+  }
   function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} const m = menuItems(); return m.some(([k]) => k === v) ? v : (isAdmin() ? 'admin' : m.find(([k]) => k !== 'admin')[0]); }
 
   function render() {
@@ -91,7 +104,7 @@ S.views.settings = (() => {
             <button class="btn sm sec" data-acct="web">Google ドライブで共有設定を開く</button>
             <button class="btn sm sec" data-acct="change">フォルダを変更…</button>
           </div>
-          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、Google ドライブ（パソコン版）の同期でメンバーのPCに届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定はコーチ・管理者ができます。</p>
+          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、${window.KFR_WEB ? 'Google ドライブを通してメンバーに' : 'Google ドライブ（パソコン版）の同期でメンバーのPCに'}届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定はコーチ・管理者ができます。</p>
         </section>
         <section class="panel" data-sg="admin">
           <div class="ph">メンバー <small>${isAdmin() ? '権限を決められます（管理者）' : '権限の変更は管理者が行います'}</small></div>
@@ -163,15 +176,15 @@ S.views.settings = (() => {
         </section>
 
         <section class="panel wide" data-sg="ui">
-          <div class="ph">表示 <small>このPCの設定</small></div>
+          <div class="ph">表示 <small>${HERE}の設定</small></div>
           <div class="fld"><span>明るさ</span>
             <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}">${n}</button>`).join('')}</div>
           </div>
-          <p class="muted small">「デバイスに合わせる」は、Mac の「システム設定 → 外観」に合わせて自動で切り替わります。</p>
+          <p class="muted small">「デバイスに合わせる」は、${window.KFR_WEB ? '端末の設定' : 'Mac の「システム設定 → 外観」'}に合わせて自動で切り替わります。</p>
           <div class="fld" style="margin-top:10px"><span>カラーテーマ（選んだボタン・モード・リンクの色）</span>
             <div class="accgrid" id="stAccent">${COLOR_THEMES.map(([k, n, d, c]) => `<button class="accopt${accentPref() === k ? ' on' : ''}" data-accent-set="${k}"><i class="sw${c ? '' : ' rainbow'}"${c ? ` style="background:${c}"` : ''}></i><span>${esc(n)}<small>${esc(d)}</small></span></button>`).join('')}</div>
           </div>
-          <p class="muted small">明るさ（ダーク・ライト）と組み合わせて使えます。このMacだけの設定で、ほかの人の画面は変わりません。</p>
+          <p class="muted small">明るさ（ダーク・ライト）と組み合わせて使えます。${HERE}だけの設定で、ほかの人の画面は変わりません。</p>
           <label class="fld" style="margin-top:10px"><span>新しく作るクリップの公開範囲</span>
             <select class="sel" data-set="defaultVisibility">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${defaultVisibility('clips') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
           <p class="muted small">最初は「自分だけ」です。「自分だけ」のクリップは他のメンバーの画面に表示されません（チームのフォルダの記録には残るので、完全な秘密にはなりません）。あとから1本ずつ変えられます。プレイリストは、ここで「自分だけ」を選んだときだけ最初から自分だけになります。</p>
@@ -182,20 +195,23 @@ S.views.settings = (() => {
         </section>
 
         <section class="panel" data-sg="data">
-          <div class="ph">このPCの保存場所</div>
+          ${window.KFR_WEB ? `<div class="ph">この端末に保存した映像</div>
+          <div id="stWeb"><p class="muted small">確認中…</p></div>
+          <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。この端末には、「この端末に保存」した試合映像と、見た映像・サムネイルの取り置きだけが残ります。<b>端末の空きが少なくなったり、長い間（7日以上）開かなかったりすると、ブラウザが自動で消すことがあります</b>（チームのフォルダの映像はそのままです）。ホーム画面に追加して使うと消えにくくなります。</p>
+        </section>` : `<div class="ph">このPCの保存場所</div>
           <p class="small">ライブラリ: <code>${esc(S.paths.root)}</code> <button class="link" data-open="root">開く</button></p>
           <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。このPCには、元の映像ファイルの場所・サムネイル・書き出した動画だけが残ります。内蔵ディスクの空き: <b id="stFree">確認中…</b></p>
-        </section>
+        </section>`}
 
         <section class="panel" data-sg="about">
           <div class="ph">アプリの情報</div>
-          <p class="small">Keio Film Studio <b>v${esc(S.version || '')}</b>${S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
+          <p class="small">Keio Film Studio <b>v${esc(S.version || '')}</b>${window.KFR_WEB ? '（ウェブ版）' : S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
           <p class="muted small">慶應義塾体育会バスケットボール部の試合映像を分析・クリップ化・共有するアプリです。データはチームの Google ドライブのフォルダに保存されます。</p>
         </section>
-        ${window.KFR_WEB ? '' : updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
+        ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
         <section class="panel wide" data-sg="keys">
-          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（このMacに保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
+          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
           <div class="kgrid">
             <div>
               <h4>映像プレイヤー</h4>
@@ -237,7 +253,8 @@ S.views.settings = (() => {
       </div>`;
     $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
-    api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
+    if (window.KFR_WEB) drawWebData();
+    else api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
   }
 
   // ---------------------------------------------------------------- キー操作の割り当て
@@ -659,6 +676,8 @@ S.views.settings = (() => {
     if (t.closest('[data-add="codes"]')) return addCode();
     if (t.closest('[data-add="labelGroups"]')) return addGroup();
     const al = t.closest('[data-addlabel]'); if (al) return addLabel(al.dataset.addlabel);
+    const wd = t.closest('[data-webdata]');
+    if (wd) return webDataClear(wd.dataset.webdata);
     if (t.closest('[data-open="root"]')) return api.openPath(S.paths.root);
     const row = t.closest('[data-coll]'); if (!row || !row.dataset.id) return;
     const mv = t.closest('[data-mv]'); if (mv) return move(row.dataset.coll, row.dataset.id, +mv.dataset.mv);
@@ -672,4 +691,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

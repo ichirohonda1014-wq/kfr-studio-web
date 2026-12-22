@@ -46,7 +46,7 @@ function updateBannerHTML() {
     ${u.notes ? '<button class="link small" data-upd="notes">変更点</button>' : ''}
     <div class="hspacer"></div>
     ${busy ? `<div class="upd-bar"><div class="job-bar"><i id="updBarFill" style="width:${Math.round((u.ratio || 0) * 100)}%"></i></div><span id="updBarText" class="small">${esc(updateProgressText())}</span></div>`
-      : '<button class="btn xs" data-upd="install">アップデートする</button><button class="x" data-upd="hide" title="閉じる（アプリを開き直すとまた出ます）">×</button>'}
+      : `<button class="btn xs" data-upd="install">${window.KFR_WEB ? '開き直して新しくする' : 'アップデートする'}</button><button class="x" data-upd="hide" title="閉じる（アプリを開き直すとまた出ます）">×</button>`}
   </div>`;
 }
 
@@ -112,15 +112,15 @@ function showMacUpdateHelp() {
 function updatePanelHTML() {
   const u = S.update;
   return `<section class="panel">
-    <div class="ph">アプリの更新 <small>このPCのアプリ</small></div>
+    <div class="ph">アプリの更新 <small>${window.KFR_WEB ? 'ウェブ版' : 'このPCのアプリ'}</small></div>
     <p class="small">現在のバージョン: <b>v${esc(S.version || u.current || '')}</b></p>
     <div id="updState">${updateStateHTML()}</div>
     <div class="addrow">
       <button class="btn sm sec" data-upd="check" ${u.state === 'checking' || u.state === 'downloading' || u.state === 'installing' ? 'disabled' : ''}>更新を確認</button>
-      <button class="btn sm" id="updInstallBtn" data-upd="install" ${u.manifest && ['available', 'error'].includes(u.state) ? '' : 'disabled'}>今すぐインストール</button>
+      <button class="btn sm" id="updInstallBtn" data-upd="install" ${u.manifest && ['available', 'error'].includes(u.state) ? '' : 'disabled'}>${window.KFR_WEB ? '開き直して新しくする' : '今すぐインストール'}</button>
     </div>
     <p class="muted small" id="updMsg">${esc(updateStatusText())}</p>
-    <p class="muted small">更新があると起動時にお知らせします。インストールはここか、表示されたお知らせから行います（勝手に更新されることはありません）。試合やクリップのデータはチームのフォルダにあるので、更新で消えることはありません。</p>
+    <p class="muted small">${window.KFR_WEB ? '新しい版が出ると、画面の上でお知らせします。ページを開き直すと新しくなります。' : '更新があると起動時にお知らせします。インストールはここか、表示されたお知らせから行います（勝手に更新されることはありません）。'}試合やクリップのデータはチームのフォルダにあるので、更新で消えることはありません。</p>
   </section>`;
 }
 
@@ -167,6 +167,12 @@ async function installUpdateNow() {
   const u = S.update;
   if (!u.manifest) { toast('先に「更新を確認」してください', 'err'); return; }
   if (['downloading', 'installing'].includes(u.state)) return;
+  if (window.KFR_WEB) { // ウェブ版は、開き直すと新しくなる。作業の途中なら確かめる
+    const busy = Object.values(JOBS).filter((j) => ['running', 'queued'].includes(j.state)).length;
+    if (busy && !(await confirmBox('進んでいる作業があります', `アップロードなどの作業（${busy}件）は途中で止まります。終わってから新しくするのがおすすめです。`, 'いますぐ新しくする', ''))) return;
+    try { await api.installUpdate(); } catch (e) { toast(e.message, 'err', 7000); }
+    return;
+  }
   if (!(await confirmBox(`アプリを v${u.latest} に更新しますか？`, '新しい版をダウンロードして、アプリを終了して入れ替えます。終わったら自動で開き直します。試合やクリップのデータは消えません。', '更新する', ''))) return;
   updateState({ state: 'downloading', ratio: 0, received: 0, total: u.manifest.mac.size || null, error: '' });
   try {
@@ -237,4 +243,4 @@ function initUpdateUI() {
   setInterval(recheck, 60 * 60 * 1000);
 }
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

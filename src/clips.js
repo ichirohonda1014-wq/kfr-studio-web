@@ -155,8 +155,7 @@ S.views.clips = (() => {
     const grid = $('#clGrid');
     const st = grid.scrollTop;
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
-    const narrow = window.KFR_WEB && innerWidth <= 1400; // iPad は幅がせまいので、列を減らす
-    shownCols = COLS.filter((col) => !(narrow && ['team', 'len', 'note'].includes(col.k)) && L.some(col.has));
+    shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
     grid.style.setProperty('--clcols', `14px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
     grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + L.map(row).join('')) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブで試合を再生しながらコードボタンを押すと、クリップが作られます。'}</p></div>`;
@@ -353,16 +352,17 @@ S.views.clips = (() => {
       put('games', {
         id: gid, kind: 'single', title, date: v.date || it.date, opponent: String(v.opponent || '').trim(),
         duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps, vcodec: it.info.vcodec, hasAudio: it.info.hasAudio,
-        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible, startedAt: Date.now() },
+        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible, startedAt: Date.now(), ...upDev() },
       }, { silent: true });
       put('clips', {
         gameId: gid, start: 0, end: it.info.duration, title, codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
         labels: v.labels, note: String(v.note || '').trim(), visibility: v.visibility || defaultVisibility('clips'), mode: 'upload', createdAt: Date.now(), updatedAt: Date.now(),
       });
       if (it.thumb) api.gameThumb({ gameId: gid, thumb: it.thumb }).then((t) => put('games', { id: gid, thumbRel: t.rel }, { silent: true })).catch(() => {});
-      api.addGame({ gameId: gid, title, file: it.file, info: it.info, playable: true, folder: 'single', jobId: startJob('クリップをアップロード') })
+      const jobId = startJob('クリップをアップロード');
+      api.addGame({ gameId: gid, title, file: it.file, info: it.info, playable: true, folder: 'single', jobId })
         .then((x) => { put('games', { id: gid, video: { state: 'ready', rel: x.rel, size: x.size, height: x.height, transcoded: x.transcoded, readyAt: Date.now() } }); S.present[x.rel] = true; })
-        .catch((e) => { put('games', { id: gid, video: { ...(game(gid) || {}).video, state: 'failed', error: e.message.split('\n')[0] } }); jobError(e); });
+        .catch((e) => { put('games', { id: gid, video: { ...(game(gid) || {}).video, state: 'failed', error: e.message.split('\n')[0] } }); jobError(e, jobId); });
       n++;
     }
     toast(`${n}本のクリップを追加しました。チームのフォルダへのコピーが終わると全員が見られます。`, '', 6000);
@@ -464,14 +464,15 @@ S.views.clips = (() => {
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
-      if (window.KFR_WEB && !(await confirmBox(`${ids.length}本を書き出しますか？`, `ウェブ版は、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
+      if (window.KFR_WEB && !(await api.canConvert()) && !(await confirmBox(`${ids.length}本を書き出しますか？`, `このブラウザでは、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');
       if (!dir) return;
+      const jobId = startJob('クリップ書き出し');
       try {
-        const outs = await api.exportClips({ items: clipItems(ids), dir, jobId: startJob('クリップ書き出し') });
+        const outs = await api.exportClips({ items: clipItems(ids), dir, jobId });
         toast(`${outs.length}本を書き出しました`);
         if (outs[0]) api.reveal(outs[0]);
-      } catch (e) { jobError(e); }
+      } catch (e) { jobError(e, jobId); }
     }
     if (a === 'del') {
       ids = deletable('clips', ids);
@@ -561,4 +562,4 @@ S.views.clips = (() => {
   return { show: render, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

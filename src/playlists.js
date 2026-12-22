@@ -440,6 +440,7 @@ S.views.playlists = (() => {
     const q = queue();
     const nTitle = new Set(q.filter((x) => x.row.showTitle).map((x) => x.rowId)).size;
     const nCap = q.filter((x) => (get('clips', x.cid).note || '').trim()).length;
+    const direct = !window.KFR_WEB || await api.canConvert();
     const r = await modal('1本の動画に書き出し', `
       <div class="row2">
         <label class="fld"><span>解像度</span><select name="preset">${['1080p', '720p', '480p'].map((p) => `<option${p === s.exportPreset ? ' selected' : ''}>${p}</option>`).join('')}</select></label>
@@ -447,14 +448,15 @@ S.views.playlists = (() => {
       </div>
       <label class="ck"><input type="checkbox" name="telop" ${nTitle || nCap ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> テロップを入れる（Aa を付けた行の「#番号 行名」${nTitle}行・キャプション ${nCap}本）</label>
       <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（テロップを入れるクリップは除く）</label>
-      <p class="muted small">${window.KFR_WEB ? '<b>ウェブ版は、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
-    [['cancel', 'キャンセル', 'sec'], ['ok', '書き出し先を選ぶ…', '']]);
+      <p class="muted small">${window.KFR_WEB && direct ? '元の試合映像から直接書き出します。終わるまでこの画面を開いたままにしてください。' : window.KFR_WEB ? '<b>このブラウザでは、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB && !KFR_WEB.canPick() ? '書き出す' : '書き出し先を選ぶ…', '']]);
     if (r.act !== 'ok') return;
     if (!q.length) return toast('書き出すクリップがありません');
     const opts = { exportPreset: r.vals.preset, gapSeconds: parseFloat(r.vals.gap) || 0, burnTitle: !!r.vals.burn };
     setSetting(opts);
     const out = await api.pickSave(pl.name);
     if (!out) return;
+    const jobId = startJob('プレイリスト書き出し');
     try {
       const items = clipItems(q.map((x) => x.cid));
       if (r.vals.telop) items.forEach((it, i) => {
@@ -462,10 +464,10 @@ S.views.playlists = (() => {
         const text = x.row.showTitle ? `#${x.num} ${x.row.name || ''}`.trim() : '';
         if (text || cap) it.telop = { text, sub: cap };
       });
-      const res = await api.exportPlaylist({ items, name: pl.name, output: out, preset: opts.exportPreset, gapSeconds: opts.gapSeconds, burnTitle: opts.burnTitle, jobId: startJob('プレイリスト書き出し') });
+      const res = await api.exportPlaylist({ items, name: pl.name, output: out, preset: opts.exportPreset, gapSeconds: opts.gapSeconds, burnTitle: opts.burnTitle, jobId });
       toast(`書き出しました（${fmtSize(res.size)}）`);
       api.reveal(res.output);
-    } catch (e) { jobError(e); }
+    } catch (e) { jobError(e, jobId); }
   }
 
   async function onClick(e) {
@@ -546,4 +548,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

@@ -42,6 +42,38 @@
     e.preventDefault();
   }, { passive: false });
 
+  // ---- 長押し: 指では右クリックと ⌘ クリックができないので、置き換える（押したまま0.5秒、動かさずに離す）
+  //   プレイリストのブロック・行の名前 → 右クリックのメニュー（行の色・別の行へ移す）
+  //   クリップの一覧・「この試合のクリップ」 → 選択を足す・外す（⌘ クリックと同じ）
+  let h = null;
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches[0], el = e.target;
+    h = e.touches.length === 1 && el.closest('.blk, .prow .c-name, .prow .c-num, #clGrid .ccard, .crow') ? { el, x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (h && Math.hypot(t.clientX - h.x, t.clientY - h.y) > SLOP) h = null; }, { passive: true });
+  document.addEventListener('touchcancel', () => { h = null; }, { passive: true }); // ドラッグが始まったとき
+  document.addEventListener('dragstart', () => { h = null; });
+  document.addEventListener('touchend', (e) => {
+    const p = h; h = null;
+    if (!p || Date.now() - p.at < 500 || window.KFR_PHONE) return;
+    e.preventDefault(); // 離したときの「タップ」にしない
+    const init = { bubbles: true, cancelable: true, clientX: p.x, clientY: p.y };
+    if (p.el.closest('.blk, .prow')) p.el.dispatchEvent(new MouseEvent('contextmenu', { ...init, button: 2 }));
+    else p.el.dispatchEvent(new MouseEvent('click', { ...init, metaKey: true }));
+  }, { passive: false });
+
+  // ---- パソコンの Safari: トラックパッドのピンチは gesturechange で届く。タイムラインの拡大・縮小に置き換え、ページは拡大しない
+  if ('GestureEvent' in window && !('ontouchstart' in window)) {
+    let last = 1;
+    document.addEventListener('gesturestart', (e) => { last = 1; e.preventDefault(); }, { passive: false });
+    document.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      const a = e.target.closest && e.target.closest('.tl-scroll');
+      if (a) wheel(a.querySelector('canvas') || a, e.clientX, e.clientY, { deltaY: -Math.log(e.scale / last) * 180, ctrlKey: true });
+      last = e.scale;
+    }, { passive: false });
+  }
+
   document.addEventListener('touchend', (e) => {
     if (g && g.moved) {
       // なぞった後の「タップ」扱い（再生/停止など）を止める
@@ -53,4 +85,4 @@
   }, { passive: true });
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

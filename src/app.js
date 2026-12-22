@@ -51,7 +51,8 @@ function renderAcctMenu() {
     <div class="am-sep"></div>
     ${window.KFR_WEB ? '' : '<button data-am="finder">チームのフォルダを Finder で開く</button>'}
     <button data-am="web">Google ドライブで共有設定を開く</button>
-    <button data-am="change">${window.KFR_WEB ? 'サインアウト' : 'チームのフォルダを変更…'}</button>`;
+    <button data-am="change">チームのフォルダを変更…</button>
+    ${window.KFR_WEB ? '<button data-am="signout">サインアウト</button>' : ''}`;
 }
 /**
  * 自分のプロフィール（アプリの中の名前・権限）。
@@ -122,6 +123,7 @@ function boot(data) {
     if (v === 'finder') return api.openPath(S.team.dir);
     if (v === 'web') { const u = await api.teamWebUrl().catch(() => ''); if (u) api.openExternal(u); else toast('Google ドライブの中のフォルダではないか、まだ同期されていません', 'err'); return; }
     if (v === 'change') changeTeamConfirm();
+    if (v === 'signout') signOutConfirm(); // ウェブ版だけ（webapp/start.js）
   });
 
   document.addEventListener('keydown', (e) => {
@@ -154,4 +156,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

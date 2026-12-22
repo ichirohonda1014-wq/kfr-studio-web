@@ -135,7 +135,7 @@ window.KFR_REC = (() => {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   }
 
-  return { record, download, supported };
+  return { record, download, supported, drawText, PRESETS };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

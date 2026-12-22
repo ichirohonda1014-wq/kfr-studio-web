@@ -27,15 +27,17 @@ window.KFR_CONV = (() => {
   let chain = Promise.resolve();
   /** 変換は重いので1つずつ。終わるまで画面を暗くしない */
   function queue(fn) {
-    const p = chain.then(async () => {
-      busy++; let lock = null;
-      const wake = async () => { try { if (document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch (_) {} };
-      document.addEventListener('visibilitychange', wake);
-      await wake();
-      try { return await fn(); } finally { busy--; document.removeEventListener('visibilitychange', wake); if (lock) lock.release().catch(() => {}); }
-    });
+    const p = chain.then(() => hold(fn));
     chain = p.catch(() => {});
     return p;
+  }
+  /** 変換・送信の間: 画面を暗くせず、閉じようとしたら知らせる */
+  async function hold(fn) {
+    busy++; let lock = null;
+    const wake = async () => { try { if (document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch (_) {} };
+    document.addEventListener('visibilitychange', wake);
+    await wake();
+    try { return await fn(); } finally { busy--; document.removeEventListener('visibilitychange', wake); if (lock) lock.release().catch(() => {}); }
   }
   let busy = 0;
   window.addEventListener('beforeunload', (e) => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
@@ -100,7 +102,7 @@ window.KFR_CONV = (() => {
         duration: (await input.computeDuration()) - t0, width: await v.getDisplayWidth(), height: await v.getDisplayHeight(),
         fps: st ? Math.round(st.averagePacketRate * 100) / 100 : 0,
         vcodec: ({ avc: 'h264' })[await v.getCodec()] || (await v.getCodec()) || '', acodec: a ? (await a.getCodec()) || '不明' : '', hasAudio: !!a,
-        mp4: /mp4|quicktime/i.test(fmt), format: fmt, canDecode: await v.canDecode(),
+        mp4: /mp4|quicktime/i.test(fmt), format: fmt, canDecode: await v.canDecode(), canDecodeAudio: !a || await a.canDecode(),
       };
     } catch (_) { return null; } finally { input.dispose(); }
   }
@@ -122,7 +124,7 @@ window.KFR_CONV = (() => {
       const W = await v.getDisplayWidth(), H0 = await v.getDisplayHeight(), codec = await v.getCodec();
       const copyable = !opt.force && opt.start == null && ['avc', 'hevc'].includes(codec);
       const h = opt.box ? opt.box.h : even(Math.min(opt.maxHeight || 2160, H0)), w = opt.box ? opt.box.w : even(W * h / H0);
-      const vbps = opt.vbps || vbpsOf(h);
+      const vbps = opt.vbps || vbpsOf(h) * (opt.quality || 1);
       T = await makeTarget(MB, copyable ? src.size : (vbps + 128e3) * dur / 8);
       const conv = await MB.Conversion.init({
         input, output: makeOutput(MB, T), tracks: 'primary', showWarnings: false, tags: {},
@@ -245,28 +247,148 @@ window.KFR_CONV = (() => {
     } finally { for (const t of tmp) await t.drop(); }
   }
 
+  /** 書き出しに使えるか（映像と音を、このブラウザで読み出せるか） */
+  async function readable(src) {
+    const MB = await lib(); const input = open(MB, src);
+    try {
+      const v = await input.getPrimaryVideoTrack(), a = await input.getPrimaryAudioTrack();
+      return !!v && await v.canDecode() && (!a || await a.canDecode());
+    } catch (_) { return false; } finally { input.dispose(); }
+  }
+  /**
+   * 書き出し: いくつものクリップを1本の mp4 にする（Mac 版 lib/ffmpeg.js の exportConcat と同じ仕上がり）。
+   * 30コマ・大きさをそろえ、余りは黒、テロップなどは draw(ctx, W, H, item, 秒) が描く。
+   * items: [{ src, start, end, ... }]。src が同じなら開き直さない
+   */
+  async function compose(items, { w, h, gap = 0, draw, onProgress, cancelled }) {
+    const MB = await lib(), FPS = 30, SR = 48000, vbps = vbpsOf(h);
+    // 絵のコマ数を単位にして並べる（絵と音の長さがずれない）
+    let at = 0;
+    const segs = items.map((it, i) => {
+      const n = Math.max(3, Math.round((it.end - it.start) * FPS)), g = i < items.length - 1 ? Math.round(gap * FPS) : 0;
+      const s = { it, n, g, at }; at += n + g; return s;
+    });
+    const frames = at, total = frames / FPS;
+    const T = await makeTarget(MB, (vbps + 160e3) * total / 8);
+    const all = [], out = makeOutput(MB, T);
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const vs = new MB.CanvasSource(canvas, { codec: 'avc', bitrate: vbps, keyFrameInterval: 2 });
+      const as = new MB.AudioBufferSource({ codec: 'aac', bitrate: 160e3 });
+      out.addVideoTrack(vs, { frameRate: FPS, maximumPacketCount: frames + 100 });
+      out.addAudioTrack(as, { maximumPacketCount: Math.ceil(total * SR / 1024) + 200 });
+      await out.start();
+      let dead = null;
+      const check = () => { if (dead) throw dead; if (cancelled && cancelled()) throw stopped(); };
+      /** 映像を順に開く（いま使っているものだけ持つ） */
+      const opener = () => {
+        let cur = null, src = null;
+        return async (s) => {
+          if (src !== s) { if (cur) cur.dispose(); cur = open(MB, s); src = s; all.push(cur); }
+          return cur;
+        };
+      };
+      const black = () => { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); };
+      const video = async () => {
+        const get = opener();
+        for (const s of segs) {
+          const v = await (await get(s.it.src)).getPrimaryVideoTrack();
+          const vw = await v.getDisplayWidth(), vh = await v.getDisplayHeight();
+          const sc = Math.min(w / vw, h / vh), dw = vw * sc, dh = vh * sc;
+          const times = (function* () { for (let i = 0; i < s.n; i++) yield s.it.start + i / FPS; })();
+          let i = 0;
+          for await (const f of new MB.VideoSampleSink(v).samplesAtTimestamps(times)) {
+            try {
+              check();
+              if (f || i === 0) black();
+              if (f) f.draw(ctx, (w - dw) / 2, (h - dh) / 2, dw, dh);
+              if (draw && f) draw(ctx, w, h, s.it, i / FPS);
+            } finally { if (f) f.close(); }
+            await vs.add((s.at + i) / FPS, 1 / FPS);
+            if (++i % 15 === 0 && onProgress) onProgress(Math.min(1, (s.at + i) / frames));
+          }
+          black();
+          for (let k = 0; k < s.g; k++) { check(); await vs.add((s.at + s.n + k) / FPS, 1 / FPS); }
+        }
+        vs.close();
+      };
+      // 音は、少しずつ 48kHz・ステレオにそろえて足す（音のない映像・黒い画面の間は無音）
+      const STEP = 20 * FPS;
+      const audio = async () => {
+        const get = opener();
+        for (const s of segs) {
+          const a = await (await get(s.it.src)).getPrimaryAudioTrack();
+          const sink = a && new MB.AudioBufferSink(a);
+          for (let i = 0; i < s.n + s.g; i += STEP) {
+            check();
+            const m = Math.min(STEP, s.n + s.g - i), oc = new OfflineAudioContext(2, Math.round(m * SR / FPS), SR);
+            const t0 = s.it.start + i / FPS, t1 = s.it.start + Math.min(i + m, s.n) / FPS;
+            if (sink && t1 > t0) {
+              // 細切れの音を1本につなげてから 48kHz にそろえる（1つずつそろえると、つなぎ目に小さな雑音が入る）
+              let one = null;
+              for await (const { buffer, timestamp } of sink.buffers(t0, t1)) {
+                const sr = buffer.sampleRate;
+                if (!one) one = oc.createBuffer(buffer.numberOfChannels, Math.ceil((t1 - t0) * sr), sr);
+                const to = Math.round((timestamp - t0) * sr), skip = Math.max(0, -to);
+                if (skip >= buffer.length || to >= one.length || sr !== one.sampleRate) continue;
+                for (let c = 0; c < one.numberOfChannels; c++) one.copyToChannel(buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)).subarray(skip), c, Math.max(0, to));
+              }
+              if (one) { const node = oc.createBufferSource(); node.buffer = one; node.connect(oc.destination); node.start(0); }
+            }
+            await as.add(await oc.startRendering());
+          }
+        }
+        as.close();
+      };
+      const guard = (p) => p.catch((e) => { dead = dead || e; throw e; });
+      const rs = await Promise.allSettled([guard(video()), guard(audio())]);
+      if (rs.some((r) => r.status === 'rejected')) { await out.cancel().catch(() => {}); throw dead; }
+      await out.finalize();
+      return { blob: await T.blob(), duration: total, drop: T.drop };
+    } catch (e) { await T.drop(); throw e; } finally { all.forEach((i) => { try { i.dispose(); } catch (_) {} }); }
+  }
+
+  /** クリップのサムネイル用に、開いた映像を2本まで持っておく（同じ試合の「目次」を何度も読まないため） */
+  const kept = [];
+  async function clipThumb(key, getSrc, at, width) {
+    let k = kept.find((x) => x.key === key);
+    if (!k) {
+      const MB = await lib();
+      k = { key, input: open(MB, await getSrc()) }; kept.push(k);
+      if (kept.length > 2) { const old = kept.shift(); setTimeout(() => { try { old.input.dispose(); } catch (_) {} }, 15000); }
+    }
+    return grab(k.input, at, width);
+  }
+  async function grab(input, at, width) {
+    const MB = await lib();
+    const v = await input.getPrimaryVideoTrack(); if (!v || !(await v.canDecode())) return null;
+    const s = await new MB.VideoSampleSink(v).getSample(at); if (!s) return null;
+    const c = document.createElement('canvas'); c.width = width; c.height = Math.round(width * (await v.getDisplayHeight()) / (await v.getDisplayWidth()));
+    s.draw(c.getContext('2d'), 0, 0, c.width, c.height); s.close();
+    return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+  }
+
   /** ブラウザでそのまま再生できない映像のサムネイル（JPEG）。読めなければ null */
   async function thumb(src, at, width = 480) {
     const MB = await lib(); const input = open(MB, src);
     try {
-      const v = await input.getPrimaryVideoTrack();
-      const s = await new MB.VideoSampleSink(v).getSample((await v.getFirstTimestamp()) + at); if (!s) return null;
-      const c = document.createElement('canvas'); c.width = width; c.height = Math.round(width * (await v.getDisplayHeight()) / (await v.getDisplayWidth()));
-      s.draw(c.getContext('2d'), 0, 0, c.width, c.height); s.close();
-      return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+      return await grab(input, (await (await input.getPrimaryVideoTrack()).getFirstTimestamp()) + at, width);
     } catch (_) { return null; } finally { input.dispose(); }
   }
 
   return {
-    supported, probe, queue, thumb, busy: () => busy > 0,
+    supported, probe, queue, hold, thumb, clipThumb, readable, compose, busy: () => busy > 0,
+    /** 書き出すクリップ1本（元の大きさのまま・高画質） */
+    master: (src, start, end, opt = {}) => run(src, { ...opt, force: true, start, end, quality: 1.5 }),
     /** 選手に送るクリップ（720p まで） */
     cut: (src, start, end, opt = {}) => run(src, { ...opt, force: true, start, end, maxHeight: 720, vbps: 4e6 }),
     /** 選手用の軽い版（試合まるごと・720p まで） */
-    lite: (src, opt = {}) => run(src, { ...opt, force: true, maxHeight: 720, vbps: 2.2e6 }),
+    lite: (src, opt = {}) => run(src, { ...opt, force: true, maxHeight: 720, vbps: 2.2e6, gop: 1 }), // gop: 飛ばしたときにすぐ出るように（Mac 版と同じ1秒ごと）
     /** 追加する映像を mp4 にする。force: mp4 なのに再生できないとき */
     convert: (src, opt = {}) => run(src, opt),
     join,
   };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

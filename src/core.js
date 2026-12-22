@@ -26,6 +26,10 @@ const rid = () => Math.random().toString(16).slice(2, 10) + Date.now().toString(
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /** このPCのファイル → アプリ内で読めるURL（# や ? を含むファイル名でも壊れないように） */
+/** 映像の追加を始めた端末の番号（ウェブ版だけ。途中で止まったかを、始めた端末だけが判断するため。データ仕様書） */
+const upDev = () => (window.KFR_WEB ? { dev: KFR_WEB.machine() } : {});
+// 画面の文に出す、使っている機器の呼び名（ウェブ版は iPad・パソコンのどちらもあるので「この端末」）
+const HERE = window.KFR_WEB ? 'この端末' : 'このMac';
 // Web 版（iPad）では webapp/host.js の KFR_WEB.fileUrl が Google ドライブのファイルの URL に変える
 const fileUrl = (p) => (window.KFR_WEB ? window.KFR_WEB.fileUrl(p) : p ? 'app://kfr/@local' + p.split('/').map(encodeURIComponent).join('/') : '');
 
@@ -392,8 +396,8 @@ function startSync(data, onFirstLoad) {
   applyMerge(true);
   setHealth(data.health || null);
   api.on('team:health', setHealth);
-  api.on('team:changed', ({ file, data: d }) => {
-    if (file === TEAM.mine) return;
+  api.on('team:changed', ({ file, data: d, self }) => {
+    if (file === TEAM.mine && !self) return; // self: 同じブラウザの別のタブでの自分の変更（ウェブ版）
     if (d) TEAM.files[file] = d; else delete TEAM.files[file];
     clearTimeout(TEAM.timer);
     TEAM.timer = setTimeout(() => { applyMerge(false); changed('sync'); }, 150);
@@ -403,7 +407,7 @@ function startSync(data, onFirstLoad) {
 
 function setSetting(patch) {
   Object.assign(S.db.settings, patch);
-  api.settings(patch).catch((e) => toast('このPCの設定を保存できませんでした: ' + e.message, 'err', 8000));
+  api.settings(patch).catch((e) => toast(HERE + 'の設定を保存できませんでした: ' + e.message, 'err', 8000));
 }
 
 function setLocal(id, view) {
@@ -463,13 +467,17 @@ function keymap() {
     return o;
   });
 }
+/** ウェブ版を Windows などで使うとき: Ctrl を ⌘ の代わりにする */
+const CTRL_IS_CMD = !!window.KFR_WEB && !/Mac|iPad|iPhone/.test(navigator.platform || '');
+const cmdKey = (e) => e.metaKey || (CTRL_IS_CMD && e.ctrlKey);
 /** キーボードイベント → "Meta+Shift+ArrowLeft" のような文字列 */
 function comboOf(e) {
   const k = keyName(e);
   if (['Meta', 'Shift', 'Alt', 'Control'].includes(k)) return '';
+  if (CTRL_IS_CMD && e.ctrlKey) return ['Meta', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+');
   return [e.metaKey && 'Meta', e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+');
 }
-const KEY_SYMBOL = { Meta: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', ' ': 'Space', Enter: 'Return', Backspace: '⌫', Delete: 'Del', Tab: 'Tab', Escape: 'Esc' };
+const KEY_SYMBOL = { Meta: CTRL_IS_CMD ? 'Ctrl+' : '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', ' ': 'Space', Enter: 'Return', Backspace: '⌫', Delete: 'Del', Tab: 'Tab', Escape: 'Esc' };
 function comboLabel(c) { return c ? c.split('+').map((p) => KEY_SYMBOL[p] || p.toUpperCase()).join('') : '（なし）'; }
 
 /** 押している間だけ、速く（ゆっくり）進める／戻す（離すと元に戻る。短く押しても秒数はとばない） */
@@ -541,11 +549,11 @@ function syncLabel(g) {
   const st = S.sync[v.rel];
   if (S.offline) return gameSource(g).url ? { cls: 'ok', text: 'オフラインで使えます' } : { cls: 'warn', text: 'オフラインでは使えません' };
   if (!v.rel || !st) return { cls: 'sub', text: '確認中…' };
-  if (!st.exists) return { cls: 'warn', text: 'このMacに未着（同期待ち）' };
+  if (!st.exists) return { cls: 'warn', text: `${HERE}に未着（同期待ち）` };
   if (g.uploadedBy === S.me && !st.uploaded) return { cls: 'warn', text: 'Google ドライブへアップロード中' };
+  if (st.local) return { cls: 'ok', text: `${HERE}に保存済み` };
   if (window.KFR_WEB) return { cls: 'ok', text: '再生できます' };
-  if (st.local) return { cls: 'ok', text: 'このMacに保存済み' };
-  return { cls: '', text: `クラウド（このMacに${st.cachedPct}%）` };
+  return { cls: '', text: `クラウド（${HERE}に${st.cachedPct}%）` };
 }
 /** メンバーごとの状態（各自のアプリが自分のファイルに書いたもの） */
 function memberSync(g) {
@@ -841,7 +849,8 @@ function initJobs() {
 }
 
 /** ジョブ系APIのエラーを共通処理 */
-function jobError(e) {
+function jobError(e, id) {
+  if (id && JOBS[id] && JOBS[id].state === 'queued') { delete JOBS[id]; renderJobs(); } // 始める前に止まった仕事の「待機中」を残さない
   if (e && e.cancelled) toast('中止しました');
   else toast((e && e.message ? e.message.split('\n')[0] : '失敗しました'), 'err', 6000);
 }
@@ -964,11 +973,11 @@ function offlineStop(what) {
 function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || e || '名前の分からない人')}さん`; }
 function healthItems() {
   const h = S.health; if (!h) return [];
-  const here = window.KFR_WEB ? 'この端末' : 'このMac'; // Web 版（iPad）では「この端末」
+  const here = HERE;
   const out = [];
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
   if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>タグ・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
-  if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。変更は${here}に控えてあり、保存できしだい送ります。${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
+  if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。${h.unkept ? `${here}の控えにも書けていないので、<b>保存できるまでこの画面を閉じないでください</b>。` : `変更は${here}に控えてあり、保存できしだい送ります。`}${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
   const n = h.mineNote;
   if (n) {
     const msg = n.kind === 'newer-local' ? `前回チームのフォルダに保存できなかった変更を、${here}の控えから保存しました。`
@@ -986,7 +995,7 @@ function healthItems() {
     out.push({ kind: 'warn', html: `<b>${healthWho(x)}の記録ファイルが読めません</b>（壊れているか、同期の途中です）。${x.hasCopy ? '前に読めた写しを表示しています。' : 'この人の記録は表示されていません。'}直ると自動で消えます。` });
   }
   for (const [f, x] of Object.entries(h.clock || {})) {
-    out.push({ kind: 'warn', html: `<b>${healthWho(x)}の Mac の時計が、このMacより約${Math.round(x.ms / 60000)}分進んでいます。</b>時計がずれていると、新しい変更が古い変更に負けることがあります。両方の Mac で「システム設定 → 一般 → 日付と時刻」の「時刻と日付を自動的に設定」をオンにしてください。` });
+    out.push({ kind: 'warn', html: `<b>${healthWho(x)}の${window.KFR_WEB ? '端末' : ' Mac '}の時計が、${here}より約${Math.round(x.ms / 60000)}分進んでいます。</b>時計がずれていると、新しい変更が古い変更に負けることがあります。両方の${window.KFR_WEB ? '端末の設定で、日付と時刻の「自動」' : ' Mac で「システム設定 → 一般 → 日付と時刻」の「時刻と日付を自動的に設定」'}をオンにしてください。` });
   }
   return out;
 }
@@ -1006,7 +1015,7 @@ document.addEventListener('click', async (e) => {
     if (act === 'note') await api.teamDismissNote();
     if (act === 'restore') { await api.teamRestoreMember(f); toast('チームのフォルダに戻しました'); }
     if (act === 'forget') {
-      if (!(await confirmBox('この人の記録を表示から外しますか？', 'このMacに残っている写しを消します。その人のクリップや試合の記録が画面から消えます（Google ドライブのゴミ箱にある元のファイルは消えません）。', '表示から外す'))) return;
+      if (!(await confirmBox('この人の記録を表示から外しますか？', `${HERE}に残っている写しを消します。その人のクリップや試合の記録が画面から消えます（Google ドライブのゴミ箱にある元のファイルは消えません）。`, '表示から外す'))) return;
       await api.teamForgetMember(f);
     }
   } catch (err) { toast(err.message, 'err', 6000); }
@@ -1116,4 +1125,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */

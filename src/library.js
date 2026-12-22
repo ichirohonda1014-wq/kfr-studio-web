@@ -48,11 +48,11 @@ S.views.library = (() => {
       const same = sameGame(it);
       if (same) {
         const r2 = await modal('同じ試合の映像のようです', `<p>「${esc(it.title)}」は、チームにある「<b>${esc(same.title)}</b>」（${esc(same.date || '')}）と大きさ・長さが同じです。</p>
-          <p class="muted small">同じ試合なら、このPCではこのファイルで再生するように結び付けます（チームの記録は増えません）。別の試合なら、新しく追加します。</p>`,
-        window.KFR_WEB ? [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', '']] : [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', 'sec'], ['link', '同じ試合として結び付ける', '']]);
+          <p class="muted small">同じ試合なら、${HERE}ではこのファイルで再生するように結び付けます（チームの記録は増えません${window.KFR_WEB ? '。この画面を開いている間だけです' : ''}）。別の試合なら、新しく追加します。</p>`,
+        [['cancel', '追加しない', 'sec'], ['new', '別の試合として追加', 'sec'], ['link', '同じ試合として結び付ける', '']]);
         if (r2.act === 'link') {
           setLocal(same.id, await api.linkGameFile(same.id, it.file));
-          toast(`「${same.title}」を、このPCの元ファイルで再生するようにしました。`, '', 6000);
+          toast(`「${same.title}」を、${HERE}の元ファイルで再生するようにしました。`, '', 6000);
           continue;
         }
         if (r2.act !== 'new') continue;
@@ -60,7 +60,7 @@ S.views.library = (() => {
       await addGame(it);
       n++;
     }
-    if (n) toast(`${n}本の試合映像を追加しました。チームのフォルダに置かれ、Google ドライブの同期が終わるとメンバー全員が見られます。`, '', 7000);
+    if (n) toast(`${n}本の試合映像を追加しました。${window.KFR_WEB ? 'アップロードが終わる' : 'チームのフォルダに置かれ、Google ドライブの同期が終わる'}とメンバー全員が見られます。`, '', 7000);
     if (r.added.some((g) => g.cloudOnly)) toast('OneDrive などでクラウド上のみのファイルがあります。コピーに時間がかかることがあります。', '', 8000);
     render();
   }
@@ -72,14 +72,14 @@ S.views.library = (() => {
     const id = rid();
     setLocal(id, await api.linkGameFile(id, it.file));
     const playable = await checkPlayable(it.file, it.info.vcodec);
-    setLocal(id, { ...S.local.games[id], playable });
+    setLocal(id, { ...S.local.games[id], playable, ...(window.KFR_WEB ? { info: it.info } : {}) });
     if (it.thumb) pendingThumb[id] = it.thumb;
     put('games', {
       id, title: it.title, date: it.date, opponent: '', series: '', memo: '',
       duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps,
       vcodec: it.info.vcodec, hasAudio: it.info.hasAudio, originalSize: it.info.size,
       uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
-      video: { state: 'copying', transcoded: !it.asIsPossible || !playable, startedAt: Date.now() },
+      video: { state: 'copying', transcoded: !it.asIsPossible || !playable, startedAt: Date.now(), ...upDev() },
     });
     if (it.thumb) {
       api.gameThumb({ gameId: id, thumb: it.thumb })
@@ -164,7 +164,7 @@ S.views.library = (() => {
       hasAudio: infos.some((i) => i.hasAudio), originalSize: infos.reduce((t, i) => t + (i.size || 0), 0),
       parts: items.map((it) => ({ name: it.title, duration: it.info.duration })),
       uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
-      video: { state: 'copying', transcoded: !joinableInfos(infos), startedAt: Date.now() },
+      video: { state: 'copying', transcoded: !joinableInfos(infos), startedAt: Date.now(), ...upDev() },
     });
     if (items[0].thumb) {
       api.gameThumb({ gameId: id, thumb: items[0].thumb })
@@ -173,51 +173,60 @@ S.views.library = (() => {
     }
     live[id] = { phase: 'join', ratio: 0 };
     render();
+    const jobId = startJob('映像をつなげる');
     try {
-      const r = await api.joinGames({ gameId: id, title, items: items.map((it) => ({ file: it.file, info: it.info })), jobId: startJob('映像をつなげる') });
-      put('games', { id, duration: r.duration, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
+      const r = await api.joinGames({ gameId: id, title, items: items.map((it) => ({ file: it.file, info: it.info })), jobId });
+      put('games', { id, ...(r.transcoded ? { vcodec: 'h264' } : {}), duration: r.duration, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
       S.present[r.rel] = true;
-      toast(`${items.length}本をつなげて「${title}」を追加しました。Google ドライブの同期が終わると全員が見られます。`, '', 7000);
+      toast(`${items.length}本をつなげて「${title}」を追加しました。${window.KFR_WEB ? '' : 'Google ドライブの同期が終わると'}全員が見られます。`, '', 7000);
     } catch (e) {
       if (game(id)) put('games', { id, video: { ...(game(id).video || {}), state: 'failed', error: e.cancelled ? '中断されました' : e.message.split('\n')[0] } });
-      jobError(e);
+      jobError(e, jobId);
     }
     delete live[id];
     if (S.tab === 'library') render();
   }
 
   /** チームのフォルダに置く（再生できない形式なら mp4 に変換してから） */
-  async function startCopy(id, file, info, playable) {
+  async function startCopy(id, file, info, playable, folder) {
     const g = game(id);
     if (!g) return;
     live[id] = { phase: 'waiting', ratio: 0 };
+    const jobId = startJob('チームのフォルダへ');
     try {
-      const r = await api.addGame({ gameId: id, title: g.title, file, info, playable, jobId: startJob('チームのフォルダへ') });
+      const r = await api.addGame({ gameId: id, title: g.title, file, info, playable, folder, jobId });
       put('games', { id, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
       S.present[r.rel] = true;
       delete live[id];
-      toast(`「${g.title}」をチームのフォルダに置きました。Google ドライブの同期が終わると全員が見られます。`, '', 6000);
+      toast(`「${g.title}」をチームのフォルダに置きました。${window.KFR_WEB ? '' : 'Google ドライブの同期が終わると'}全員が見られます。`, '', 6000);
     } catch (e) {
       delete live[id];
       if (!game(id)) return;
       put('games', { id, video: { ...(game(id).video || {}), state: 'failed', error: e.cancelled ? '中断されました' : e.message.split('\n')[0] } });
-      jobError(e);
+      jobError(e, jobId);
     }
     if (S.tab === 'library') render();
   }
 
   const infoOf = (g) => ({ duration: g.duration, width: g.width, height: g.height, fps: g.fps, vcodec: g.vcodec, hasAudio: g.hasAudio, size: g.originalSize, format: (g.video || {}).transcoded ? '' : 'mp4', acodec: '' });
 
+  /** ウェブ版: 送っている途中で閉じた試合を確かめる。もう届いていれば使えるようにし、この端末で止まったものだけを「失敗」にする */
+  async function webStuck(g) {
+    const v = g.video || {};
+    if (g.uploadedBy !== S.me || !['copying', 'failed'].includes(v.state) || live[g.id]) return;
+    const hit = KFR_WEB.uploaded(g.id);
+    if (hit) return void put('games', { id: g.id, video: { state: 'ready', rel: hit.rel, size: hit.size, height: g.height, transcoded: !!v.transcoded, readyAt: Date.now() } });
+    // 別の端末（Mac 版など）で追加している最中のものには触らない
+    if (v.state !== 'copying' || v.dev !== KFR_WEB.machine() || Date.now() - (v.startedAt || 0) < 60e3 || await KFR_WEB.sending(g.id) || live[g.id]) return;
+    put('games', { id: g.id, video: { ...v, state: 'failed', error: 'アップロードが途中で止まりました（ページを閉じたためなど）。' + ((g.parts || []).length ? '消して、もう一度追加してください' : '「編集 ▾」の「追加をやり直す」から続けられます') } });
+  }
   /** 前回途中で止まった自分のコピーをやり直す */
   function resumeUploads() {
     if (S.health && S.health.cutOff) return; // つながったらやり直す
     for (const g of S.db.games) {
       const v = g.video || {};
       const L = S.local.games[g.id] || {};
-      if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'copying' && !live[g.id] && Date.now() - (v.startedAt || 0) > 10 * 60e3) {
-        put('games', { id: g.id, video: { ...v, state: 'failed', error: 'アップロードが途中で止まりました（ページを閉じたためなど）。消して、もう一度追加してください' } });
-        continue;
-      }
+      if (window.KFR_WEB) { webStuck(g); continue; }
       if (g.uploadedBy !== S.me || v.state !== 'copying' || live[g.id] || !L.fileOk) continue;
       toast(`「${g.title}」のチームのフォルダへのコピーをやり直します`);
       startCopy(g.id, L.file, infoOf(g), L.playable);
@@ -363,7 +372,7 @@ S.views.library = (() => {
     warmSoon(games);
   }
 
-  /** 上から数本の映像の「目次」を先に読んでおく（開いたときすぐ始まるように。Mac 版だけ。画面が落ち着いてから） */
+  /** 上から数本の映像の「目次」を先に読んでおく（開いたときすぐ始まるように。画面が落ち着いてから） */
   let warmT = 0;
   function warmSoon(games) {
     if (!api.warmVideos || S.offline) return;
@@ -383,7 +392,7 @@ S.views.library = (() => {
     const badges = [
       `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
       memberSyncText(g).short ? `<span class="bdg ${memberSyncText(g).all ? 'ok' : 'sub'}" title="${esc(memberSyncText(g).title)}">${esc(memberSyncText(g).short)}</span>` : '',
-      L.fileOk ? '<span class="bdg">このPCに元ファイル</span>' : '',
+      L.fileOk ? `<span class="bdg">${HERE}に元ファイル</span>` : '',
       L.file && !L.fileOk ? '<span class="bdg warn">元ファイルが見つかりません</span>' : '',
       !src.url && v.state !== 'ready' ? '<span class="bdg warn">まだ再生できません</span>' : '',
     ].join('');
@@ -451,15 +460,15 @@ S.views.library = (() => {
         <label class="fld"><span>対戦相手</span><input type="text" name="opponent" value="${esc(g.opponent || '')}" placeholder="例：明治大学"></label>
       </div>
       <label class="fld"><span>メモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
-      ${window.KFR_WEB ? '' : `<div class="dlbox">
-        <b>映像をこのMacに保存</b>
+      <div class="dlbox">
+        <b>映像を${HERE}に保存</b>
         <p class="muted small">${L.savedFrom && L.fileOk
-          ? `このMacに保存してあります（${esc(shortPath(L.file))}）。読み込みを待たずに再生できます。`
-          : L.file && L.fileOk ? `このMacの元ファイルで再生しています（${esc(shortPath(L.file))}）。読み込みの待ちはありません。`
-          : 'いまは Google ドライブから少しずつ取り寄せて再生しています。<b>このMacに保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（このMacの容量を使います）。'}</p>
-        <div class="addrow">${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">このMacから消す</button>'
-          : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">このMacに保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
-      </div>`}`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
+          ? `${HERE}に保存してあります（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みを待たずに再生できます。`
+          : L.file && L.fileOk ? `${HERE}の元ファイルで再生しています（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みの待ちはありません。`
+          : `いまは Google ドライブから少しずつ取り寄せて再生しています。<b>${HERE}に保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（${HERE}の容量を使います）。${window.KFR_WEB ? '空きが少なくなると、ブラウザが自動で消すことがあります。' : ''}`}</p>
+        <div class="addrow">${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">' + HERE + 'から消す</button>'
+          : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">${HERE}に保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
+      </div>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
     if (r.act === 'save') return saveLocal(g);
     if (r.act === 'unsave') return unsaveLocal(g);
     if (r.act !== 'ok') return;
@@ -468,17 +477,18 @@ S.views.library = (() => {
 
   /** 試合映像をこのMacに保存（読み込みの待ちをなくす） */
   async function saveLocal(g) {
+    const jobId = startJob(`${HERE}に保存`);
     try {
-      toast(`「${g.title}」をこのMacに保存しています。上の進み具合で確かめられます`);
-      const v = await api.saveGameLocal({ id: g.id, rel: g.video.rel, title: g.title, jobId: startJob('このMacに保存') });
+      toast(`「${g.title}」を${HERE}に保存しています。上の進み具合で確かめられます`);
+      const v = await api.saveGameLocal({ id: g.id, rel: g.video.rel, title: g.title, jobId });
       setLocal(g.id, v);
-      toast(`「${g.title}」をこのMacに保存しました。これからは待たずに再生でき、オフラインでも使えます`, '', 6000);
+      toast(`「${g.title}」を${HERE}に保存しました。これからは待たずに再生でき、オフラインでも使えます`, '', 6000);
       render();
-    } catch (e) { jobError(e); }
+    } catch (e) { jobError(e, jobId); }
   }
   async function unsaveLocal(g) {
-    if (!(await confirmBox(`「${g.title}」をこのMacから消しますか？`, 'このMacに保存した映像だけを消します。チームのフォルダの映像はそのままで、これからは Google ドライブから取り寄せて再生します。', 'このMacから消す'))) return;
-    try { setLocal(g.id, await api.removeGameLocal(g.id)); toast('このMacから消しました'); render(); } catch (e) { toast(e.message, 'err', 6000); }
+    if (!(await confirmBox(`「${g.title}」を${HERE}から消しますか？`, HERE + 'に保存した映像だけを消します。チームのフォルダの映像はそのままで、これからは Google ドライブから取り寄せて再生します。', HERE + 'から消す'))) return;
+    try { setLocal(g.id, await api.removeGameLocal(g.id)); toast(HERE + 'から消しました'); render(); } catch (e) { toast(e.message, 'err', 6000); }
   }
 
   const canRemove = (g) => isCoach() || g.uploadedBy === S.me;
@@ -493,16 +503,17 @@ S.views.library = (() => {
     items.push({ label: '試合の情報を編集…', value: 'edit' });
     items.push({ label: `分析の設定（モード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
     if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
-    if (!window.KFR_WEB) {
-      if (L.savedFrom && L.fileOk) items.push({ label: 'このMacから消す（保存した映像）…', value: 'unsave' });
-      else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `このMacに保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
+    {
+      if (L.savedFrom && L.fileOk) items.push({ label: `${HERE}から消す（保存した映像）…`, value: 'unsave' });
+      else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `${HERE}に保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
     }
     items.push({ sep: true });
-    if (!window.KFR_WEB && v.state === 'ready' && v.rel) items.push({ label: 'チームのフォルダで表示', value: 'revealTeam' });
+    if (v.state === 'ready' && v.rel) items.push({ label: window.KFR_WEB ? 'Google ドライブで表示' : 'チームのフォルダで表示', value: 'revealTeam' });
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
-    if (L.fileOk) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
-    if (!window.KFR_WEB) items.push({ label: L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' }); // ウェブ版には「この端末の元ファイル」はない
+    if (L.fileOk && !window.KFR_WEB) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
+    if (!window.KFR_PHONE) items.push({ label: window.KFR_WEB ? 'この端末にある元ファイルで再生…' : L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
     if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
+    else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) items.push({ label: '同じファイルを選んで、追加をやり直す…', value: 'reselect' });
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
     if (a === 'edit') return editGame(g);
@@ -515,20 +526,31 @@ S.views.library = (() => {
       const st = S.sync[v.rel] || {};
       const ms = memberSync(g);
       const r = await modal(`同期状態: ${g.title}`, `
-        <p><b>このMac:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
+        <p><b>${HERE}:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
         <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(m.email)}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : 'warn'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
         <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
-      [['close', '閉じる', 'sec'], ...(window.KFR_WEB ? [] : [['reveal', 'Finder で表示', '']])], { width: 560 });
+      [['close', '閉じる', 'sec'], ['reveal', window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示', '']], { width: 560 });
       if (r.act === 'reveal') api.reveal(teamPath(v.rel));
     }
     if (a === 'reveal') api.reveal(L.file);
     if (a === 'relink') {
-      try { const nv = await api.relinkGame(g.id, g.title, g.duration); if (nv) { setLocal(g.id, nv); render(); toast('このPCの元ファイルで再生するようにしました'); } } catch (e) { toast(e.message, 'err'); }
+      try { const nv = await api.relinkGame(g.id, g.title, g.duration); if (nv && window.KFR_WEB && !nv.playable) toast('このファイルの形式は、このブラウザではそのまま再生できません。チームのフォルダの映像で再生します', 'err', 7000);
+        else if (nv) { setLocal(g.id, nv); render(); toast(`${HERE}の元ファイルで再生するようにしました${window.KFR_WEB ? '（この画面を開いている間）' : ''}`); } } catch (e) { toast(e.message, 'err'); }
+    }
+    if (a === 'reselect') { // ウェブ版: 閉じた後は元のファイルを読めないので、選び直してもらい、同じ試合のまま続ける
+      if (offlineStop('映像を置くことは')) return;
+      try {
+        const nv = await api.relinkGame(g.id, g.title, g.duration, g.originalSize); if (!nv) return;
+        const { info } = nv; setLocal(g.id, nv);
+        put('games', { id: g.id, video: { state: 'copying', transcoded: !info.asIs || !nv.playable, startedAt: Date.now(), ...upDev() } });
+        startCopy(g.id, nv.file, info, nv.playable, isSingle(g) ? 'single' : undefined);
+      } catch (e) { toast(e.message, 'err', 7000); }
+      return;
     }
     if (a === 'retry') {
       if (offlineStop('映像を置くことは')) return;
-      put('games', { id: g.id, video: { ...v, state: 'copying', error: '' } });
-      startCopy(g.id, L.file, infoOf(g), L.playable);
+      put('games', { id: g.id, video: { ...v, state: 'copying', error: '', startedAt: Date.now(), ...upDev() } });
+      startCopy(g.id, L.file, L.info || infoOf(g), L.playable);
     }
     if (a === 'remove') {
       if (offlineStop('試合の削除は')) return;
@@ -538,7 +560,7 @@ S.views.library = (() => {
       const moved = removeTeamFiles([v.rel, (v.next || {}).rel, (v.prev || {}).rel, g.thumbRel].filter(Boolean));
       del('games', [g.id]);
       setLocal(g.id, null);
-      if (!window.KFR_WEB) api.dropLocal(g.id, 'all').catch(() => {});
+      api.dropLocal(g.id, 'all').catch(() => {});
       if (await moved) toast('削除しました');
     }
   }
@@ -571,6 +593,8 @@ S.views.library = (() => {
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault();
     const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+    const bad = e.dataTransfer.files.length - files.length;
+    if (bad && window.KFR_WEB) toast(`${bad}個のファイルは、追加できる形式ではありません（追加できるのは ${api.fileTypes}）。AVI・WMV などの古い形式は Mac 版で追加してください`, 'err', 8000);
     if (files.length) { setTab('library'); importFiles(files); }
   });
 
@@ -590,4 +614,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.5.1-web-20261222-1317 */
+/* kfr-build:2.6.0-web-20261222-145245 */
