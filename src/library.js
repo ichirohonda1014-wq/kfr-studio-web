@@ -310,6 +310,9 @@ S.views.library = (() => {
     } catch (_) {}
   }
 
+  const broken = (g) => KFRGameSearch.brokenVideo(g, S.sync[gameRel(g)]);
+  const brokenBadge = (g) => (broken(g) ? '<span class="bdg warn">映像が途中で切れています</span>' : '');
+
   function statusText(g) {
     if (!g) return '';
     const v = g.video || {};
@@ -320,6 +323,7 @@ S.views.library = (() => {
     if (v.state === 'copying') return `チームのフォルダに準備中${who}`;
     if (v.state === 'failed') return `チームのフォルダに置けませんでした${who}: ${v.error || ''}`;
     if (S.offline) return '';
+    if (broken(g)) return 'Google ドライブの映像が途中で切れています。元の映像で送り直してください';
     if (v.next && v.next.from === v.rel) return 'トリミングした部分を削除した映像を、Google ドライブに送っています';
     if (v.state === 'ready' && S.present[v.rel] === false && !(S.local.games[g.id] || {}).fileOk) return 'Google ドライブの同期を待っています（届くと再生できます）';
     return '';
@@ -390,6 +394,7 @@ S.views.library = (() => {
     const st = statusText(g);
     const busy = !!live[g.id] || v.state === 'copying';
     const badges = [
+      brokenBadge(g),
       `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
       memberSyncText(g).short ? `<span class="bdg ${memberSyncText(g).all ? 'ok' : 'sub'}" title="${esc(memberSyncText(g).title)}">${esc(memberSyncText(g).short)}</span>` : '',
       L.fileOk ? `<span class="bdg">${HERE}に元ファイル</span>` : '',
@@ -428,6 +433,7 @@ S.views.library = (() => {
         const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
         const ms = memberSyncText(g);
         const badges = [
+          brokenBadge(g),
           `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
           ms.short ? `<span class="bdg ${ms.all ? 'ok' : 'sub'}" title="${esc(ms.title)}">${esc(ms.short)}</span>` : '',
           L.fileOk ? '<span class="bdg">元ファイル</span>' : '',
@@ -614,4 +620,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.6.1-web-20261225-145719 */
+/* kfr-build:2.6.2-web-20261225-195308 */

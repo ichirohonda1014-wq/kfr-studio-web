@@ -1048,4 +1048,4 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: 72px; height: 72px; padding: 0; border-radius: 50%; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-size: 28px; cursor: pointer; }
 .vplay.hidden { display: none; }
 
-/* kfr-build:2.6.1-web-20261225-145719 */
+/* kfr-build:2.6.2-web-20261225-195308 */

@@ -23,6 +23,14 @@
   const str = (a, b) => String(a || '').localeCompare(String(b || ''), 'ja', { numeric: true });
   /** 今の映像の大きさ（トリミングした部分を削除した後は、小さくなった大きさ） */
   const sizeOf = (g) => { const v = g.video || {}; return (Array.isArray(v.removed) && v.removed.length && v.size) || g.originalSize || v.size || 0; };
+  /**
+   * Google ドライブの映像が、記録より小さい（送り損ねて途中で切れている）か。st は teamSyncState の1つ分。
+   * 送っている途中（uploaded でない）や、大きさが分からないときは言わない
+   */
+  const brokenVideo = (g, st) => {
+    const v = (g && g.video) || {};
+    return v.state === 'ready' && !!st && !!st.exists && !!st.uploaded && st.size > 0 && v.size > 0 && st.size < v.size;
+  };
   // 列の見出しを押したときは [最初の向き, 反対の向き] を行き来する
   const SORTS = [
     ['date-desc', '日付（新しい順）'], ['date-asc', '日付（古い順）'],
@@ -48,9 +56,9 @@
     return [...games].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, matches, SORTS, HEADS, nextSort, sort, sizeOf };
+  const KFRGameSearch = { norm, matches, SORTS, HEADS, nextSort, sort, sizeOf, brokenVideo };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.6.1-web-20261225-145719 */
+/* kfr-build:2.6.2-web-20261225-195308 */

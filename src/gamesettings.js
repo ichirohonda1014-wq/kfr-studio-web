@@ -208,6 +208,9 @@ async function purgeTrim(gid) {
   if (!g || !rel) return toast('この試合の映像は、まだチームのフォルダに届いていません', 'err');
   if (offlineStop('映像からの削除は')) return;
   if (TRIMMING.has(gid) || (g.video.next && g.video.next.from === rel)) return toast('この試合は、いま削除の作業をしているところです');
+  // 途中で切れた映像から作り直すと、欠けたまま切り替わるおそれがあるので始めない
+  const st = (await api.teamSyncState([rel]))[rel];
+  if (KFRGameSearch.brokenVideo(g, st)) return toast('Google ドライブの映像が途中で切れているので、削除できません。先に元の映像で送り直してください', 'err', 9000);
   const removed = gameRemoved(g);
   const p = KFRTrim.plan({ cuts: gameCuts(g), removed, clips: allClipsOf(gid) });
   if (!p.ranges.length) return toast(p.kept ? 'トリミングした部分にはクリップがあるため、消せる部分がありません' : '消せる部分がありません（もう削除してあるか、短すぎます）', '', 7000);
@@ -231,4 +234,4 @@ async function purgeTrim(gid) {
   } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.6.1-web-20261225-145719 */
+/* kfr-build:2.6.2-web-20261225-195308 */
