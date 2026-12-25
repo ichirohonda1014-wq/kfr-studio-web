@@ -1044,5 +1044,8 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 @media (hover: none) { .vctl { opacity: .85; } .vctl-b { width: 40px; height: 36px; } .vctl-b svg { width: 22px; height: 22px; } }
 .vwrap:fullscreen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
 .vwrap:-webkit-full-screen { width: 100vw !important; height: 100vh !important; max-height: none !important; aspect-ratio: auto !important; border-radius: 0; }
+/* 自動で再生しない・できないときの再生ボタン（映像の枠の中） */
+.vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: 72px; height: 72px; padding: 0; border-radius: 50%; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-size: 28px; cursor: pointer; }
+.vplay.hidden { display: none; }
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

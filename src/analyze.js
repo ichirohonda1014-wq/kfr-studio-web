@@ -23,11 +23,14 @@ S.views.analyze = (() => {
   };
 
   // ---------------------------------------------------------------- 骨組み
+  /** 映像なしで記録する画面（ライブコーディング。src/live.js。Mac 版だけ）への切り替え */
+  const liveSwitch = () => (S.views.live ? '<button class="btn sm sec" data-goto="live" title="映像なしで、タイマーに合わせて記録します">ライブコーディング</button>' : '');
   function build() {
     el.innerHTML = `
       <div class="an">
         <div class="an-main">
           <div class="an-bar">
+            ${liveSwitch()}
             <select id="anGame" class="sel"></select>
             <div class="seg" id="anPeriod">${PERIODS.map((p) => `<button data-p="${p}">${p}</button>`).join('')}</div>
           </div>
@@ -81,7 +84,7 @@ S.views.analyze = (() => {
           </div>
         </aside>
       </div>
-      <div class="empty big hidden" id="anEmpty"><h3>分析する試合を選んでください</h3><p>「試合映像」タブで試合を追加し、「分析する」を押してください。</p><button class="btn" data-goto="library">試合映像へ</button></div>`;
+      <div class="empty big hidden" id="anEmpty"><h3>分析する試合を選んでください</h3><p>「試合映像」タブで試合を追加し、「分析する」を押してください。</p><button class="btn" data-goto="library">試合映像へ</button> ${liveSwitch()}</div>`;
 
     A.player = new Player($('#anVideo'), {
       getCuts: () => skipCuts(curGame(), A.showCuts),
@@ -1256,4 +1259,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

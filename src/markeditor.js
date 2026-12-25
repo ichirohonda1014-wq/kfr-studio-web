@@ -9,6 +9,7 @@ async function openMarkEditor(cid) {
   if (!c0) return;
   if (!isCoach()) { toast('止める印・描画はコーチ・管理者だけが編集できます', 'err'); return; }
   const M = KFRMarks;
+  document.dispatchEvent(new CustomEvent('kfr:solo', { detail: null })); // 後ろの映像は止める
   const st = {
     marks: (Array.isArray(c0.marks) ? c0.marks : []).map((m) => ({ ...m, shapes: (m.shapes || []).map((s) => ({ ...s })) })),
     sel: null, tool: 'arrow', color: M.COLORS[0], draw: null, P: null, onKey: null, dirty: false,
@@ -177,4 +178,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

@@ -84,7 +84,8 @@
     let at = t != null ? t : gamePref(id).lastPos || 0;
     const cut = V.P.cutAt(at); if (cut && cut.e < g.duration - 0.2) at = cut.e;
     V.saved = at;
-    if (!(await V.P.load(id, at))) { const m = V.ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); }
+    const auto = Player.autoplayOk();
+    if (!(await V.P.load(id, at, auto))) { const m = V.ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } else if (!auto) V.P.offerPlay();
   }
   function close() { if (!V || V.ov.classList.contains('hidden')) return; keep(); V.ov.classList.add('hidden'); V.P.unload(); V.gameId = ''; V.cid = ''; }
 
@@ -93,4 +94,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

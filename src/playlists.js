@@ -310,14 +310,15 @@ S.views.playlists = (() => {
   }
   function findNow() { const q = queue(); return { q, i: L.now ? q.findIndex((x) => x.cid === L.now.cid && x.rowId === L.now.rowId) : -1 }; }
 
-  async function playItem(rowId, cid) {
+  async function playItem(rowId, cid, auto = true) {
     const c = get('clips', cid); if (!c || !L.player) return;
     saveCaption(false);
     L.now = { rowId, cid }; L.playing = true; L.sel = null;
     $$('#plRows .blk').forEach((b) => b.classList.toggle('cur', b.dataset.cid === cid));
     showInfo();
     const blk = $(`#plRows .blk[data-cid="${cid}"]`); if (blk) blk.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    await L.player.playRange(c.gameId, c.start, c.end, { loop: $('#plLoop').checked, onEnd: () => { if (L.playing && $('#plAuto').checked) step(1); } });
+    const ok = await L.player.playRange(c.gameId, c.start, c.end, { loop: $('#plLoop').checked, autoplay: auto, onEnd: () => { if (L.playing && $('#plAuto').checked) step(1); } });
+    if (ok && !auto) L.player.offerPlay();
   }
   function step(d) {
     const q = queue();
@@ -401,10 +402,16 @@ S.views.playlists = (() => {
     $('#plIndex').classList.toggle('hidden', edit);
     $('#plEdit').classList.toggle('hidden', !edit);
     if (!edit) renderIndex();
+    else if (L.autoStart) { // 中を開いたら、先頭のクリップを再生する
+      L.autoStart = false;
+      const first = queue()[0];
+      if (first) playItem(first.rowId, first.cid, Player.autoplayOk());
+    }
   }
   /** プレイリストの中を開く（2. 編集） */
   function openPl(id) {
     if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.playing = false; if (L.player) L.player.pause(); }
+    L.autoStart = !L.now; // 前に開いて再生したものに戻ったときは、止めたまま
     L.stage = 'edit'; render();
   }
   /** 一覧に戻る */
@@ -545,7 +552,7 @@ S.views.playlists = (() => {
 
   onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels'].includes(w)) render(); });
 
-  return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.stage = 'edit'; } };
+  return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

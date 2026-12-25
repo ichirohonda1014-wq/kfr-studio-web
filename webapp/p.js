@@ -19,6 +19,7 @@
   var H = {};
   var DATA = null;
   var P = null; // 再生中: { b, items, i, ... }
+  var SOUND = false; // 音を出すか（このページを開いている間だけ。最初は無音＝自動再生できる）
 
   function readHash() {
     var h = {};
@@ -232,10 +233,10 @@
 
   function startPlayer(o) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {} };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: false, held: false };
     app.innerHTML =
       '<div class="p-top">' + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><div class="cnt" id="pCnt"></div></div>' +
-      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div></div>' +
+      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div></div>' +
       '<div class="p-point"><div class="lbl">COACH\'S POINT</div><div class="it" id="pTitle"></div><div class="nt" id="pNote"></div></div>' +
       '<div class="p-bar"><input type="range" id="pSeek" min="0" max="1" step="0.05" value="0"><div class="p-time"><span id="pNow">0:00</span><span id="pLen">0:00</span></div></div>' +
       '<div class="p-ctl"><button id="pPrev" aria-label="前へ">⏮</button><button id="pBack3">↺ 3秒</button><button class="main" id="pPlay" aria-label="再生・停止">▶</button><button id="pLoop">ループ</button><button id="pNext" aria-label="次へ">⏭</button></div>' +
@@ -248,6 +249,10 @@
     var $ = function (id) { return document.getElementById(id); };
     if (o.back) $('pBack').onclick = function () { setHash({}); };
     $('pBig').onclick = function () { play(); };
+    $('pSound').onclick = function () { SOUND = v.muted; v.muted = !SOUND; soundBtn(); };
+    $('pFull').onclick = function () { fullscreen(); };
+    v.muted = !SOUND; soundBtn();
+    v.addEventListener('volumechange', function () { if (P && P.v === v) soundBtn(); });
     $('pPlay').onclick = function () { if (v.paused) play(); else v.pause(); };
     $('pBack3').onclick = function () { var it = cur(); v.currentTime = Math.max(it.s, v.currentTime - 3); };
     $('pPrev').onclick = function () { if (v.currentTime - cur().s > 2 || P.i === 0) v.currentTime = cur().s; else setItem(P.i - 1, true); };
@@ -265,7 +270,23 @@
     });
     v.addEventListener('timeupdate', function () { if (P === me) tick(); });
     applyRate();
-    setItem(0, false);
+    setItem(0, !document.hidden && autoplayOk()); // 開いたら先頭を再生する
+  }
+  /** 省データと分かる端末では、自動で始めない */
+  function autoplayOk() { return !(navigator.connection && navigator.connection.saveData); }
+  function soundBtn() {
+    var b = document.getElementById('pSound'); if (!b || !P || !P.v) return;
+    b.textContent = P.v.muted ? '🔇 音を出す' : '🔊 音を消す';
+    b.className = P.v.muted ? 'on' : '';
+  }
+  /** 全画面（手で押したときだけ）。iPhone は映像だけの全画面になる */
+  function fullscreen() {
+    var d = document, v = P.v, stage = v.parentNode;
+    if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+    var fallback = function () { if (v.webkitEnterFullscreen) { try { v.webkitEnterFullscreen(); } catch (_) {} } };
+    if (stage.requestFullscreen) { var pr = stage.requestFullscreen(); if (pr && pr.catch) pr.catch(fallback); }
+    else if (stage.webkitRequestFullscreen) stage.webkitRequestFullscreen();
+    else fallback();
   }
   function stopPlayer() {
     if (!P) return;
@@ -279,8 +300,15 @@
     Array.prototype.forEach.call(document.querySelectorAll('#pSpeed [data-r]'), function (b) { b.classList.toggle('on', +b.getAttribute('data-r') === P.rate); });
   }
   function play() {
-    var pr = P.v.play();
-    if (pr && pr.catch) pr.catch(function (e) { diag('再生を始められません: ' + (e && e.name)); showCover('play'); });
+    var me = P, v = P.v;
+    if (P.held) { P.held = false; P.ended = false; v.currentTime = cur().s || 0; } // 触る前に1本終わっていた: 最初から見る
+    var pr = v.play();
+    if (pr && pr.catch) pr.catch(function (e) {
+      diag('再生を始められません: ' + (e && e.name));
+      if (P !== me || (e && e.name === 'AbortError') || v.error) return; // 読み込みの失敗は error の知らせで出す
+      if (!v.muted && e && e.name === 'NotAllowedError') { v.muted = true; soundBtn(); play(); return; }
+      showCover('play');
+    });
   }
   /**
    * 映像が読み込めないとき、同じ映像を少しだけ読んで Google の答えを確かめ、理由を出す
@@ -308,7 +336,7 @@
   }
   function setItem(i, autoplay) {
     var it = P.items[i]; if (!it) return;
-    P.i = i; P.ended = false;
+    P.i = i; P.ended = false; P.held = false;
     document.getElementById('pEnd').innerHTML = '';
     document.getElementById('pTitle').textContent = it.title || '';
     document.getElementById('pNote').textContent = it.note || '';
@@ -359,7 +387,7 @@
     if (t < (it.s || 0) - 0.3 && !v.seeking) v.currentTime = it.s || 0;
     markCheck();
     var len = e - (it.s || 0);
-    if (len > 0 && (t - (it.s || 0)) / len >= 0.8) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
+    if (P.touched && len > 0 && (t - (it.s || 0)) / len >= 0.8) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
     if (e && t >= e - 0.04 && !P.dragging && !P.ended) onEnd();
     showTime();
   }
@@ -368,6 +396,8 @@
   function clipDone(it) { if (P.o.bid && !P.sent[it.key]) { P.sent[it.key] = 1; report('clip', P.o.bid, it.key); } }
   function onEnd() {
     var it = cur();
+    // 自動で始まっただけで一度も触っていないときは、次へ進まず「見た」にも数えない（開いただけで全部見たにならないように）
+    if (!P.touched) { P.ended = true; P.held = true; P.v.pause(); showCover('play'); return; }
     clipDone(it);
     markSeen(it.key);
     if (P.loop) { P.v.currentTime = it.s || 0; play(); return; }
@@ -416,8 +446,10 @@
     if (H.p !== prevP) { stopPlayer(); DATA = null; loadSeen(); }
     start();
   });
+  // 選手が再生の画面を触ったか（指でなぞって動かすだけのスクロールは数えない）
+  ['click', 'input'].forEach(function (ev) { app.addEventListener(ev, function () { if (P) P.touched = true; }, true); });
   document.addEventListener('visibilitychange', function () { if (document.hidden && P && P.v) P.v.pause(); });
   start();
 })();
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

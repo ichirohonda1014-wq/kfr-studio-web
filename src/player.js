@@ -13,6 +13,14 @@ class Player {
     this.loop = false;
     this.onRangeEnd = null;
     this.onErrorCb = onError;
+    this._req = 0;           // 読み込みの順番（後から頼まれたものを優先する）
+    this._stops = 0;         // 止めた回数（読み込み中に止めたら、読み終わっても再生しない）
+    // iPhone は、この指定がないと再生するときに全画面になる（自動再生もできない）
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    // 同時に再生するのは1つだけ
+    document.addEventListener('kfr:solo', (e) => { if (e.detail !== this) this.pause(); });
+    for (const ev of ['playing', 'loadstart', 'emptied', 'error']) video.addEventListener(ev, () => this._hidePlay());
     this._tick = this._tick.bind(this);
     video.addEventListener('play', () => this._schedule());
     video.addEventListener('timeupdate', () => { this._check(); if (!video.seeking) this._lastT = video.currentTime; });
@@ -35,7 +43,8 @@ class Player {
   /*
    * 全画面は映像を包む枠（.vwrap）ごと大きくする（テロップ・止める印・描画も一緒に出る）。
    * 枠の全画面ができないブラウザ（iPhone の Safari）は、映像だけの全画面にする。
-   * 音を消す設定はこの端末に覚え、どのプレイヤーにも同じに効く。
+   * 音は、アプリやページを開くたびに「消した状態」から始める（無音でないと自動再生できないため）。
+   * 音を出したら、開いている間はどのプレイヤーでも出したままにする。
    */
   _initView() {
     const v = this.v;
@@ -72,10 +81,10 @@ class Player {
     f.title = (full ? '全画面をやめる' : '全画面') + keyOf('fullscreen');
     f.setAttribute('aria-label', full ? '全画面をやめる' : '全画面');
   }
-  /** 音を消す・出す（この端末に覚えて、ほかのプレイヤーにも同じに効かせる） */
+  /** 音を消す・出す（開いている間だけ覚えて、ほかのプレイヤーにも同じに効かせる） */
   toggleMute() {
     const on = !this.v.muted;
-    try { localStorage.setItem(Player.MUTE_KEY, on ? '1' : '0'); } catch (_) {}
+    Player.sound = !on;
     this.v.muted = on;
     document.dispatchEvent(new Event('kfr:muted'));
     if (typeof toast === 'function') toast(on ? '音を消しました' : '音を出しました');
@@ -156,7 +165,7 @@ class Player {
     clearTimeout(ld.showT); clearInterval(ld.tickT);
     if (this._box) this._box.classList.add('hidden');
     // 読み込みのせいで止まっていたなら、終わったところで再生する
-    if (was && this.wantPlay && this.v.paused && this.v.getAttribute('src')) { const p = this.v.play(); if (p) p.catch(() => {}); }
+    if (was && this.wantPlay && this.v.paused && this.v.getAttribute('src')) this._start();
   }
   /** 同じ映像を読み込み直す（今の位置・再生中かどうかは保つ） */
   reload() {
@@ -176,6 +185,9 @@ class Player {
   async load(gameId, t = 0, autoplay = false) {
     const g = game(gameId);
     if (!g) return false;
+    const req = ++this._req, stops = this._stops;
+    this.v.muted = Player.muted();
+    this._hidePlay();
     const url = gameUrl(g);
     if (this.gameId !== gameId || this.v.getAttribute('src') !== url) {
       this.gameId = gameId;
@@ -190,8 +202,9 @@ class Player {
       });
       if (!ok) return false;
     }
+    if (req !== this._req) return true; // 後から別の場面を頼まれた
     await this.seek(t);
-    if (autoplay) this.play();
+    if (autoplay && req === this._req && stops === this._stops) this.play();
     return true;
   }
 
@@ -207,8 +220,41 @@ class Player {
     });
   }
 
-  play() { this.wantPlay = true; const p = this.v.play(); if (p) p.catch(() => {}); }
-  pause() { this.wantPlay = false; this.v.pause(); }
+  play() { this.wantPlay = true; this._start(); }
+  pause() { this._stops++; this.wantPlay = false; this.v.pause(); }
+  /** 実際に再生を始める。断られたら、黙らずに映像の上に再生ボタンを出す */
+  _start() {
+    document.dispatchEvent(new CustomEvent('kfr:solo', { detail: this }));
+    this._hidePlay();
+    const v = this.v, req = this._req, stops = this._stops;
+    const p = v.play();
+    if (!p) return;
+    p.catch((e) => {
+      // 別の操作で取りやめた分と、読み込みの失敗（onError で知らせる）は、ここでは何もしない
+      if (req !== this._req || stops !== this._stops || (e && e.name === 'AbortError') || v.error) return;
+      if (!v.muted && e && e.name === 'NotAllowedError') { // 音ありを断られた: 音を消して始める
+        v.muted = true;
+        if (typeof toast === 'function') toast('音を消して再生しています。映像の右下のボタンで音を出せます');
+        return this._start();
+      }
+      this.wantPlay = false;
+      this.offerPlay();
+    });
+  }
+  /** 映像の枠の中に再生ボタンを出す（自動で再生しない・できないとき） */
+  offerPlay() {
+    const wrap = this.v.parentElement; if (!wrap || !this.v.getAttribute('src')) return;
+    if (!this._playBtn) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'vplay'; b.textContent = '▶';
+      b.setAttribute('aria-label', '再生'); b.title = '再生';
+      b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); this.v.muted = Player.muted(); this.play(); }); // 押して始めるので、音ありも許される
+      wrap.appendChild(b);
+      this._playBtn = b;
+    }
+    this._playBtn.classList.remove('hidden');
+  }
+  _hidePlay() { if (this._playBtn) this._playBtn.classList.add('hidden'); }
   /** 再生・停止。読み込み中で止まって見えるとき（再生したい状態）に押したら、停止にする */
   toggle() { (this.wantPlay || !this.v.paused) ? this.pause() : this.play(); }
   rate(r) { this.v.playbackRate = r; }
@@ -248,17 +294,20 @@ class Player {
   /** クリップ範囲だけ再生 */
   async playRange(gameId, start, end, { loop = this.loop, onEnd = null, autoplay = true } = {}) {
     this.range = null;
-    const ok = await this.load(gameId, start, false);
-    if (!ok) return false;
+    const stops = this._stops;
+    const loading = this.load(gameId, start, false);
+    const req = this._req;
+    const ok = await loading;
+    if (!ok || req !== this._req) return false;
     this.range = { start, end };
     this.loop = loop;
     this.onRangeEnd = onEnd;
-    if (autoplay) this.play();
+    if (autoplay && stops === this._stops) this.play();
     return true;
   }
   clearRange() { this.range = null; this.onRangeEnd = null; }
 
-  unload() { this.pause(); this._loadDone(); this.range = null; this.v.removeAttribute('src'); this.v.load(); this.gameId = null; }
+  unload() { this._req++; this._hidePlay(); this.pause(); this._loadDone(); this.range = null; this.v.removeAttribute('src'); this.v.load(); this.gameId = null; }
 
   /**
    * スクラブ（トラックパッドの2本指ドラッグで前後に動かす）。
@@ -308,7 +357,9 @@ class Player {
   }
 }
 
-Player.MUTE_KEY = 'kfr.muted';
+Player.sound = false; // 音を出すか（開いている間だけ。保存しない）
+/** 画面を開いたときに自動で再生してよいか（省データと分かる端末では始めない） */
+Player.autoplayOk = () => !(typeof navigator !== 'undefined' && navigator.connection && navigator.connection.saveData);
 {
   const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const spk = '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
@@ -319,7 +370,7 @@ Player.MUTE_KEY = 'kfr.muted';
     exit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
   };
 }
-Player.muted = () => { try { return localStorage.getItem(Player.MUTE_KEY) === '1'; } catch (_) { return false; } };
+Player.muted = () => !Player.sound;
 
 /**
  * トラックパッドの2本指ドラッグで操作できるようにする。
@@ -375,4 +426,4 @@ function playErrorHtml(g) {
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

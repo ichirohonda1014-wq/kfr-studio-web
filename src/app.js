@@ -8,7 +8,8 @@ function setTab(tab) {
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
   // 選手は「分析」のボタンがないので、試合を開いて分析の画面にいるときは「試合映像」を選んだ形にする
-  const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab;
+  // コーチ・管理者のライブコーディングは分析モードの中の画面なので、「分析」を選んだ形にする
+  const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab === 'live' && S.role !== 'player' ? 'analyze' : tab;
   $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === shown));
   $$('main .tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + tab));
   try { localStorage.setItem('kfr.tab', tab); } catch (_) {}
@@ -23,7 +24,8 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
  * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
-const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'share'] };
+// ライブコーディング（live）は Mac 版だけ（ウェブ版にはボタンも画面もないので、何も出ない）
+const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
@@ -150,10 +152,11 @@ function boot(data) {
     if (S.role === 'player' && start === 'analyze') start = 'library';
     S.tab = start;
     applyRoleModes();
+    if (S.views.live) S.views.live.restore(); // 記録中のまま閉じていたら知らせる
     window.S_READY = true;
   });
 }
 
 startTeam();
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

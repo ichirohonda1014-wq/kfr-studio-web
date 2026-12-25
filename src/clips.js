@@ -5,7 +5,7 @@ S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
     fopen: new Set(), games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
-    sel: new Set(), anchor: null, queue: [], qi: -1, player: null, built: false, rate: 1, loop: false, auto: true,
+    sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true,
   };
 
   function build() {
@@ -383,11 +383,19 @@ S.views.clips = (() => {
   }
 
   // ---------------------------------------------------------------- プレビュー再生
-  async function playQueue(ids, i = 0) {
-    C.queue = ids; C.qi = i;
-    await playCurrent();
+  /** タブを最初に開いたときは、一覧の先頭を再生する（戻ってきたときは、止めたまま） */
+  function show() {
+    render();
+    if (C.started || !C.visible.length) return;
+    C.started = true;
+    if (C.qi < 0) playQueue(C.visible, 0, Player.autoplayOk());
   }
-  async function playCurrent() {
+
+  async function playQueue(ids, i = 0, auto = true) {
+    C.queue = ids; C.qi = i;
+    await playCurrent(auto);
+  }
+  async function playCurrent(auto = true) {
     const c = get('clips', C.queue[C.qi]);
     $$('#clGrid .ccard').forEach((x) => x.classList.toggle('playing', x.dataset.cid === C.queue[C.qi]));
     if (!c) { $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>'; return; }
@@ -396,8 +404,10 @@ S.views.clips = (() => {
     await C.player.playRange(c.gameId, c.start, c.end, {
       loop: C.loop,
       onEnd: () => { if (C.auto && C.qi < C.queue.length - 1) { C.qi++; playCurrent(); } },
+      autoplay: auto,
     });
     C.player.rate(C.rate);
+    if (!auto) C.player.offerPlay();
   }
   function renderInfo(c) {
     const g = game(c.gameId) || {};
@@ -559,7 +569,7 @@ S.views.clips = (() => {
 
   onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists'].includes(w)) render(); });
 
-  return { show: render, hide: () => C.player && C.player.pause(), onKey };
+  return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */

@@ -82,4 +82,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-me { font-size: 12px; color: rgba(255, 255, 255, .55); margin-top: 4px; }
 .p-me button { color: #ff8a80; font-size: 12px; text-decoration: underline; background: none; padding: 0; }
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* 音・全画面（映像の左下。右下は「続ける」） */
+.p-vc { position: absolute; left: 8px; bottom: 8px; z-index: 3; display: flex; gap: 6px; }
+.p-vc button { padding: 6px 10px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 14, 25, .65); color: #fff; font-size: 12px; }
+.p-vc button.on { border-color: #E5322D; background: rgba(229, 50, 45, .6); }
+.p-stage:fullscreen video { height: 100%; max-height: 100%; }
+.p-stage:-webkit-full-screen video { height: 100%; max-height: 100%; }
+
+/* kfr-build:2.6.1-web-20261225-145719 */

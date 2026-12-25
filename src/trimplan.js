@@ -56,4 +56,4 @@
   else root.KFRTrim = KFRTrim;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.6.0-web-20261222-145245 */
+/* kfr-build:2.6.1-web-20261225-145719 */
