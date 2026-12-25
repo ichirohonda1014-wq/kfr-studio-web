@@ -127,6 +127,7 @@ S.views.clips = (() => {
   // 一覧の列。どのクリップでも空の列（チーム・期・位置・ラベル・メモ）は出さない（利用者の指定）。
   // 空の列も「編集 ▾」→「情報を編集」で値を入れると出てくる
   const COLS = [
+    { k: 'owner', head: '投稿者', w: 'minmax(64px, .8fr)', has: (c) => !!c.createdBy, cell: (c) => `<span class="small cl-owner">${esc(ownerName(c))}</span>` },
     { k: 'team', head: 'チーム', w: 'minmax(70px, 1fr)', has: (c) => !!clipTeam(c), cell: (c) => `<span class="small">${esc(clipTeam(c))}</span>` },
     { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
     { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
@@ -135,6 +136,7 @@ S.views.clips = (() => {
     { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${esc(c.note || '')}">${c.note ? '📝' : ''}</span>` },
   ];
   let shownCols = COLS;
+  const ownerName = (c) => (c.createdBy === S.me ? S.myName || '自分' : userName(c.createdBy));
   function row(c) {
     const g = game(c.gameId) || {};
     const playing = C.queue[C.qi] === c.id;
@@ -155,7 +157,7 @@ S.views.clips = (() => {
     const grid = $('#clGrid');
     const st = grid.scrollTop;
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
-    shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
+    shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['owner', 'team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
     grid.style.setProperty('--clcols', `14px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
     grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + L.map(row).join('')) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブで試合を再生しながらコードボタンを押すと、クリップが作られます。'}</p></div>`;
@@ -397,6 +399,7 @@ S.views.clips = (() => {
   }
   async function playCurrent(auto = true) {
     const c = get('clips', C.queue[C.qi]);
+    if (c) C.lead = c.id; // 上下の矢印は、ここから
     $$('#clGrid .ccard').forEach((x) => x.classList.toggle('playing', x.dataset.cid === C.queue[C.qi]));
     if (!c) { $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>'; return; }
     renderInfo(c);
@@ -427,6 +430,32 @@ S.views.clips = (() => {
     if (!C.queue.length) return;
     const n = clamp(C.qi + d, 0, C.queue.length - 1);
     if (n !== C.qi) { C.qi = n; playCurrent(); }
+  }
+
+  /** 上下の矢印: 一覧の選択を1つ動かして再生する。Shift を押していれば選択を広げる */
+  let arrowTimer = null;
+  function arrowSelect(d, extend, repeat) {
+    const v = C.visible || []; if (!v.length) return;
+    const i = v.indexOf(C.lead);
+    const n = i < 0 ? 0 : clamp(i + d, 0, v.length - 1);
+    if (n === i) return;
+    const id = v[n];
+    clearTimeout(arrowTimer);
+    if (extend) {
+      if (!v.includes(C.anchor)) C.anchor = i < 0 ? id : v[i];
+      const a = v.indexOf(C.anchor);
+      C.sel = new Set(v.slice(Math.min(a, n), Math.max(a, n) + 1));
+      C.lead = id;
+    } else {
+      C.sel = new Set([id]); C.anchor = id; C.lead = id;
+      C.queue = v; C.qi = n;
+      // 押しっぱなしの間は映像を読み込まず、止まった所だけ再生する
+      if (repeat) { C.player.pause(); arrowTimer = setTimeout(playCurrent, 180); } else playCurrent();
+    }
+    $$('#clGrid .ccard').forEach((x) => { x.classList.toggle('sel', C.sel.has(x.dataset.cid)); x.classList.toggle('playing', x.dataset.cid === C.queue[C.qi]); });
+    const row = $$('#clGrid .ccard').find((x) => x.dataset.cid === id);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    renderActs(list());
   }
 
   // ---------------------------------------------------------------- 一括操作
@@ -497,9 +526,11 @@ S.views.clips = (() => {
   }
 
   function clickCard(e, id) {
-    if (e.metaKey || e.ctrlKey) { C.sel.has(id) ? C.sel.delete(id) : C.sel.add(id); C.anchor = id; }
+    clearTimeout(arrowTimer);
+    if (e.metaKey || e.ctrlKey) { C.sel.has(id) ? C.sel.delete(id) : C.sel.add(id); C.anchor = id; C.lead = id; }
     else if (e.shiftKey && C.anchor) {
       const v = C.visible, a = v.indexOf(C.anchor), b = v.indexOf(id);
+      C.lead = id;
       if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) C.sel.add(v[i]);
     } else {
       C.sel = new Set([id]); C.anchor = id;
@@ -560,6 +591,7 @@ S.views.clips = (() => {
       playQueue(vis, first >= 0 ? first : 0);
       return;
     }
+    if (/^(Shift\+)?Arrow(Up|Down)$/.test(c || '')) { e.preventDefault(); return arrowSelect(c.endsWith('Down') ? 1 : -1, c.startsWith('Shift'), e.repeat); }
     if (c === 'Enter') { e.preventDefault(); if (C.sel.size) playQueue(selIds(), 0); return; }
     if (c === 'Escape') { C.sel.clear(); render(); return; }
     if (c === 'Delete' || c === 'Backspace') { if (C.sel.size) { e.preventDefault(); act('del'); } return; }
@@ -572,4 +604,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.6.2-web-20261225-195308 */
+/* kfr-build:2.7.0-web-20261225-210854 */

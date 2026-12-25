@@ -340,7 +340,15 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 .lbox-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .lbox-h .inp { flex: 1; font-weight: 800; }
 .lrow { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
-.lrow .inp:first-child { flex: 1; }
+.lrow .inp[data-k="name"] { flex: 1; min-width: 0; }
+/* ラベルのコピー・カット（設定 → コード設定） */
+.lclip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; min-height: 30px; }
+.lsel { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line2); border-radius: 5px; background: transparent; color: #fff; font-size: 12px; font-weight: 800; line-height: 1; }
+.lsel[aria-pressed="true"] { background: var(--navy2); border-color: var(--navy2); }
+.lrow.picked { background: var(--selbg); border-radius: 8px; }
+.lbox.picked { border-color: var(--navy2); box-shadow: 0 0 0 2px var(--accbg); }
+.lbox.cut, .lrow.cut { opacity: .45; }
+.lpaste { width: 100%; margin-top: 6px; }
 .keys { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--muted); }
 .keys kbd { margin-right: 4px; }
 .plplayer .vwrap { flex: none; aspect-ratio: 16/9; min-height: 0; max-height: calc(100% - 46px); }
@@ -685,6 +693,8 @@ body {
 
 /* クリップ一覧（リスト表示）: 行が多いと縮んで細い線のようになっていたので、縮ませない（.ccard は overflow:hidden のため最小の高さが 0 になる） */
 .cgrid.list > * { flex-shrink: 0; }
+#clGrid .ccard.lrow { scroll-margin: 28px 0 6px; }
+.cl-owner { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .ccard.lrow { min-height: 30px; }
 /* クリップ一覧は1行を細く（サムネイルなし・題名と試合名を横に並べる。本多の指定） */
 #clGrid.list { gap: 2px; }
@@ -1048,4 +1058,4 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: 72px; height: 72px; padding: 0; border-radius: 50%; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-size: 28px; cursor: pointer; }
 .vplay.hidden { display: none; }
 
-/* kfr-build:2.6.2-web-20261225-195308 */
+/* kfr-build:2.7.0-web-20261225-210854 */

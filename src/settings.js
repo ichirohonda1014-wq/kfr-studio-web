@@ -6,7 +6,7 @@
  * このMacに覚える（localStorage の kfr.accent。ほかの人には影響しない）。CSS は styles.css の [data-accent]
  */
 const COLOR_THEMES = [
-  ['keio', '慶應ネイビー', '標準', '#174A86'],
+  ['keio', 'ネイビー', '標準', '#174A86'],
   ['crimson', 'クリムゾン', '赤', '#B3162F'],
   ['court', 'コート', '緑', '#1B7A48'],
   ['ocean', 'オーシャン', '青緑', '#0D7683'],
@@ -48,6 +48,104 @@ S.views.settings = (() => {
     return '';
   }
 
+  // ---------------------------------------------------------------- ラベルのコピー・カット・貼り付け（決め方は src/labelclip.js）
+  const LS = { kind: '', ids: new Set(), anchor: '', set: '', clip: null }; // 選んでいるもの（set のラベルセットの中）と、コピー・カットしたもの
+  const what = (kind, n) => (kind === 'group' ? `${n}列` : `ラベル${n}個`);
+  const groupLabels = (gid) => S.db.labels.filter((l) => (gid ? l.groupId === gid : !get('labelGroups', l.groupId))).sort(byOrder);
+  /** 画面に並んでいる順の番号（Shift の範囲と、貼り付けの順番に使う） */
+  function shownOrder(kind) {
+    const sid = curLSet(), gs = setGroups(sid);
+    if (kind === 'group') return gs.map((g) => g.id);
+    return [...gs.map((g) => g.id), ...(sid === DEFAULT_LSET ? [''] : [])].flatMap((gid) => groupLabels(gid).map((l) => l.id));
+  }
+  function clearPick() { LS.kind = ''; LS.ids.clear(); LS.anchor = ''; }
+  function pick(kind, id, e) {
+    if (LS.kind !== kind || LS.set !== curLSet()) { clearPick(); LS.kind = kind; LS.set = curLSet(); }
+    if (e.shiftKey && LS.anchor) for (const x of KFRLabelClip.rangeOf(shownOrder(kind), LS.anchor, id)) LS.ids.add(x);
+    else { LS.ids.has(id) ? LS.ids.delete(id) : LS.ids.add(id); LS.anchor = id; }
+    render();
+  }
+  /** 選ぶ操作なら処理して true。□ を押すか、Shift・⌘ を押しながら行を押す */
+  function pickClick(e) {
+    if (!isCoach()) return false;
+    let b = e.target.closest('[data-lsel]');
+    if (!b) {
+      if (!(e.shiftKey || cmdKey(e)) || e.target.closest('button, label, input[type="color"]')) return false;
+      const row = e.target.closest('.lrow[data-coll="labels"], .lbox-h[data-coll="labelGroups"]');
+      b = row && row.querySelector('[data-lsel]');
+      if (!b) return false;
+    }
+    e.preventDefault();
+    const row = b.closest('[data-coll]');
+    pick(row.dataset.coll === 'labelGroups' ? 'group' : 'label', row.dataset.id, e);
+    return true;
+  }
+  function takePick(cut) {
+    const ids = shownOrder(LS.kind).filter((id) => LS.ids.has(id));
+    if (!ids.length) return;
+    LS.clip = { kind: LS.kind, cut, ids };
+    clearPick();
+    toast(`${what(LS.clip.kind, ids.length)}を${cut ? 'カット' : 'コピー'}しました。${LS.clip.kind === 'group' ? '貼り付けたいラベルセットを開いて「ここに貼り付け」を押してください' : '貼り付けたい列の「ここに貼り付け」を押してください'}`, '', 5000);
+    render();
+  }
+  function pasteClip(groupId) {
+    const c = LS.clip; if (!c) return;
+    const sid = curLSet();
+    const before = {
+      groups: S.db.labelGroups.map((g) => ({ id: g.id, name: g.name, setId: g.setId || DEFAULT_LSET, order: g.order || 0 })),
+      labels: S.db.labels.map((l) => ({ id: l.id, groupId: l.groupId || '', order: l.order || 0 })),
+    };
+    const r = KFRLabelClip.planPaste({ ...c, groups: S.db.labelGroups, labels: S.db.labels, setId: sid, groupId, newId: rid });
+    if (!r.count) return toast(c.kind === 'group' ? 'このラベルセットにある列です。別のラベルセットを開いて貼り付けてください' : '同じ名前のラベルがもうあります', 'err', 5000);
+    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    // 「元に戻す」用: 移したものは前の場所へ戻し、作ったものは消す（put は中身を書き換えるので、先に分けておく）
+    const moved = (kind) => r[kind].map((x) => before[kind].find((o) => o.id === x.id)).filter(Boolean);
+    const made = (kind) => r[kind].filter((x) => !before[kind].some((o) => o.id === x.id)).map((x) => x.id);
+    const undo = { groups: moved('groups'), labels: moved('labels'), newGroups: made('groups'), newLabels: made('labels') };
+    if (r.groups.length) put('labelGroups', r.groups, { silent: true });
+    if (r.labels.length) put('labels', r.labels, { silent: true });
+    changed('labelGroups'); changed('labels');
+    if (c.cut) LS.clip = null;
+    clearPick();
+    render();
+    toast(`${what(c.kind, r.count)}を貼り付けました${r.skipped ? `（同じ名前の${r.skipped}個は飛ばしました）` : ''}`, '', 7000, ['元に戻す', () => {
+      if (undo.groups.length) put('labelGroups', undo.groups, { silent: true });
+      if (undo.labels.length) put('labels', undo.labels, { silent: true });
+      if (undo.newLabels.length) del('labels', undo.newLabels); // ラベル → 列の順に消す
+      if (undo.newGroups.length) del('labelGroups', undo.newGroups);
+      changed('labelGroups'); changed('labels');
+      render();
+    }]);
+  }
+  /** ラベルの欄の上の帯（選んでいる数・コピーしたもの） */
+  function clipBar() {
+    if (!isCoach()) return '';
+    const n = LS.ids.size, c = LS.clip;
+    const sel = n ? `<b>${what(LS.kind, n)}を選択中</b><button class="btn sm sec" data-lclip="copy">コピー</button><button class="btn sm sec" data-lclip="cut">カット</button><button class="link" data-lclip="none">選択解除</button>` : '';
+    const held = c ? `<span>${c.cut ? 'カット' : 'コピー'}中: <b>${what(c.kind, c.ids.length)}</b></span>${c.kind === 'group' ? '<button class="btn sm" data-lclip="paste">ここに貼り付け</button>' : '<span class="muted small">貼り付ける列の下の「ここに貼り付け」を押してください</span>'}<button class="link" data-lclip="drop">やめる</button>` : '';
+    const help = sel || held ? '' : '<span class="muted small">□ を押して列やラベルを選ぶと、コピー・カットして別のラベルセットに貼り付けられます（Shift でまとめて、⌘ で1つずつ追加）</span>';
+    return `<div class="lclip">${sel}${sel && held ? '<span class="hspacer"></span>' : ''}${held}${help}</div>`;
+  }
+  function clipAction(a, b) {
+    if (a === 'copy' || a === 'cut') return takePick(a === 'cut');
+    if (a === 'paste') return pasteClip(b.dataset.gid);
+    if (a === 'none') clearPick();
+    if (a === 'drop') LS.clip = null;
+    render();
+  }
+  function onKey(e) {
+    if (stMenu() !== 'lists' || !isCoach()) return;
+    const c = comboOf(e);
+    if ((c === 'Meta+c' || c === 'Meta+x') && LS.ids.size) { e.preventDefault(); return takePick(c === 'Meta+x'); }
+    if (c === 'Meta+v' && LS.clip) {
+      e.preventDefault();
+      if (LS.clip.kind === 'group') return pasteClip();
+      if (LS.kind === 'group' && LS.ids.size === 1) return pasteClip([...LS.ids][0]);
+      return toast('貼り付ける列の下の「ここに貼り付け」を押してください');
+    }
+    if (c === 'Escape' && (LS.ids.size || LS.clip)) { if (LS.ids.size) clearPick(); else LS.clip = null; render(); }
+  }
+
   // 設定のメニュー（押した項目の欄だけを右に出す。選んだ項目はこのMacに覚える）
   const ST_MENU = [
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
@@ -80,6 +178,8 @@ S.views.settings = (() => {
     const lists = codeLists();
     const codes = listCodes(lid);
     const lsid = curLSet();
+    if (LS.set !== lsid) clearPick(); // ラベルセットを切り替えたら選択は外す（コピーしたものは残す）
+    for (const id of [...LS.ids]) if (!get(LS.kind === 'group' ? 'labelGroups' : 'labels', id)) LS.ids.delete(id);
     const groups = setGroups(lsid);
     const loose = lsid === DEFAULT_LSET ? S.db.labels.filter((l) => !get('labelGroups', l.groupId)) : [];
     const acfg = get('fr_config', 'analysis') || {};
@@ -169,6 +269,7 @@ S.views.settings = (() => {
             <button class="btn sm sec" data-lsact="dup">複製</button>
             <button class="btn sm danger" data-lsact="del" ${labelSets().length > 1 ? '' : 'disabled title="最後の1つは削除できません"'}>削除</button>
           </div>
+          ${clipBar()}
           <div class="lgrid">
           ${groups.map((g, gi) => groupBox(g, gi, groups.length)).join('')}
           ${loose.length ? groupBox({ id: '', name: 'グループなし', color: '#6E7891' }, -1, 0) : ''}
@@ -216,7 +317,7 @@ S.views.settings = (() => {
             <div>
               <h4>映像プレイヤー</h4>
               <table class="tbl ktbl">
-                <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td colspan="2"><b>再生・一時停止</b></td></tr>
+                <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td colspan="2"><b>再生・一時停止</b><small class="muted">クリップの一覧では、↑・↓ は前後のクリップを選びます</small></td></tr>
                 <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td colspan="2"><b>微小シーク</b><small class="muted">ほぼコマ送り</small></td></tr>
                 <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
                 ${keymap().map((k) => 'key' in k ? `<tr><td><button class="kcap" data-krec="${k.id}:key" aria-label="${esc(k.name)}のキー">${esc(comboLabel(k.key))}</button>${keyClash(k)}</td>
@@ -508,21 +609,29 @@ S.views.settings = (() => {
       <p class="muted small">メンバーになるには、Google ドライブでチームのフォルダを共有（編集者）してもらい、このアプリでそのフォルダを選びます。権限を決めていない人は「選手」です。外すときは Google ドライブで共有を解除してください。</p>`;
   }
 
+  const picked = (kind, id) => LS.kind === kind && LS.ids.has(id);
+  const isCut = (kind, id) => !!LS.clip && LS.clip.cut && LS.clip.kind === kind && LS.clip.ids.includes(id);
+  const pickBox = (kind, id, name) => (isCoach() ? `<button class="lsel" data-lsel aria-pressed="${picked(kind, id)}" title="選ぶ（Shift でまとめて）" aria-label="${esc(name)}を選ぶ">${picked(kind, id) ? '✓' : ''}</button>` : '');
+
   function groupBox(g, gi, n) {
     const ls = S.db.labels.filter((l) => (g.id ? l.groupId === g.id : !get('labelGroups', l.groupId))).sort(byOrder);
-    return `<div class="lbox">
+    const held = LS.clip && LS.clip.kind === 'label' && g.id && isCoach();
+    return `<div class="lbox${picked('group', g.id) ? ' picked' : ''}${isCut('group', g.id) ? ' cut' : ''}">
       ${g.id ? `<div class="lbox-h" data-coll="labelGroups" data-id="${g.id}">
+        ${pickBox('group', g.id, g.name)}
         <input type="color" data-k="color" value="${esc(g.color)}">
         <input type="text" class="inp" data-k="name" value="${esc(g.name)}">
         <label class="ck sm"><input type="checkbox" data-k="exclusive" ${g.exclusive ? 'checked' : ''}>どれか1つ</label>
         <span class="ops"><button data-mv="-1" ${gi === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${gi === n - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></span>
       </div>` : `<div class="lbox-h"><b>${esc(g.name)}</b></div>`}
-      ${ls.map((l, i) => `<div class="lrow" data-coll="labels" data-id="${l.id}">
+      ${ls.map((l, i) => `<div class="lrow${picked('label', l.id) ? ' picked' : ''}${isCut('label', l.id) ? ' cut' : ''}" data-coll="labels" data-id="${l.id}">
+        ${pickBox('label', l.id, l.name)}
         <input type="text" class="inp" data-k="name" value="${esc(l.name)}">
         <input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(l.key || '')}" placeholder="キー" title="${esc(keyUse(l.key, l.id))}">${keyUse(l.key, l.id) ? `<i class="warn" title="${esc(keyUse(l.key, l.id))}">!</i>` : ''}
         <span class="ops"><button data-mv="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${i === ls.length - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></span>
       </div>`).join('')}
       ${g.id ? `<div class="addrow"><input type="text" class="inp" data-newlabel="${g.id}" placeholder="${g.name === '選手' ? '例：#4 田中' : '新しいラベル'}"><button class="btn sm sec" data-addlabel="${g.id}">追加</button></div>` : ''}
+      ${held ? `<button class="btn sm sec lpaste" data-lclip="paste" data-gid="${g.id}">ここに貼り付け（${LS.clip.ids.length}個）</button>` : ''}
     </div>`;
   }
 
@@ -557,6 +666,7 @@ S.views.settings = (() => {
     let arr = sorted(coll);
     if (coll === 'labels') arr = arr.filter((l) => l.groupId === item.groupId);
     if (coll === 'codes') arr = arr.filter((c) => listOf(c) === listOf(item));
+    if (coll === 'labelGroups') arr = setGroups(curLSet()); // 列の並べ替えは、開いているラベルセットの中で
     const i = arr.findIndex((x) => x.id === id), j = i + dir;
     if (j < 0 || j >= arr.length) return;
     [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -640,7 +750,11 @@ S.views.settings = (() => {
     e.target.value = k;
     e.target.dispatchEvent(new Event('change', { bubbles: true }));
   });
+  // Shift・⌘ を押しながら行を押したときは、文字の選択にしない
+  el.addEventListener('mousedown', (e) => { if ((e.shiftKey || cmdKey(e)) && e.target.closest('.lrow[data-coll="labels"], .lbox-h[data-coll="labelGroups"]')) e.preventDefault(); });
   el.addEventListener('click', (e) => {
+    if (pickClick(e)) return;
+    const lcb = e.target.closest('[data-lclip]'); if (lcb) return clipAction(lcb.dataset.lclip, lcb);
     const m = e.target.closest('[data-stm]');
     if (m) { try { localStorage.setItem('kfr.stMenu', m.dataset.stm); } catch (_) {} render(); el.scrollTop = 0; return; }
     const t = e.target;
@@ -688,7 +802,7 @@ S.views.settings = (() => {
 
   /** 右上の名前のメニューから、設定の項目を指定して開く */
   function openSection(k) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (S.tab === 'settings') render(); else setTab('settings'); }
-  return { show: render, open: openSection, menu: menuItems };
+  return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.6.2-web-20261225-195308 */
+/* kfr-build:2.7.0-web-20261225-210854 */
