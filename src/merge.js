@@ -206,4 +206,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.7.0-web-20261225-210854 */
+/* kfr-build:2.8.0-web-20261225-224031 */

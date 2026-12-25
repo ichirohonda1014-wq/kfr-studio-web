@@ -6,7 +6,9 @@ S.views.clips = (() => {
   const C = {
     fopen: new Set(), games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true,
+    view: 'list', cell: null, stats: null, // 集計表: view は 'list'（一覧）/'stats'（集計）、cell は選んだマス { r, c }、stats は最後に数えたもの
   };
+  const ST = KFRClipStats;
 
   function build() {
     el.innerHTML = `
@@ -15,6 +17,7 @@ S.views.clips = (() => {
         <div class="vsplit" id="clVSplit1" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <div class="cl-main">
           <div class="cl-bar">
+            <div class="seg" id="clView"><button data-view="list">一覧</button><button data-view="stats" title="本数と成功率を表で見る。マスを押すと再生">集計</button></div>
             <input type="search" class="inp" id="clQ" placeholder="タイトル・ラベル・メモ・試合名で検索">
             <select class="sel" id="clSort">
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
@@ -24,6 +27,7 @@ S.views.clips = (() => {
           </div>
           <div class="cl-acts" id="clActs"></div>
           <div class="cgrid" id="clGrid"></div>
+          <div class="cs hidden" id="clStats"></div>
         </div>
         <div class="vsplit" id="clVSplit2" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <aside class="cl-prev">
@@ -153,6 +157,12 @@ S.views.clips = (() => {
     const L = list();
     C.visible = L.map((c) => c.id);
     renderFilter();
+    if (!canStats()) C.view = 'list';
+    const stats = C.view === 'stats';
+    $('#clView').classList.toggle('hidden', !canStats());
+    $$('#clView button').forEach((b) => b.classList.toggle('on', b.dataset.view === C.view));
+    for (const [s, off] of [['#clGrid', stats], ['#clSort', stats], ['#clStats', !stats]]) $(s).classList.toggle('hidden', off);
+    if (stats) return renderStats(L);
     renderActs(L);
     const grid = $('#clGrid');
     const st = grid.scrollTop;
@@ -166,9 +176,107 @@ S.views.clips = (() => {
   }
 
 
+  // ---------------------------------------------------------------- 集計表（コーチ・管理者。スマホでは出さない。決まりはデータ仕様書 5.10）
+  const canStats = () => isCoach() && !window.KFR_PHONE;
+  const AXES_KEY = 'kfr.statsAxes';
+  function savedAxes() { try { return JSON.parse(localStorage.getItem(AXES_KEY)) || {}; } catch (_) { return {}; } }
+  /** 今の縦・横。覚えているものがなければ、縦はコード、横は「成功・失敗」のあるグループ */
+  function pickAxes(all) {
+    const w = savedAxes(); const by = (id) => all.find((a) => a.id === id);
+    const row = by(w.row) || by('code') || all[0] || null;
+    const col = w.col === '' ? null : [by(w.col), all.find((a) => a.result), by('period'), by('game')].find((a) => a && a !== row) || null;
+    return { row, col };
+  }
+  function setAxes(row, col) {
+    try { localStorage.setItem(AXES_KEY, JSON.stringify({ row, col })); } catch (_) {}
+    C.cell = null; render();
+  }
+  const axisName = (a, v) => (v === ST.TOTAL ? '合計' : v === ST.NONE ? '（なし）' : a.name(v) || '（名前なし）');
+  /** 選んだマスの名前（新しいプレイリスト・まとめの題名の最初の値にも使う） */
+  function cellName() {
+    const { row, col } = C.stats; const { r, c } = C.cell;
+    const part = (a, v) => (!a || v === ST.TOTAL ? '' : v === ST.NONE ? `${a.label}なし` : axisName(a, v));
+    return [part(row, r), part(col, c)].filter(Boolean).join(' × ') || 'すべてのクリップ';
+  }
+  const cellIds = () => (C.stats && C.cell ? C.stats.t.cell(C.cell.r, C.cell.c).ids : []);
+  function renderStats(L) {
+    const box = $('#clStats'); const top = box.scrollTop; const left = box.scrollLeft;
+    const gd = (c) => (game(c.gameId) || {}).date || '';
+    // 再生の順は、試合の古い順 → 試合の中の時間順
+    const list = ST.withoutCopies(L, S.db.clips).sort((a, b) => gd(a).localeCompare(gd(b)) || String(a.gameId).localeCompare(String(b.gameId)) || a.start - b.start);
+    const all = ST.axes(S.db, { teamOf: clipTeam, gameName: gameLabel }).filter((a) => list.some((c) => a.of(c).length));
+    const { row, col } = pickAxes(all);
+    const t = ST.pivot(list, row, col, S.db.labels);
+    C.stats = { row, col, t };
+    if (C.cell && !cellIds().length) C.cell = null;
+    const rows = [...t.rows, ST.TOTAL]; const cols = [...t.cols, ST.TOTAL];
+    const max = Math.max(1, ...t.rows.flatMap((r) => (col ? t.cols : cols).map((c) => t.cell(r, c).n)));
+    const td = (r, c, i, j) => {
+      const x = t.cell(r, c); const total = r === ST.TOTAL || (col && c === ST.TOTAL);
+      const p = t.rated(r, c) ? ST.rate(x) : null;
+      const on = C.cell && C.cell.r === r && C.cell.c === c;
+      return `<td class="${total ? 'tot' : ''}${on ? ' on' : ''}"${total || !x.n ? '' : ` style="--h:${Math.round((x.n / max) * 45)}%"`}>${x.n
+        ? `<button data-cell="${i},${j}" title="押すと、この${x.n}本を続けて再生"><b>${x.n}</b>${p === null ? '' : `<small>${p}%<i>${x.made}/${x.made + x.missed}</i></small>`}</button>` : '<span>・</span>'}</td>`;
+    };
+    const opts = (cur, none) => `${none ? `<option value=""${cur ? '' : ' selected'}>（なし）</option>` : ''}${all.map((a) => `<option value="${esc(a.id)}"${cur && a.id === cur.id ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}`;
+    const owners = [...new Set(S.db.clips.map((c) => c.createdBy || ''))].sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : userName(a).localeCompare(userName(b), 'ja')));
+    const one = C.owners.size === 1 ? [...C.owners][0] : null;
+    const shared = ST.sharedGames(list); const copies = L.length - list.length;
+    const notes = [
+      shared ? `<b class="cs-warn">2人以上が記録した試合が${shared}つあります。同じプレーを2回数えていることがあるので、「誰の記録」で1人を選ぶと確かです。</b>` : '',
+      copies ? `複製したクリップ${copies}本は、もとのクリップと同じものなので数えていません。` : '',
+      all.some((a) => a.id === 'lg:選手') ? '' : '選手ごとに数えるには、設定 → コード設定 → ラベル で「選手」に名前を足し、クリップに付けてください。',
+      '成功率は「成功」「失敗」のラベルが付いたクリップの本数で出します。1本に同じグループのラベルが2つ付いていると両方に数えるので、足した数と合計が違うことがあります。',
+      '他の人の「自分だけ」のクリップは数えていません。',
+    ].filter(Boolean);
+    box.innerHTML = `
+      <div class="cs-ctl">
+        <label>縦 <select class="sel sm" data-ax="row">${opts(row)}</select></label>
+        <button class="btn sm sec" data-ax-swap title="縦と横を入れ替える"${row && col ? '' : ' disabled'}>⇄ 入れ替え</button>
+        <label>横 <select class="sel sm" data-ax="col">${opts(col, true)}</select></label>
+        <label>誰の記録 <select class="sel sm" data-ax="owner"><option value="*"${C.owners.size ? '' : ' selected'}>全員</option>${C.owners.size > 1 ? `<option value="**" selected>絞り込みの${C.owners.size}人</option>` : ''}${owners.map((o) => `<option value="${esc(o)}"${one === o ? ' selected' : ''}>${esc(o === S.me ? '自分' : userName(o) || '不明')}</option>`).join('')}</select></label>
+      </div>
+      ${list.length ? `<div class="cs-wrap"><table class="cs-t"><thead><tr><th>${esc(row ? row.label : '')}</th>${cols.map((c) => `<th>${esc(col ? axisName(col, c) : '合計')}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r, i) => `<tr><th>${esc(axisName(row, r))}</th>${cols.map((c, j) => td(r, c, i, j)).join('')}</tr>`).join('')}</tbody></table></div>`
+    : `<div class="empty"><h3>数えるクリップがありません</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブでクリップを作ると、ここで数えられます。'}</p></div>`}
+      <div class="cs-notes muted small">${notes.map((n) => `<p>${n}</p>`).join('')}</div>`;
+    box.scrollTop = top; box.scrollLeft = left;
+    renderStatActs(list);
+  }
+  function renderStatActs(list) {
+    const ids = cellIds();
+    $('#clActs').innerHTML = ids.length ? `
+      <b class="cs-name">${esc(cellName())}</b><span class="muted">${ids.length}本</span>
+      <button class="btn sm" data-a="play">▶ 再生</button>
+      <button class="btn sm sec" data-a="pl">プレイリストへ</button>
+      <button class="btn sm sec" data-a="send">選手に送る</button>
+      <button class="btn sm sec" data-a="tolist" title="この${ids.length}本を選んだ形で一覧を開く">一覧で見る</button>
+      <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>`
+      : `<span class="muted">${list.length}本を集計${list.length ? '。マスを押すと、そのクリップを続けて再生します' : ''}</span>`;
+  }
+  function onStatsClick(t) {
+    const v = t.closest('[data-view]');
+    if (v) { if (v.dataset.view !== C.view) { C.view = v.dataset.view; C.sel.clear(); C.cell = null; render(); } return true; }
+    if (t.closest('[data-ax-swap]')) { setAxes(C.stats.col.id, C.stats.row.id); return true; }
+    const b = t.closest('[data-cell]'); if (!b) return false;
+    const [i, j] = b.dataset.cell.split(',').map(Number);
+    C.cell = { r: [...C.stats.t.rows, ST.TOTAL][i], c: [...C.stats.t.cols, ST.TOTAL][j] };
+    render();
+    playQueue(cellIds(), 0);
+    return true;
+  }
+  function onStatsChange(s) {
+    const k = s.dataset.ax; const { row, col } = C.stats; const id = (a) => (a ? a.id : '');
+    if (k === 'owner') { if (s.value !== '**') { C.owners = new Set(s.value === '*' ? [] : [s.value]); C.cell = null; render(); } return; }
+    // 縦と横に同じものを選んだら入れ替える
+    if (k === 'row') setAxes(s.value, s.value === id(col) ? id(row) : id(col));
+    else if (s.value && s.value === id(row)) { if (col) setAxes(col.id, s.value); else { toast('縦と同じものは選べません'); render(); } } else setAxes(id(row), s.value);
+  }
+
   // ---------------------------------------------------------------- 拡大表示（映像とキャプションを一緒に大きく）
   function openZoom(id) {
-    const ids = C.visible && C.visible.includes(id) ? C.visible : [id];
+    const pool = C.view === 'stats' ? C.queue : C.visible; // 集計では、再生中のマスのクリップだけを順に
+    const ids = pool && pool.includes(id) ? pool : [id];
     if (C.player) C.player.pause();
     const ov = document.createElement('div');
     ov.className = 'zoomv';
@@ -459,7 +567,7 @@ S.views.clips = (() => {
   }
 
   // ---------------------------------------------------------------- 一括操作
-  const selIds = () => (C.visible || []).filter((id) => C.sel.has(id));
+  const selIds = () => (C.view === 'stats' ? cellIds() : (C.visible || []).filter((id) => C.sel.has(id)));
 
   async function labelMenu(anchor) {
     return labelPicker(anchor, selIds());
@@ -467,9 +575,11 @@ S.views.clips = (() => {
   async function act(a, btn) {
     let ids = selIds();
     if (a === 'all') { C.sel = new Set(C.visible); return render(); }
-    if (a === 'none') { C.sel.clear(); return render(); }
+    if (a === 'none') { C.cell = null; C.sel.clear(); return render(); }
     if (a === 'play') return playQueue(ids, 0);
-    if (a === 'pl') return addToPlaylistMenu(btn, ids);
+    if (a === 'pl') return addToPlaylistMenu(btn, ids, C.view === 'stats' ? cellName() : '');
+    if (a === 'send') { C.player.pause(); return S.views.share.sendClips(btn, ids, cellName()); }
+    if (a === 'tolist') { C.view = 'list'; C.cell = null; C.sel = new Set(ids); C.anchor = C.lead = ids[0]; render(); const r = $('#clGrid .ccard.sel'); if (r) r.scrollIntoView({ block: 'nearest' }); return; }
     if (a === 'label') return labelMenu(btn);
     if (a === 'edit') return clipEditor({ ids });
     if (a === 'marks1') return openMarkEditor(btn.dataset.cid).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
@@ -543,6 +653,7 @@ S.views.clips = (() => {
   function bind() {
     el.addEventListener('click', (e) => {
       const t = e.target;
+      if (onStatsClick(t)) return;
       if (t.closest('#clUpload')) return uploadClips();
       if (t.closest('#clFilterBtn')) { $('#clFilter').classList.toggle('open'); return; }
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
@@ -568,6 +679,7 @@ S.views.clips = (() => {
     });
     el.addEventListener('dblclick', (e) => { const cardEl = e.target.closest('.ccard'); if (cardEl) openZoom(cardEl.dataset.cid); });
     el.addEventListener('change', (e) => {
+      if (e.target.dataset.ax) return onStatsChange(e.target);
       if (e.target.id === 'clSort') { C.sort = e.target.value; render(); }
       if (e.target.id === 'clAuto') C.auto = e.target.checked;
     });
@@ -580,6 +692,14 @@ S.views.clips = (() => {
   function onKey(e) {
     const c = comboOf(e);
     if (C.zoom) return zoomKey(e);
+    if (C.view === 'stats') { // 集計: 見えていないクリップを選んだり消したりしない
+      if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return step(c === 'Tab' ? 1 : -1); }
+      if (c === 'Escape') { C.cell = null; return render(); }
+      if (c === 'Enter' && C.cell) { e.preventDefault(); return playQueue(cellIds(), 0); }
+      if (c === 'Meta+Alt+v' && C.cell) { e.preventDefault(); return addToPlaylistMenu($('#clActs [data-a=pl]'), cellIds(), cellName()); }
+      if (c === 'x' && C.queue[C.qi]) { e.preventDefault(); return openZoom(C.queue[C.qi]); }
+      return handlePlayerKey(e, C.player, { keepRange: true });
+    }
     if (c === 'Meta+a') { e.preventDefault(); C.sel = new Set(C.visible); render(); return; }
     if (c === 'Meta+e') { e.preventDefault(); if (C.sel.size) labelPicker($('[data-a=label]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
     if (c === 'Meta+Alt+v') { e.preventDefault(); if (C.sel.size) addToPlaylistMenu($('[data-a=pl]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
@@ -604,4 +724,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.7.0-web-20261225-210854 */
+/* kfr-build:2.8.0-web-20261225-224031 */

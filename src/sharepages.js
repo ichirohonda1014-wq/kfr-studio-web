@@ -329,6 +329,7 @@ S.views.share = (() => {
     if (!name) return;
     const [p] = put('sharePages', { name, gen: 0 });
     Z.page = p.id; render();
+    return p;
   }
   async function pageMenu(anchor, page) {
     const v = await popMenu(anchor, [
@@ -493,7 +494,7 @@ S.views.share = (() => {
       sentAt: (sh && sh.sentAt) || Date.now(), updatedAt: Date.now(),
     };
     const [saved] = put('shares', rec);
-    render();
+    if (S.tab !== 'share') setTab('share'); else render(); // ほかのモード（集計表）から送ったときは、準備の進み具合が見えるようにここを開く
     if (!cfg().apiKey) { toast('まとめを保存しました。管理者が鍵を設定したら、リンクを作れます', '', 7000); return; }
     const ok = await publish(page.id); // 今そろっているものだけで先に公開する（切り出し・軽い版は後から足す）
     prepareMedia(saved);
@@ -588,7 +589,22 @@ S.views.share = (() => {
     return true;
   }
 
-  return { show: render, hide() {}, republishGame };
+  /** ほかのモードから: 選んだクリップを入れた「まとめ」を作る画面を開く（送る前に、題名・ひとこと・順番を直せる） */
+  async function sendClips(anchor, ids, title) {
+    if (!isCoach() || !ids.length) return;
+    const list = pages();
+    let page = list[0];
+    if (!page) page = await newPage();
+    else if (list.length > 1) {
+      const v = await popMenu(anchor, [{ head: 'どの選手ページに入れますか？' }, ...list.map((p) => ({ label: p.name || '（名前なし）', value: p.id }))]);
+      page = v && get('sharePages', v);
+    }
+    if (!page) return;
+    Z.page = page.id;
+    return editShare(page, { title: String(title || '').slice(0, 60), message: '', lite: true, items: ids.map((id) => ({ k: 'clip', id })) }, true);
+  }
+
+  return { show: render, hide() {}, republishGame, sendClips };
 })();
 
-/* kfr-build:2.7.0-web-20261225-210854 */
+/* kfr-build:2.8.0-web-20261225-224031 */

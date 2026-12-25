@@ -884,7 +884,7 @@ async function loadThumb(img) {
 function observeThumbs(root) { root.querySelectorAll('img[data-clipthumb]:not(.ok)').forEach((i) => thumbObserver.observe(i)); }
 
 /** プレイリストに追加するメニュー（クリップ・分析タブ共通） */
-async function addToPlaylistMenu(anchor, clipIds) {
+async function addToPlaylistMenu(anchor, clipIds, newName = '') { // newName: 新しく作るときの名前の最初の値
   if (!clipIds.length) return toast('クリップを選択してください');
   const pls = [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const v = await popMenu(anchor, [{ label: '＋ 新しいプレイリスト…', value: '__new' }, ...(pls.length ? [{ sep: true }] : []),
@@ -892,7 +892,7 @@ async function addToPlaylistMenu(anchor, clipIds) {
   if (!v) return;
   let pl;
   if (v === '__new') {
-    const name = await promptBox('新しいプレイリスト', '名前', `プレイリスト ${S.db.playlists.length + 1}`);
+    const name = await promptBox('新しいプレイリスト', '名前', newName || `プレイリスト ${S.db.playlists.length + 1}`);
     if (!name) return;
     [pl] = put('playlists', { name, items: [], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() });
   } else pl = get('playlists', v);
@@ -1125,4 +1125,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.7.0-web-20261225-210854 */
+/* kfr-build:2.8.0-web-20261225-224031 */
