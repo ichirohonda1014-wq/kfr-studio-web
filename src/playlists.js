@@ -546,7 +546,7 @@ S.views.playlists = (() => {
     const c = comboOf(e);
     if ((c === 'Tab' || c === 'Shift+Tab') && L.now) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 再生中でないときは、ふつうの Tab
     if ((c === 'Delete' || c === 'Backspace') && L.sel) { e.preventDefault(); removeClip(L.sel.rowId, L.sel.cid); return; }
-    if ((c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') && !L.now) { e.preventDefault(); playAll(); return; }
+    if ((c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') && !L.now) { e.preventDefault(); if (!e.repeat) playAll(); return; }
     handlePlayerKey(e, L.player, { onToggle: toggle, keepRange: true });
   }
 
@@ -555,4 +555,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

@@ -292,7 +292,7 @@ function newestTs(k, flds) {
 
 function permissionDenied(coll) {
   if (COACH_ONLY.has(coll) && !isCoach()) {
-    toast(['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
+    toast(coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
       : ['sharePages', 'shares'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
     return true;
   }
@@ -436,6 +436,7 @@ function toggleLabel(c, labelId, force) {
 // 書いていないものは残すかを見直して: ←/→ スロー（前からの操作）、⌘←/→ 6倍・⌥←/→ 10倍（長い試合を大きく動かす）、⇧←/→ 1秒、⇧Z/⇧V 10秒。
 // 前の版の 3倍（⌘←/→）は A/F と同じなのでなくし、⌘←/→ を 6倍にした。
 // ver2: 倍速の操作は押している間だけ（短く押しても秒数はとばない）。全画面 ⇧F・音を消す ⇧M を足した（key の1つだけの操作）。
+// 押している間・離したとき（2026-12-26 利用者の指定）: 倍速は離すとその場で止まる（再生中に押しても）。秒数の移動と再生・停止は、押し続けても1回だけ。
 const KEY_ACTIONS = [
   { id: 'fast', speed: 3, back: 'a', fwd: 'f', name: '早戻し / 早送り' },
   { id: 'slow', speed: 0.5, back: 's', fwd: 'd', name: 'スロー戻し / スロー送り' },
@@ -480,13 +481,13 @@ function comboOf(e) {
 const KEY_SYMBOL = { Meta: CTRL_IS_CMD ? 'Ctrl+' : '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', ' ': 'Space', Enter: 'Return', Backspace: '⌫', Delete: 'Del', Tab: 'Tab', Escape: 'Esc' };
 function comboLabel(c) { return c ? c.split('+').map((p) => KEY_SYMBOL[p] || p.toUpperCase()).join('') : '（なし）'; }
 
-/** 押している間だけ、速く（ゆっくり）進める／戻す（離すと元に戻る。短く押しても秒数はとばない） */
+/** 押している間だけ、速く（ゆっくり）進める／戻す（離すとその場で止まる。短く押しても秒数はとばない） */
 const SHUTTLE = { on: null };
 function startShuttle(P, speed, dir, key, keepRange = false) {
   stopShuttle();
-  const st = { P, speed, dir, key, wasPlaying: !P.paused, rate: P.v.playbackRate, raf: 0, last: performance.now() };
+  const st = { P, speed, dir, key, rate: P.v.playbackRate, raf: 0, last: performance.now() };
   SHUTTLE.on = st;
-  // 押したらすぐ速さを変えて再生（戻すときはコマを戻し続ける）。離したら元の速さ・再生／停止に戻す
+  // 押したらすぐ速さを変えて再生（戻すときはコマを戻し続ける）。離したら止めて、速さだけ元に戻す（次の再生はいつもの速さ）
   if (!keepRange && P.clearRange) P.clearRange();
   if (dir > 0) { P.v.playbackRate = clamp(speed, 0.0625, 16); P.play(); }
   else {
@@ -501,15 +502,17 @@ function stopShuttle(key) {
   SHUTTLE.on = null;
   cancelAnimationFrame(st.raf);
   const P = st.P;
+  P.pause();
   P.v.playbackRate = st.rate;
-  if (st.wasPlaying) P.play(); else P.pause();
 }
-document.addEventListener('keyup', (e) => { if (SHUTTLE.on) { const k = keyName(e); if (k === SHUTTLE.on.key || ['Meta', 'Alt', 'Shift'].includes(k)) stopShuttle(); } });
+/** キーを離したとき（ボタンの別ウィンドウ src/pads.js からも呼ぶ） */
+function shuttleKeyUp(e) { if (SHUTTLE.on) { const k = keyName(e); if (k === SHUTTLE.on.key || ['Meta', 'Alt', 'Shift', 'Control'].includes(k)) stopShuttle(); } }
+document.addEventListener('keyup', shuttleKeyUp);
 window.addEventListener('blur', () => stopShuttle());
 
 /**
  * 映像プレイヤーの共通キー操作。処理したら true。
- *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 0.5/3/6/10倍速（押している間）・1秒・10秒・全画面・音を消す
+ *  Space / ↑ / ↓: 再生・一時停止 ／ , .: 微小シーク（ほぼコマ送り）／ 設定のキー: 0.5/3/6/10倍速（押している間。離すと止まる）・1秒・5秒・10秒（1回押すごとに1回）・全画面・音を消す
  */
 function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
   if (!P) return false;
@@ -518,7 +521,7 @@ function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
   const mute = keymap().find((a) => a.id === 'mute');
   if (mute && mute.key && c === mute.key) { e.preventDefault(); if (!e.repeat) P.toggleMute(); return true; } // 映像を開く前でも音の設定は変えられる
   if (!P.v.getAttribute('src')) return false;
-  if (c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') { e.preventDefault(); onToggle ? onToggle() : P.toggle(); return true; }
+  if (c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') { e.preventDefault(); if (!e.repeat) onToggle ? onToggle() : P.toggle(); return true; }
   if (c === ',' || c === '.') { e.preventDefault(); if (!keepRange && P.clearRange) P.clearRange(); P.step(c === ',' ? -1 : 1); return true; }
   for (const a of keymap()) {
     if ('key' in a) {
@@ -531,7 +534,7 @@ function handlePlayerKey(e, P, { onToggle, keepRange = false } = {}) {
     if (!dir) continue;
     e.preventDefault();
     if (a.speed) { if (!e.repeat) startShuttle(P, a.speed, dir, keyName(e), keepRange); }
-    else { if (!keepRange && P.clearRange) P.clearRange(); P.skip(dir * a.sec); }
+    else if (!e.repeat) { if (!keepRange && P.clearRange) P.clearRange(); P.skip(dir * a.sec); }
     return true;
   }
   return false;
@@ -1027,7 +1030,7 @@ document.addEventListener('click', async (e) => {
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
-  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定' };
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
@@ -1125,4 +1128,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

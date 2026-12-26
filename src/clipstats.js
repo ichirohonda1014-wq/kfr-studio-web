@@ -101,4 +101,4 @@
   else root.KFRClipStats = KFRClipStats;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

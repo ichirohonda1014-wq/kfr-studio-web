@@ -23,9 +23,9 @@
  */
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
-    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig'];
+    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig', 'panels'];
   const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config',
-    'sharePages', 'shares']);
+    'sharePages', 'shares', 'panels']);
   /** 管理者だけが書けるコレクション（members は権限の計算で別に扱う） */
   const ADMIN_COLLS = new Set(['shareConfig']);
   const coachRole = (r) => r === 'coach' || r === 'admin';
@@ -206,4 +206,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

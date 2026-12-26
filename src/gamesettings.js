@@ -186,7 +186,7 @@ async function openTrimEditor(gid) {
       // Space は再生・停止だけ（ボタンを押さない）
       const onKey = (e) => {
         if (!ov.isConnected) { document.removeEventListener('keydown', onKey, true); P.unload(); return; }
-        if (e.key === ' ' && !typing()) { e.preventDefault(); e.stopPropagation(); P.toggle(); }
+        if (e.key === ' ' && !typing()) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) P.toggle(); }
         if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typing() && document.activeElement !== bar) { e.preventDefault(); e.stopPropagation(); P.skip(e.key === 'ArrowLeft' ? -1 : 1); }
       };
       document.addEventListener('keydown', onKey, true);
@@ -234,4 +234,4 @@ async function purgeTrim(gid) {
   } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

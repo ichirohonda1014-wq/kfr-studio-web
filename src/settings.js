@@ -322,10 +322,10 @@ S.views.settings = (() => {
                 <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
                 ${keymap().map((k) => 'key' in k ? `<tr><td><button class="kcap" data-krec="${k.id}:key" aria-label="${esc(k.name)}のキー">${esc(comboLabel(k.key))}</button>${keyClash(k)}</td>
                   <td colspan="2"><b>${esc(k.name)}</b><small class="muted">映像の右下のボタンと同じ</small></td></tr>` : `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
-                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）` : '押すたびにとぶ'}</small></td>
+                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。離すと止まる` : '1回押すごとに1回とぶ（押し続けても1回）'}</small></td>
                   <td class="kv"><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label></td></tr>`).join('')}
               </table>
-              <p class="muted small">「倍速」の操作は、押している間だけその速さで進み（戻り）、離すと元に戻ります。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
+              <p class="muted small">「倍速」の操作は、押している間だけその速さで進み（戻り）、離すとその場で止まります（再生中に押したときも。続きは Space で再生）。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
             </div>
             <div>
               <h4>タイムライン（分析タブ）</h4>
@@ -805,4 +805,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */

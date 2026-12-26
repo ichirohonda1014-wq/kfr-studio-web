@@ -68,6 +68,7 @@ S.views.analyze = (() => {
           <!-- 右の欄の順番（ver2）: チーム（コード） → ラベル → 選択中のクリップ → この試合のクリップ -->
           <div class="panel">
             <div class="ph" id="anCodesH"></div>
+            <div class="padbar" id="anPadBar"></div>
             <div class="codegrid" id="anCodes"></div>
           </div>
           <div class="panel">
@@ -75,6 +76,7 @@ S.views.analyze = (() => {
             <div class="contbar hidden" id="anContBar"></div>
             <div id="anLabels"></div>
           </div>
+          <div class="panel hidden padout" id="anPadOut">ボタンは別ウィンドウに出しています<div class="hspacer"></div><button class="btn xs sec" data-padin>ここに戻す</button></div>
           <div class="panel" id="anSel"></div>
           <div class="panel grow">
             <div class="ph">この試合のクリップ <span class="muted small" id="anCount"></span><div class="hspacer"></div>
@@ -98,14 +100,21 @@ S.views.analyze = (() => {
     v.addEventListener('click', () => A.player.toggle());
     attachScrub($('.vwrap', el), { getPlayer: () => A.player });
 
+    // コード・ラベルの欄は別ウィンドウへ移すことがあるので、探し直さずに覚えておく（src/pads.js）
+    A.ui = Object.fromEntries(['anCodesH', 'anPadBar', 'anCodes', 'anLabelsH', 'anLabelGear', 'anCont', 'anContBar', 'anLabels'].map((id) => [id, $('#' + id)]));
     bindEvents();
     new ResizeObserver(() => sizeCanvas()).observe($('#anTLWrap'));
+    const side = A.ui.anCodes.closest('.an-side'); let padW = 0;
+    new ResizeObserver(() => {
+      const w = side.clientWidth; if (w === padW || KFRPads.isOut()) return; // 高さだけの変化では動かさない
+      padW = w; requestAnimationFrame(() => { if (!KFRPads.isOut()) KFRPads.fit(A.ui.anCodes); });
+    }).observe(side); // 右の欄の幅を変えたら、配置の大きさも合わせる
     A.built = true;
     attachSplitter($('#anVSplit'), $('#tab-analyze .an-side'), { key: 'kfr.split.anSide', dir: -1, min: 280, max: () => innerWidth - (window.KFR_WEB ? 420 : 640) });
     if (window.KFR_WEB) {
       // iPad: 縦向きでは映像とカードの上下の割合を、カードは1枚ずつ高さを変えられる（この端末に覚える。v2.1）
       attachSplitter($('#anHSplit'), $('#tab-analyze .an-main'), { key: 'kfr.split.anMainY', axis: 'y', min: 260, max: () => innerHeight - 220 });
-      [['codes', $('#anCodesH').parentElement], ['labels', $('#anLabels').parentElement], ['sel', $('#anSel')], ['list', $('#anList').parentElement]].forEach(([k, card]) => {
+      [['codes', A.ui.anCodesH.parentElement], ['labels', A.ui.anLabels.parentElement], ['sel', $('#anSel')], ['list', $('#anList').parentElement]].forEach(([k, card]) => {
         const h = document.createElement('div');
         h.className = 'hsplit card-split'; h.title = '上下になぞって、このカードの高さを変える（2回続けて触ると元に戻す）';
         card.after(h);
@@ -154,7 +163,7 @@ S.views.analyze = (() => {
     const gs = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     $('#anGame').innerHTML = (has ? '' : '<option value="">試合を選択</option>') +
       gs.map((g) => `<option value="${g.id}"${g.id === A.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join('');
-    if (!has) return;
+    if (!has) { KFRPads.setUsable(false); return; }
     $$('#anPeriod button').forEach((b) => b.classList.toggle('on', b.dataset.p === A.period));
     $('#anPeriod').classList.toggle('hidden', mode() === 'study'); // フィルムスタディでは期を選ばない
     renderMode(); renderCuts(); renderWho(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); updateRate(); updatePlayBtn(); renderCont();
@@ -390,10 +399,15 @@ S.views.analyze = (() => {
     if (!g) return;
     const counts = {};
     for (const c of myClips()) { const k = rowKey(c); counts[k] = (counts[k] || 0) + 1; }
+    const bar = KFRPads.barHTML(g);
+    if (A.barHTML !== bar) { A.barHTML = bar; A.ui.anPadBar.innerHTML = bar; } // 選んでいる途中の欄を作り直さない
+    KFRPads.setUsable(S.tab === 'analyze');
+    const pad = KFRPads.current(g);
+    A.ui.anCodes.classList.toggle('haspad', !!pad);
     if (mode() === 'study') {
       const t = studyTeams(g);
-      $('#anCodesH').innerHTML = `チーム <small>押すとクリップを作成</small><div class="hspacer"></div>${modeHint()}`;
-      $('#anCodes').innerHTML = ['A', 'B'].map((side) => {
+      A.ui.anCodesH.innerHTML = `チーム <small>押すとクリップを作成</small><div class="hspacer"></div>${modeHint()}`;
+      if (!pad) A.ui.anCodes.innerHTML = ['A', 'B'].map((side) => {
         const id = 'team:' + side, rec = A.active[id] !== undefined, sh = studyHow(side);
         return `<button class="code team${rec ? ' rec' : ''}" data-team="${side}" style="--c:${esc(sideColor(g, side))}" title="${sh.how === 'toggle' ? '押して開始・もう一度押して終了' : `押した位置の${sh.pre}秒前〜${sh.post}秒後`}">
           <span class="cn">${esc(t[side])}</span>
@@ -403,9 +417,9 @@ S.views.analyze = (() => {
       }).join('');
     } else {
       const lid = gameList(g);
-      $('#anCodesH').innerHTML = `コード <small>${esc(listName(lid))}${mode() === 'scout' && gameTeamName(g, 'scoutTeam') ? ` ・ ${esc(gameTeamName(g, 'scoutTeam'))}` : ''}</small><div class="hspacer"></div>${modeHint()}<button class="link" data-goto="settings">編集</button>`;
+      A.ui.anCodesH.innerHTML = `コード <small>${esc(listName(lid))}${mode() === 'scout' && gameTeamName(g, 'scoutTeam') ? ` ・ ${esc(gameTeamName(g, 'scoutTeam'))}` : ''}</small><div class="hspacer"></div>${modeHint()}<button class="link" data-goto="settings">編集</button>`;
       const cs = activeCodes();
-      $('#anCodes').innerHTML = cs.map((c) => {
+      if (!pad) A.ui.anCodes.innerHTML = cs.map((c) => {
         const rec = A.active[c.id] !== undefined;
         return `<button class="code${rec ? ' rec' : ''}" data-code="${c.id}" style="--c:${esc(c.color)}" title="${c.mode === 'toggle' ? '押して開始・もう一度押して終了' : `押した位置の${c.pre}秒前〜${c.post}秒後`}">
           <span class="cn">${esc(c.name)}</span>
@@ -413,6 +427,10 @@ S.views.analyze = (() => {
           ${rec ? `<span class="recl" data-rec="${c.id}">● 記録中</span>` : ''}
         </button>`;
       }).join('') || '<p class="muted small">このコードリストにはコードがありません。「設定」タブの「コードリスト」で追加してください。</p>';
+    }
+    if (pad) { // 作った配置: コードとラベルのボタンを1枚に描く
+      const c = get('clips', A.selId), rec = recording();
+      KFRPads.paint(A.ui.anCodes, KFRPads.gridHTML(g, pad, { counts, rec: new Set(Object.keys(A.active)), on: rec ? pendingUnion() : new Set(c ? c.labels || [] : []), can: rec || isMine(c) }));
     }
     renderRecs();
   }
@@ -438,10 +456,11 @@ S.views.analyze = (() => {
     const blocks = setGroups(sid).map((g) => [g, S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder)]);
     const loose = sid === DEFAULT_LSET ? S.db.labels.filter((l) => !get('labelGroups', l.groupId)).sort(byOrder) : [];
     if (loose.length) blocks.push([{ name: 'その他', color: '#6E7891' }, loose]);
-    const h = $('#anLabelsH'); if (h) h.textContent = labelSets().length > 1 ? labelSetName(sid) : '';
-    const gear = $('#anLabelGear'); if (gear) gear.classList.toggle('hidden', !isCoach());
+    const h = A.ui.anLabelsH; if (h) h.textContent = labelSets().length > 1 ? labelSetName(sid) : '';
+    const gear = A.ui.anLabelGear; if (gear) gear.classList.toggle('hidden', !isCoach());
     const can = rec || isMine(c); // 他の人のタイムラインのクリップには付けられない（見るだけ）
-    $('#anLabels').innerHTML = (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
+    if (KFRPads.current(curGame())) { A.ui.anLabels.innerHTML = ''; return renderCodes(); } // ラベルのボタンも配置の中にある
+    A.ui.anLabels.innerHTML = (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
       <div class="lgrp"><div class="lgh">${esc(g.name)}${g.exclusive ? '<small>どれか1つ</small>' : ''}</div>
         <div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-label="${l.id}" style="--c:${esc(g.color || '#6E7891')}" ${can ? '' : 'disabled'}>${esc(l.name)}${l.key ? (playerKeyUse(l.key) ? `<kbd class="clash" title="このキー（${esc(l.key.toUpperCase())}）は映像の操作「${esc(playerKeyUse(l.key))}」に使われているので、キーでは付けられません。「設定」タブでラベルのキーを変えてください">${esc(l.key.toUpperCase())}!</kbd>` : `<kbd>${esc(l.key.toUpperCase())}</kbd>`) : ''}</button>`).join('')}</div>
       </div>`).join('') || (isCoach() ? '<p class="muted small">このラベルセットにはラベルがありません。⚙ で追加できます。</p>' : '<p class="muted small">このラベルセットにはラベルがありません。</p>'));
@@ -797,17 +816,26 @@ S.views.analyze = (() => {
     setTimeout(() => f.remove(), 1300);
   }
 
+  /** 記録中のもの（コードの番号か team:A / team:B）を終わらせて、クリップにする */
+  function endRec(id, now) {
+    const st = A.active[id]; if (st === undefined) return;
+    delete A.active[id];
+    const side = id.startsWith('team:') ? id.slice(5) : '';
+    createClip(side ? '' : id, Math.min(st, now), Math.max(st, now), { ...(side ? { side } : {}), labels: takePending(id) });
+  }
+  /** 配置で「ほかの記録を終わらせる」と決めたボタンのとき、記録中のものを終わらせる（決めていなければ同時に記録する） */
+  function stopOthers(id, now) { for (const x of KFRPads.stops(curGame(), id, Object.keys(A.active))) endRec(x, now); }
+
   function pressCode(id) {
     const cd = code(id); if (!cd || !A.gameId) return;
     backToMine();
     const now = A.player.time;
     if (cd.mode === 'toggle') {
-      if (A.active[id] !== undefined) {
-        const st = A.active[id]; delete A.active[id];
-        createClip(id, Math.min(st, now), Math.max(st, now), { labels: takePending(id) });
-      } else { A.active[id] = now; A.pending[id] = new Set(); }
+      if (A.active[id] !== undefined) endRec(id, now);
+      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); }
       renderLabels();
     } else {
+      stopOthers(id, now);
       createClip(id, now - (cd.pre ?? 5), now + (cd.post ?? 3));
     }
     renderCodes();
@@ -818,12 +846,10 @@ S.views.analyze = (() => {
     backToMine();
     const id = 'team:' + side, now = A.player.time, sh = studyHow(side);
     if (sh.how === 'toggle') {
-      if (A.active[id] !== undefined) {
-        const st = A.active[id]; delete A.active[id];
-        createClip('', Math.min(st, now), Math.max(st, now), { side, labels: takePending(id) });
-      } else { A.active[id] = now; A.pending[id] = new Set(); }
+      if (A.active[id] !== undefined) endRec(id, now);
+      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); }
       renderLabels();
-    } else createClip('', now - sh.pre, now + sh.post, { side });
+    } else { stopOthers(id, now); createClip('', now - sh.pre, now + sh.post, { side }); }
     renderCodes();
   }
 
@@ -832,8 +858,8 @@ S.views.analyze = (() => {
   function setContPref(p) { try { localStorage.setItem('kfr.cont', JSON.stringify({ ...contPref(), ...p })); } catch (_) {} renderCont(); }
   function renderCont() {
     const p = contPref();
-    const cb = $('#anCont'); if (cb) cb.checked = p.on;
-    const bar = $('#anContBar'); if (!bar) return;
+    const cb = A.ui.anCont; if (cb) cb.checked = p.on;
+    const bar = A.ui.anContBar; if (!bar) return;
     bar.classList.toggle('hidden', !p.on);
     if (!p.on) return;
     const groups = sorted('labelGroups');
@@ -937,9 +963,25 @@ S.views.analyze = (() => {
 
   function manualSeek(fn) { A.player.clearRange(); fn(); }
 
-  function bindEvents() {
-    el.addEventListener('click', (e) => {
+  /** コード・ラベルの欄を別ウィンドウへ出す */
+  function padOut() {
+    const again = () => { if (game(A.gameId)) { renderCodes(); renderLabels(); } };
+    const ok = KFRPads.popOut([A.ui.anCodesH.parentElement, A.ui.anLabels.parentElement], curGame(), {
+      onClick, onChange: onChangeEv, onKey, onDock: () => { $('#anPadOut').classList.add('hidden'); again(); },
+    });
+    if (ok) { $('#anPadOut').classList.remove('hidden'); again(); }
+  }
+  async function pickPad(sel) {
+    const v = sel.value; sel.blur();
+    if (v === '__new') { A.barHTML = ''; if (!(await KFRPads.edit(curGame()))) renderCodes(); return; }
+    KFRPads.pick(curGame(), v); renderCodes(); renderLabels();
+  }
+
+  function onClick(e) {
       if (e.target.closest('#anPub')) return publishMine();
+      if (e.target.closest('[data-padout]')) return padOut();
+      if (e.target.closest('[data-padin]')) return KFRPads.dock();
+      if (e.target.closest('[data-padedit]')) { const p = KFRPads.current(curGame()); return p && KFRPads.edit(curGame(), p.id); }
       const t = e.target.closest('[data-t]');
       if (t) {
         const P = A.player;
@@ -960,7 +1002,7 @@ S.views.analyze = (() => {
       if (ct && ct.dataset.cut !== 'show') { ct.blur(); return cutAction(ct.dataset.cut); }
       const tm = e.target.closest('[data-team]'); if (tm) { pressTeam(tm.dataset.team); tm.blur(); return; }
       const cd = e.target.closest('[data-code]'); if (cd) { pressCode(cd.dataset.code); cd.blur(); return; }
-      if (e.target.closest('[data-lsedit]')) { e.target.closest('[data-lsedit]').blur(); return editLabels(); }
+      if (e.target.closest('[data-lsedit]')) { e.target.closest('[data-lsedit]').blur(); if (KFRPads.isOut()) window.focus(); return editLabels(); }
       const lb = e.target.closest('[data-label]'); if (lb) { pressLabel(lb.dataset.label); lb.blur(); return; }
       const ul = e.target.closest('[data-unlabel]'); if (ul) return pressLabel(ul.dataset.unlabel);
       const row = e.target.closest('[data-cid]');
@@ -988,8 +1030,9 @@ S.views.analyze = (() => {
           del: deleteSel,
         }[s.dataset.s] || (() => {}))();
       }
-    });
-    el.addEventListener('change', (e) => {
+  }
+  function onChangeEv(e) {
+      if (e.target.matches('[data-padpick]')) return pickPad(e.target);
       if (e.target.matches('[data-cut=show]')) { A.showCuts = e.target.checked; e.target.blur(); return; }
       if (e.target.id === 'anGame' && e.target.value) return load(e.target.value);
       if (e.target.id === 'anWho') { const v = e.target.value; e.target.blur(); return setWho(v || null); }
@@ -1012,7 +1055,11 @@ S.views.analyze = (() => {
       const text = ['title', 'note', 'team'].includes(f);
       if (f) updateSel({ [f]: text ? e.target.value.trim() : e.target.value }, !text);
       if (f === 'visibility') visToast(e.target.value, 'クリップを');
-    });
+  }
+
+  function bindEvents() {
+    el.addEventListener('click', onClick);
+    el.addEventListener('change', onChangeEv);
 
     // 映像とタイムラインの境目をドラッグして比率を変える
     $('#anSplit').addEventListener('pointerdown', (e) => {
@@ -1232,7 +1279,7 @@ S.views.analyze = (() => {
     if (w === 'clips' || w === 'users') renderWho();
     if (w === 'games' || w === 'role') renderCuts(); // トリミング（他の管理者の変更・権限の変更）
     const ed = $('#anSel'); const focusInEditor = ed && ed.contains(document.activeElement) && typing();
-    if (['clips', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'games', 'fr_config'].includes(w)) {
+    if (['clips', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'games', 'fr_config', 'panels', 'role'].includes(w)) {
       if (['games', 'codeLists', 'labelSets', 'fr_config'].includes(w)) { renderMode(); fillListFilter(); $('#anPeriod').classList.toggle('hidden', mode() === 'study'); }
       renderCodes(); renderLabels(); renderList(); if (!focusInEditor) renderSel(); sizeCanvas();
       if (w === 'games') { const gs = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); const sel = $('#anGame'); if (sel && document.activeElement !== sel) sel.innerHTML = gs.map((g) => `<option value="${g.id}"${g.id === A.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join(''); }
@@ -1249,7 +1296,7 @@ S.views.analyze = (() => {
       sizeCanvas();
       if (!A.raf) A.raf = requestAnimationFrame(loop);
     },
-    hide() { if (A.player) { A.player.pause(); savePos(true); } },
+    hide() { KFRPads.setUsable(false); if (A.player) { A.player.pause(); savePos(true); } },
     onKey, load,
     // クリップタブの「分析で開く」: 他の人のクリップなら、その人のタイムライン（見るだけ）で開く
     selectClip: (id) => { const c = get('clips', id); if (c) openAnalyze(c.gameId, c.start).then(() => { setWho(isMine(c) ? null : KFRMerge.timelineOwner(c)); select(id); renderList(); }); },
@@ -1259,4 +1306,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.8.0-web-20261225-224031 */
+/* kfr-build:2.9.0-web-20261226-122111 */
