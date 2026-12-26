@@ -1139,4 +1139,4 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pe-stops { display: flex; flex-direction: column; gap: 3px; margin: 4px 0; }
 @media (max-width: 900px) { .paded .dlg-b { grid-template-columns: 130px minmax(0, 1fr) 190px; } }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

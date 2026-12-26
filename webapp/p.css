@@ -89,4 +89,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-stage:fullscreen video { height: 100%; max-height: 100%; }
 .p-stage:-webkit-full-screen video { height: 100%; max-height: 100%; }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

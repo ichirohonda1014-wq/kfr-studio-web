@@ -467,7 +467,7 @@ S.views.clips = (() => {
       put('clips', {
         gameId: gid, start: 0, end: it.info.duration, title, codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
         labels: v.labels, note: String(v.note || '').trim(), visibility: v.visibility || defaultVisibility('clips'), mode: 'upload', createdAt: Date.now(), updatedAt: Date.now(),
-      });
+      }, { history: false }); // 映像ファイルの追加は ⌘Z で戻さない（消すときは「削除」）
       if (it.thumb) api.gameThumb({ gameId: gid, thumb: it.thumb }).then((t) => put('games', { id: gid, thumbRel: t.rel }, { silent: true })).catch(() => {});
       const jobId = startJob('クリップをアップロード');
       api.addGame({ gameId: gid, title, file: it.file, info: it.info, playable: true, folder: 'single', jobId })
@@ -632,6 +632,10 @@ S.views.clips = (() => {
       const gids = ids.map((id) => (get('clips', id) || {}).gameId);
       del('clips', ids);
       cleanupSingles(gids);
+      // 映像ファイルも消したクリップ（アップロードしたもの）は戻せない
+      const lost = ids.filter((id, i) => !game(gids[i]));
+      if (lost.length) HISTORY.forget(lost);
+      else toast(`${ids.length}本を削除しました（⌘Z で元に戻す）`);
     }
   }
 
@@ -719,9 +723,15 @@ S.views.clips = (() => {
     handlePlayerKey(e, C.player, { keepRange: true });
   }
 
-  onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists'].includes(w)) render(); });
+  onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists'].includes(w)) refresh(); });
+  /** 一覧と、右の情報・拡大表示の情報も新しくする（⌘Z や他の人の変更のあと） */
+  function refresh() {
+    render();
+    const c = get('clips', (C.queue || [])[C.qi]); if (c) renderInfo(c);
+    if (C.zoom) zoomInfo();
+  }
 
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

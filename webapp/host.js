@@ -708,6 +708,9 @@
   /** この端末にある、その試合の映像（選んだ元のファイル・保存したもの） */
   const localFile = (gameId) => { const L = H.localGames[gameId]; return (L && L.fileOk && L.playable && LOCAL[L.file] && LOCAL[L.file].file) || null; };
 
+  const LIVE = KFRLiveStore.createLiveStore(KFRLiveStore.idbBox(), { version: 1 }); // 版は src/livecore.js の VERSION と同じ（test/weblive.test.js で確かめる）
+  window.addEventListener('beforeunload', (e) => { if (LIVE.unsaved()) { e.preventDefault(); e.returnValue = ''; } });
+
   // ---------------------------------------------------------------- 試合映像を「この端末に保存」（Mac 版の「このMacに保存」と同じ。オフラインでも使える）
   // 端末の中の置き場所（OPFS の kfr-saved）に置く。どの試合のものかは localStorage の kfr.saved = { 試合: { rel, name, size, title } }
   const savedInfo = () => LS.get('kfr.saved', {}) || {};
@@ -1296,10 +1299,13 @@
 
     // Mac 版だけの操作（このMacの元ファイル）
     startDrag: () => {}, dropLocal: async (id) => { if (savedInfo()[id]) await removeGameLocal(id); delete H.localGames[id]; },
+    // ライブコーディング（この端末だけに保存。webapp/livestore.js）
+    liveList: async () => LIVE.list(), liveTrash: async (id) => LIVE.trash(id), liveRestore: async (id) => LIVE.restore(id),
+    liveSave: async (s) => { if (navigator.storage && navigator.storage.persist && !H.persisted) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {}); return LIVE.save(s); },
     canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames: (o) => upLock(o.gameId, () => joinGames(o)), shareCut, shareLite,
     sharePublish, shareUnpublish, shareCheck, shareViews,
 
   };
 })();
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

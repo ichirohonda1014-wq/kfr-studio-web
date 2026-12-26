@@ -304,7 +304,7 @@ function permissionDenied(coll) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** 追加/更新。画面はすぐ更新し、記録には変わった項目だけ書く（他の人の同時編集を消さないように） */
-function put(coll, items, { silent = false } = {}) {
+function put(coll, items, { silent = false, history = true } = {}) {
   items = Array.isArray(items) ? items : [items];
   if (permissionDenied(coll)) return [];
   const ops = [];
@@ -324,6 +324,7 @@ function put(coll, items, { silent = false } = {}) {
     }
     if (old && Object.keys(patch).length) patch.updatedBy = S.me;
     const merged = Object.assign({}, old, it, patch);
+    if (history && Object.keys(patch).length && undoable(coll)) HISTORY.record(coll, it.id, old, merged);
     if (i >= 0) S.db[coll][i] = merged; else S.db[coll].push(merged);
     out.push(merged);
     if (Object.keys(patch).length) ops.push({ coll, id: it.id, data: patch });
@@ -331,6 +332,36 @@ function put(coll, items, { silent = false } = {}) {
   teamWrite(ops);
   if (!silent) changed(coll);
   return out;
+}
+
+// ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト共通。src/history.js）
+const HISTORY_TABS = ['analyze', 'clips', 'playlists']; // ここでした操作だけを覚える
+const undoable = (coll) => (coll === 'clips' || coll === 'playlists') && HISTORY_TABS.includes(S.tab);
+const HISTORY = KFRHistory.createHistory({
+  get: (coll, id) => get(coll, id),
+  put: (coll, it) => put(coll, it),
+  del: (coll, ids) => del(coll, ids),
+  canRestore: (coll, it) => coll !== 'clips' || !!game(it.gameId), // 試合が消えたクリップは戻さない
+});
+
+/** 戻す（back）・やり直す。step は「この操作だけ戻す」とき（知らせの「元に戻す」ボタン） */
+function runHistory(back, step) {
+  const r = back ? HISTORY.undo(step) : HISTORY.redo();
+  const verb = back ? '元に戻' : 'やり直';
+  if (!r) return toast(back ? '元に戻す操作はありません' : 'やり直す操作はありません');
+  if (!r.done.length) return toast(`その後に変更があったので、${KFRHistory.describe(r.step)}は${verb}せませんでした`, 'err', 5000);
+  // 分析タブ: 戻ってきたクリップが1本なら選ぶ
+  const back1 = r.done.filter((c) => c.coll === 'clips' && get('clips', c.id));
+  if (S.tab === 'analyze' && back1.length === 1) S.views.analyze.showRestored(back1[0].id);
+  toast(`${KFRHistory.describe(r.step)}を${back ? '取り消しました' : 'やり直しました'}`);
+}
+/** ⌘Z・⌘⇧Z なら実行して true */
+function historyKey(e) {
+  const c = comboOf(e);
+  if ((c !== 'Meta+z' && c !== 'Meta+Shift+z') || !HISTORY_TABS.includes(S.tab)) return false;
+  e.preventDefault();
+  if (!document.querySelector('.pop')) runHistory(c === 'Meta+z'); // ラベルの欄などを開いている間は何もしない
+  return true;
 }
 
 /** 前に削除の印が付いた記録か（元に戻すとき、印を取り消す必要がある） */
@@ -365,6 +396,8 @@ function del(coll, ids) {
   const set = new Set(ids);
   const ops = ids.map((id) => ({ coll, id, del: true }));
   const upd = (c, id, data) => ops.push({ coll: c, id, data });
+  const keep = undoable(coll); // クリップ・プレイリストを消す操作だけ覚える（試合やラベルの削除は戻さない）
+  if (keep) for (const x of S.db[coll]) if (set.has(x.id)) HISTORY.record(coll, x.id, x, null);
   S.db[coll] = S.db[coll].filter((x) => !set.has(x.id));
   let goneClips = coll === 'clips' ? set : null;
   if (coll === 'games') {
@@ -375,7 +408,7 @@ function del(coll, ids) {
   if (goneClips) {
     for (const p of S.db.playlists) {
       const items = (p.items || []).filter((id) => !goneClips.has(id));
-      if (items.length !== (p.items || []).length) { p.items = items; upd('playlists', p.id, { items }); }
+      if (items.length !== (p.items || []).length) { if (keep) HISTORY.record('playlists', p.id, p, { ...p, items }); p.items = items; upd('playlists', p.id, { items }); }
     }
   }
   if (coll === 'labels') {
@@ -1128,4 +1161,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

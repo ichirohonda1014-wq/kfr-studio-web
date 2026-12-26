@@ -54,7 +54,8 @@ function renderContinue(me, msg) {
     <p class="muted small">この端末は <b>${esc(me.email)}</b>${me.name ? `（${esc(me.name)}）` : ''} を覚えています。下のボタンを押すと、そのまま続けられます。</p>
     <div id="authMsg" class="auth-msg"></div>
     <button class="btn wide" id="wCont">${esc(me.name || me.email)} として続ける</button>
-    <button class="link" id="wOther">別のアカウントでサインイン</button>`);
+    <button class="link" id="wOther">別のアカウントでサインイン</button>
+    ${KFR_INSTALL.button('link')}`);
   if (msg) authMsg(msg);
   el.querySelector('#wOther').addEventListener('click', () => { KFR_WEB.signOut(); renderSignIn(); });
   el.querySelector('#wCont').addEventListener('click', () => {
@@ -78,7 +79,8 @@ function renderSignIn(msg) {
     <label class="fld"><span>あなたの名前（チームに表示されます）</span><input type="text" id="wName" value="${esc(me.name || '')}" placeholder="例：慶應 太郎" autocomplete="name"></label>
     <div id="authMsg" class="auth-msg"></div>
     <button class="btn wide" id="wSignIn">Google でサインイン</button>
-    <p class="muted small">「このアプリは Google で確認されていません」と出たら、「詳細」→「移動」を押して進めてください。</p>`);
+    <p class="muted small">「このアプリは Google で確認されていません」と出たら、「詳細」→「移動」を押して進めてください。</p>
+    ${KFR_INSTALL.button('link')}`);
   if (msg) authMsg(msg);
   el.querySelector('#wSignIn').addEventListener('click', () => {
     if (SETUP.busy) return;
@@ -237,14 +239,14 @@ function webChrome() {
 }
 
 /**
- * Mac 版のメニューのキー（⌘O 映像を追加、⌘1〜⌘5 モード）と、ブラウザの「戻る」で画面から出てしまわないための係。
- * ブラウザによっては ⌘1〜⌘5 をタブの切り替えに使うので、⌥1〜⌥5 でも同じ
+ * Mac 版のメニューのキー（⌘O 映像を追加、⌘1〜⌘6 モード）と、ブラウザの「戻る」で画面から出てしまわないための係。
+ * ブラウザによっては ⌘1〜⌘6 をタブの切り替えに使うので、⌥1〜⌥6 でも同じ
  */
 function webKeys() {
-  const tabs = ['library', 'analyze', 'clips', 'playlists', 'settings'];
+  const tabs = ['library', 'analyze', 'clips', 'playlists', 'settings', 'live'];
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || !window.S_READY) return;
-    const cmd = e.metaKey || e.ctrlKey, d = /^Digit([1-5])$/.exec(e.code);
+    const cmd = e.metaKey || e.ctrlKey, d = /^Digit([1-6])$/.exec(e.code);
     if (cmd && !e.altKey && !e.shiftKey && e.code === 'KeyO') { e.preventDefault(); return KFR_WEB.emit('menu', 'import'); }
     if (d && !e.shiftKey && (cmd !== e.altKey) && !typing()) { e.preventDefault(); return KFR_WEB.emit('menu', 'tab:' + tabs[d[1] - 1]); }
   });
@@ -301,4 +303,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

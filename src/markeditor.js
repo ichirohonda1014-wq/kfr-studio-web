@@ -13,7 +13,10 @@ async function openMarkEditor(cid) {
   const st = {
     marks: (Array.isArray(c0.marks) ? c0.marks : []).map((m) => ({ ...m, shapes: (m.shapes || []).map((s) => ({ ...s })) })),
     sel: null, tool: 'arrow', color: M.COLORS[0], draw: null, P: null, onKey: null, dirty: false,
+    past: [], future: [], // この画面の中の ⌘Z・⌘⇧Z（印と描画）
   };
+  const snapshot = () => JSON.stringify(st.marks);
+  const remember = () => { st.past.push(snapshot()); st.future = []; };
   const S0 = +c0.start || 0, E0 = +c0.end || S0;
   const inRange = (t) => t > S0 + 0.05 && t < E0 - 0.05;
   const selMark = () => st.marks.find((m) => m.id === st.sel) || null;
@@ -102,6 +105,12 @@ async function openMarkEditor(cid) {
         const m = st.marks.find((x) => x.id === id); if (!m) return;
         P.pause(); await P.seek(m.t); st.sel = id; redraw();
       };
+      const travel = (from, to) => {
+        if (!from.length) return toast(from === st.past ? '元に戻す操作はありません' : 'やり直す操作はありません');
+        to.push(snapshot()); st.marks = JSON.parse(from.pop()); st.dirty = true;
+        if (!selMark()) st.sel = null;
+        redraw();
+      };
       const act = async (a, el) => {
         const row = el && el.closest('[data-mid]');
         const m = row ? st.marks.find((x) => x.id === row.dataset.mid) : selMark();
@@ -115,14 +124,15 @@ async function openMarkEditor(cid) {
           const near = st.marks.find((x) => Math.abs(x.t - t) < 0.1);
           if (near) { st.sel = near.id; redraw(); return toast('この場面にはもう印があります'); }
           const nm = { id: rid(), t, text: '', shapes: [] };
+          remember();
           st.marks.push(nm); st.sel = nm.id; st.dirty = true; redraw();
           const ta = list.querySelector(`[data-mid="${nm.id}"] textarea`); if (ta) ta.focus();
           return;
         }
         if (a === 'go' && m) return select(m.id);
-        if (a === 'del' && m) { st.marks = st.marks.filter((x) => x !== m); if (st.sel === m.id) st.sel = null; st.dirty = true; return redraw(); }
-        if (a === 'undo') { const s = selMark(); if (!s) return toast('先に印を選んでください'); s.shapes.pop(); st.dirty = true; return redraw(); }
-        if (a === 'clear') { const s = selMark(); if (!s) return toast('先に印を選んでください'); s.shapes = []; st.dirty = true; return redraw(); }
+        if (a === 'del' && m) { remember(); st.marks = st.marks.filter((x) => x !== m); if (st.sel === m.id) st.sel = null; st.dirty = true; return redraw(); }
+        if (a === 'undo') { const s = selMark(); if (!s) return toast('先に印を選んでください'); if (!s.shapes.length) return; remember(); s.shapes.pop(); st.dirty = true; return redraw(); }
+        if (a === 'clear') { const s = selMark(); if (!s) return toast('先に印を選んでください'); if (!s.shapes.length) return; remember(); s.shapes = []; st.dirty = true; return redraw(); }
       };
       ov.addEventListener('click', (e) => {
         const t = e.target.closest('[data-tool]'); if (t) { st.tool = t.dataset.tool; t.blur(); return redraw(); }
@@ -151,7 +161,7 @@ async function openMarkEditor(cid) {
       const end = () => {
         if (!st.draw) return;
         const s = M.cleanShape(st.draw); st.draw = null;
-        const m = selMark(); if (s && m) { m.shapes.push(s); st.dirty = true; }
+        const m = selMark(); if (s && m) { remember(); m.shapes.push(s); st.dirty = true; }
         redraw();
       };
       svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
@@ -159,7 +169,9 @@ async function openMarkEditor(cid) {
       // Space は再生・停止、← → は1秒、, . は1コマ（文字を書いているときは文字の入力）
       const onKey = (e) => {
         if (!ov.isConnected) { document.removeEventListener('keydown', onKey, true); P.unload(); return; }
-        if (typing()) return;
+        if (typing()) return; // コメントの欄では、文字の取り消し
+        const cb = comboOf(e);
+        if (cb === 'Meta+z' || cb === 'Meta+Shift+z') { e.preventDefault(); e.stopPropagation(); return cb === 'Meta+z' ? travel(st.past, st.future) : travel(st.future, st.past); }
         const k = e.key;
         if (k === ' ') { e.preventDefault(); e.stopPropagation(); P.toggle(); }
         else if ((k === 'ArrowLeft' || k === 'ArrowRight') && document.activeElement !== bar) { e.preventDefault(); e.stopPropagation(); act(k === 'ArrowLeft' ? 'b1' : 'f1'); }
@@ -178,4 +190,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

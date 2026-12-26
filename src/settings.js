@@ -339,7 +339,8 @@ S.views.settings = (() => {
                 <tr><td><span class="kfix">⌘⇧,</span> / <span class="kfix">⌘⇧.</span></td><td>映像とタイムラインの分割比率を調整</td></tr>
                 <tr><td><span class="kfix">⇧クリック</span></td><td>クリップを複数選択</td></tr>
                 <tr><td><span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>選択中クリップの開始 / 終了を現在位置に</td></tr>
-                <tr><td><span class="kfix">⌘Z</span> ・ <span class="kfix">Esc</span></td><td>元に戻す ・ 選択解除</td></tr>
+                <tr><td><span class="kfix">⌘Z</span> / <span class="kfix">⌘⇧Z</span></td><td>元に戻す / やり直す（分析・クリップ・プレイリストで共通）</td></tr>
+                <tr><td><span class="kfix">Esc</span></td><td>選択解除</td></tr>
                 <tr><td><span class="kfix">1</span> / <span class="kfix">2</span></td><td>フィルムスタディのチームA / B</td></tr>
                 <tr><td><span class="kfix">J</span> / <span class="kfix">K</span> / <span class="kfix">L</span></td><td>遅くする / 止める / 速くする（止まっているときの L は再生）</td></tr>
                 <tr><td><span class="kfix">P</span></td><td>選択中のクリップを最初から再生</td></tr>
@@ -805,4 +806,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

@@ -12,7 +12,7 @@ S.views.analyze = (() => {
     active: {},          // codeId -> 開始秒（トグル式コードの記録中）
     selId: null, period: '1Q',
     view: { start: 0, dur: 0 },
-    undo: [], raf: null, built: false, rowsCache: [],
+    raf: null, built: false, rowsCache: [],
     drag: null, lastSave: 0,
     sel: new Set(),      // 複数選択（⇧クリック・⌘A）
     pending: {},         // 「開始/終了」で記録中のクリップ（記録の ID）ごとに付けるラベル { id: Set }
@@ -23,8 +23,8 @@ S.views.analyze = (() => {
   };
 
   // ---------------------------------------------------------------- 骨組み
-  /** 映像なしで記録する画面（ライブコーディング。src/live.js。Mac 版だけ）への切り替え */
-  const liveSwitch = () => (S.views.live ? '<button class="btn sm sec" data-goto="live" title="映像なしで、タイマーに合わせて記録します">ライブコーディング</button>' : '');
+  /** 映像なしで記録する画面（ライブコーディング。src/live.js）への切り替え */
+  const liveSwitch = () => (S.views.live && !window.KFR_PHONE ? '<button class="btn sm sec" data-goto="live" title="映像なしで、タイマーに合わせて記録します">ライブコーディング</button>' : '');
   function build() {
     el.innerHTML = `
       <div class="an">
@@ -132,7 +132,7 @@ S.views.analyze = (() => {
     const changedGame = A.gameId !== gameId;
     A.gameId = gameId;
     if (changedGame) {
-      A.who = null; A.active = {}; A.pending = {}; A.selId = null; A.undo = [];
+      A.who = null; A.active = {}; A.pending = {}; A.selId = null;
       A.period = gamePref(gameId).period || '1Q';
       A.view = { start: 0, dur: 0 }; A.viewKey = null; // 次に描くとき、トリミングを詰めた長さに合わせる（fitView）
     }
@@ -232,7 +232,6 @@ S.views.analyze = (() => {
     if (!fresh.length) return toast(skip ? 'もう自分のタイムラインに複製してあります' : '複製するクリップを選んでください');
     const now = Date.now();
     const out = put('clips', fresh.map((c) => KFRMerge.copyForTimeline(c, { id: rid(), visibility: defaultVisibility('clips'), now, coach: isCoach() })));
-    A.undo.push({ type: 'copy', ids: out.map((c) => c.id) });
     renderWho();
     toast(`${out.length}本を自分のタイムラインに複製しました${skip ? `（${skip}本はもう複製してあります）` : ''}。上のプルダウンの「自分のタイムライン」で編集できます（⌘Z で取り消し）`, '', 6000);
   }
@@ -569,11 +568,8 @@ S.views.analyze = (() => {
     if (!ids.length) return;
     if (!(await confirmBox(`この試合の ${ids.length}本を全員に公開しますか？`, '自分が作った「自分だけ」のクリップが、チームの全員のクリップタブに出るようになります。', '全員に公開する', ''))) return;
     put('clips', ids.map((id) => ({ id, visibility: 'all' })));
-    toast(`${ids.length}本を全員に公開しました`, '', 8000, ['元に戻す', () => {
-      const back = ids.filter((id) => get('clips', id));
-      if (back.length) put('clips', back.map((id) => ({ id, visibility: 'private' })));
-      toast('「自分だけ」に戻しました');
-    }]);
+    const step = HISTORY.commit();
+    toast(`${ids.length}本を全員に公開しました`, '', 8000, ['元に戻す', () => runHistory(true, step)]);
   }
 
   function updatePlayBtn() { const b = $('[data-t="play"]', el); if (b) b.textContent = A.player && !A.player.paused ? '❚❚' : '▶'; }
@@ -801,7 +797,6 @@ S.views.analyze = (() => {
     const m = gameMode(g);
     const data = { id: rid(), gameId: g.id, codeId: codeId || '', start, end, labels: [], period: m === 'study' ? '' : A.period, note: '', title: '', mode: m, visibility: defaultVisibility('clips'), createdAt: Date.now(), updatedAt: Date.now(), ...extra };
     const [c] = put('clips', data);
-    A.undo.push({ type: 'create', id: c.id });
     select(c.id);
     const cd = code(codeId);
     const info = cd ? { name: cd.name, color: cd.color } : data.side ? { name: studyTeams(g)[data.side], color: sideColor(g, data.side) } : { name: 'クリップ', color: '#F2C811' };
@@ -899,17 +894,15 @@ S.views.analyze = (() => {
     const c = get('clips', A.selId);
     if (!c) return toast('先にクリップを選択してください');
     if (!isMine(c)) return readOnlyToast();
-    A.undo.push({ type: 'update', prev: { ...c } });
     const adding = !(c.labels || []).includes(id);
     put('clips', toggleLabel(c, id));
     const p = contPref(), l = label(id);
     if (p.on && adding && A.sel.size <= 1 && (p.when === 'any' || (l && l.groupId === p.when))) contNext(c.id);
   }
 
-  function updateSel(patch, undoable = true) {
+  function updateSel(patch) {
     const c = get('clips', A.selId); if (!c) return;
     if (!isMine(c)) return readOnlyToast();
-    if (undoable) A.undo.push({ type: 'update', prev: { ...c } });
     const n = { ...c, ...patch, updatedAt: Date.now() };
     if (n.end - n.start < 0.3) return toast('開始と終了が近すぎます');
     put('clips', n);
@@ -921,9 +914,6 @@ S.views.analyze = (() => {
       const ids = deletable('clips', [...A.sel].filter((id) => get('clips', id)));
       if (!ids.length) return;
       if (!(await confirmBox(`${ids.length}本のクリップを削除しますか？`, '⌘Z で元に戻せます。試合映像そのものは消えません。'))) return;
-      const clips = ids.map((id) => ({ ...get('clips', id) }));
-      const pls = S.db.playlists.filter((p) => (p.items || []).some((id) => A.sel.has(id))).map((p) => ({ id: p.id, items: [...p.items] }));
-      A.undo.push({ type: 'deleteMany', clips, pls });
       for (const id of ids) A.sel.delete(id);
       A.selId = null;
       del('clips', ids);
@@ -932,25 +922,9 @@ S.views.analyze = (() => {
     }
     const c = get('clips', A.selId); if (!c) return;
     if (!deletable('clips', [c.id]).length) return;
-    const pls = S.db.playlists.filter((p) => (p.items || []).includes(c.id)).map((p) => ({ id: p.id, items: [...p.items] }));
-    A.undo.push({ type: 'delete', clip: { ...c }, pls });
     A.selId = null;
     del('clips', [c.id]);
     toast('クリップを削除しました（⌘Z で元に戻す）');
-  }
-
-  function undo() {
-    const u = A.undo.pop();
-    if (!u) return toast('元に戻す操作はありません');
-    if (u.type === 'create') { if (A.selId === u.id) A.selId = null; del('clips', [u.id]); toast('クリップの作成を取り消しました'); }
-    if (u.type === 'delete') {
-      put('clips', u.clip);
-      for (const p of u.pls) put('playlists', p);
-      select(u.clip.id); toast('削除を取り消しました');
-    }
-    if (u.type === 'update') { put('clips', u.prev); toast('変更を取り消しました'); }
-    if (u.type === 'copy') { del('clips', u.ids); renderWho(); toast(`${u.ids.length}本の複製を取り消しました`); }
-    if (u.type === 'deleteMany') { put('clips', u.clips); for (const p of u.pls) put('playlists', p); toast(`${u.clips.length}本の削除を取り消しました`); }
   }
 
 
@@ -1233,7 +1207,7 @@ S.views.analyze = (() => {
     const c = comboOf(e);
     const P = A.player;
     // ---- タイムライン
-    if (c === 'Meta+z') { e.preventDefault(); return undo(); }
+    if (historyKey(e)) return; // 別ウィンドウ（コード・ラベルの欄）からのキーもここに来る
     if (c === 'Meta+e') { e.preventDefault(); const ids = selIds(); if (ids.length && !viewingMine()) return readOnlyToast(); return ids.length ? labelPicker($('#anSel'), ids) : toast('先にクリップを選択してください'); }
     if (c === 'Meta+a') { e.preventDefault(); return selectAll(); }
     if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); return ids.length ? addToPlaylistMenu($('#anSel'), ids) : toast('先にクリップを選択してください'); }
@@ -1298,6 +1272,7 @@ S.views.analyze = (() => {
     },
     hide() { KFRPads.setUsable(false); if (A.player) { A.player.pause(); savePos(true); } },
     onKey, load,
+    showRestored: (id) => select(id),
     // クリップタブの「分析で開く」: 他の人のクリップなら、その人のタイムライン（見るだけ）で開く
     selectClip: (id) => { const c = get('clips', id); if (c) openAnalyze(c.gameId, c.start).then(() => { setWho(isMine(c) ? null : KFRMerge.timelineOwner(c)); select(id); renderList(); }); },
   };
@@ -1306,4 +1281,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

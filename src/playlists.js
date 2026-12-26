@@ -434,12 +434,13 @@ S.views.playlists = (() => {
     inp.addEventListener('blur', () => fin(true));
   }
   function removeClip(rowId, cid) {
-    const pl = curPl(); const before = { rows: plRows(pl), items: [...(pl.items || [])] };
+    const pl = curPl();
     if (L.now && L.now.cid === cid) { L.playing = false; L.player.pause(); L.now = null; }
     L.sel = null;
     editRows((rows) => { const r = rows.find((x) => x.id === rowId); r.items = r.items.filter((x) => x !== cid); });
+    const step = HISTORY.commit();
     const c = get('clips', cid);
-    toast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, '', 6000, ['元に戻す', () => { if (get('playlists', pl.id)) { savePlRows(pl.id, before.rows); toast('元に戻しました'); } }]);
+    toast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, '', 6000, ['元に戻す', () => runHistory(true, step)]);
   }
 
   async function exportPl(pl) {
@@ -505,7 +506,8 @@ S.views.playlists = (() => {
       if (rows0.length === 1 && !r.items.length) return toast('最後の行は消せません');
       if (L.now && L.now.rowId === rowId) { L.playing = false; L.player.pause(); L.now = null; }
       editRows((rows) => { const i = rows.findIndex((x) => x.id === rowId); rows.splice(i, 1); if (!rows.length) rows.push({ id: rid(), name: '1', color: '', items: [], showTitle: false }); });
-      toast(`行「${r.name}」を削除しました（クリップ ${r.items.length}本はプレイリストから外れます。クリップ自体は消えません）`, '', 7000, ['元に戻す', () => { if (get('playlists', pl.id)) { savePlRows(pl.id, rows0); toast('元に戻しました'); } }]);
+      const step = HISTORY.commit();
+      toast(`行「${r.name}」を削除しました（クリップ ${r.items.length}本はプレイリストから外れます。クリップ自体は消えません）`, '', 7000, ['元に戻す', () => runHistory(true, step)]);
     }
     if (act === 'prev') { if (L.now) step(-1); else playAll(); }
     if (act === 'next') { if (L.now) step(1); else playAll(); }
@@ -555,4 +557,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

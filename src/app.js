@@ -3,7 +3,7 @@
 
 function setTab(tab) {
   if (!S.views[tab]) return;
-  if (tab === 'analyze' && window.KFR_PHONE) tab = 'library'; // スマホでは分析を使わない（webapp/phone.js）
+  if (['analyze', 'live'].includes(tab) && window.KFR_PHONE) tab = 'library'; // スマホでは分析・ライブコーディングを使わない（webapp/phone.js）
   const prev = S.tab;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
@@ -24,14 +24,14 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
  * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
-// ライブコーディング（live）は Mac 版だけ（ウェブ版にはボタンも画面もないので、何も出ない）
+// ライブコーディング（live）: 選手は上のモードから、コーチ・管理者は分析の画面から。スマホでは出さない
 const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (k === 'analyze' && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
   setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
@@ -54,6 +54,7 @@ function renderAcctMenu() {
     ${window.KFR_WEB ? '' : '<button data-am="finder">チームのフォルダを Finder で開く</button>'}
     <button data-am="web">Google ドライブで共有設定を開く</button>
     <button data-am="change">チームのフォルダを変更…</button>
+    ${window.KFR_WEB ? KFR_INSTALL.button() : ''}
     ${window.KFR_WEB ? '<button data-am="signout">サインアウト</button>' : ''}`;
 }
 /**
@@ -130,6 +131,8 @@ function boot(data) {
 
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || e.isComposing) return;            // モーダル表示中・日本語変換中
+    // ⌘Z・⌘⇧Z（選択欄などにフォーカスが残っていても効く。文字を入れる欄の中では、文字の取り消し）
+    if (!isTextField(document.activeElement) && historyKey(e)) return;
     if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
     // Space・Tab でボタンを押したり移ったりしない決まりと、映像の操作を最優先にする決まりは core.js（一番先に動く）。
     // マウスで押した後にフォーカスが残っているだけなら、Return もショートカット
@@ -159,4 +162,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* kfr-build:2.10.0-web-20261227-011232 */

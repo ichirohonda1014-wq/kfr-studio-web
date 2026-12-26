@@ -269,4 +269,22 @@ html.phone .stwrap .st { padding: 12px 12px 30px; overflow: visible; }
 html.phone .auth { grid-template-columns: minmax(0, 1fr); padding-left: 14px; padding-right: 14px; }
 html.phone .auth-card { width: 100%; }
 
-/* kfr-build:2.9.0-web-20261226-122111 */
+/* ---------------------------------------------------------------- ライブコーディング（iPad・ブラウザ） */
+/* 記録中は、サインインの知らせで画面を隠さない（記録はこの端末に保存され、サインインは要らない） */
+body:has(#tab-live.on .lv-rec4) .webbar { display: none; }
+html.web .lv-ltl { touch-action: pan-y; }
+html.web .lv-page { -webkit-touch-callout: none; }
+html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, html.web .lv-ltl-lane { touch-action: manipulation; } /* 続けて押しても拡大しない */
+@media (pointer: coarse) {
+  html.web .lv-h { width: 20px; max-width: 45%; }
+  html.web .lv-ltl-row { height: 30px; }
+  html.web .lv-ltl-block { height: 25px; line-height: 23px; }
+  html.web .lv-chip { padding: 9px 14px; }
+}
+@media (max-width: 1000px) {
+  html.web .lv-score small { white-space: nowrap; }
+  html.web .lv-score > small { display: none; }
+  html.web .lv-codes .codegrid:not(.flat) { grid-auto-rows: minmax(66px, 92px); }
+}
+
+/* kfr-build:2.10.0-web-20261227-011232 */
