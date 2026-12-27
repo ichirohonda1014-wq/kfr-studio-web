@@ -231,7 +231,7 @@
         i.src = id; return true;
       });
     }
-    if (dropMissing) out.bundles = out.bundles.filter((b) => b.items.length);
+    if (dropMissing) out.bundles = out.bundles.filter((b) => b.items.length || b.doc); // プレーブック（doc）は、映像がなくても文章を見せる
     return { payload: out, missing: [...new Set(missing)], waiting: p.bundles.reduce((n, b) => n + b.items.filter((i) => !ids[i.src]).length, 0) };
   }
 
@@ -331,4 +331,4 @@
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.14.0-web-20261227-232701 */
+/* kfr-build:2.15.0-web-20261228-001552 */

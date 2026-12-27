@@ -9,6 +9,8 @@
  *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle }  … 題名は、元が見られなくなったときに出す
  *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist', id, title }]  … at 文字目からの文字 w に付けた映像
  *
+ *     コーチだけの行: coachOnly: true  … 選手サイトに出さない。見出しに付けると、中身も全部出さない
+ *
  *   - 階層は order と lv から毎回求める。親の番号は記録しない
  *   - 見出しの「中身」は、次に同じ段か上の段の見出しが来るまで
  *   - 知らない t の行も消さない（後の版で足した行を、前の版で開いたとき）
@@ -43,6 +45,30 @@
     const set = new Set(ids), out = new Set();
     list.forEach((b, i) => { if (set.has(b.id)) for (let k = i; k < endOf(list, i); k++) out.add(list[k].id); });
     return list.filter((b) => out.has(b.id)).map((b) => b.id);
+  }
+
+  // ------------------------------------------------------------------ コーチだけの行（選手サイトに出さない）
+  /** 選手に出さない行の ID（「コーチだけ」の行と、「コーチだけ」の見出しの中身） */
+  function hiddenIds(list) {
+    const out = new Set();
+    list.forEach((b, i) => { if (b.coachOnly && !out.has(b.id)) for (let k = i; k < endOf(list, i); k++) out.add(list[k].id); });
+    return out;
+  }
+  /** 選手に出す行。この版で読めない行は、「コーチだけ」かどうかに関係なく出さない */
+  const forPlayers = (list) => { const hid = hiddenIds(list); return list.filter((b) => !hid.has(b.id) && (isText(b) || isMedia(b))); };
+  /**
+   * 並べ替え・段の変更・行の追加や削除（before → after）で、うっかり選手に見えるようにならないよう、「コーチだけ」を付け足す行の ID
+   *   前から出していなかった行は、出さないまま。新しい行は、すぐ上の行に合わせる
+   */
+  function keepHidden(before, after) {
+    const was = new Set(before.map((b) => b.id)), hid = hiddenIds(before), now = hiddenIds(after), out = [];
+    let end = 0, up = false;
+    after.forEach((b, i) => {
+      up = was.has(b.id) ? hid.has(b.id) : up;
+      if (!up || now.has(b.id) || i < end) return;
+      out.push(b.id); end = endOf(after, i);
+    });
+    return out;
   }
 
   // ------------------------------------------------------------------ 段
@@ -315,10 +341,10 @@
   /** 見出しのすぐ下の本文の終わり（次の見出しの前）。ほかの画面から映像を入れる所 */
   function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
 
-  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, MAX_LV, MAX_INDENT, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, byOrder, blocksOf, endOf, withInside, shift, setLevel, toggleList, place, move, stepTarget,
+  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, byOrder, blocksOf, endOf, withInside, shift, setLevel, toggleList, place, move, stepTarget,
     visible, parentsOf, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.14.0-web-20261227-232701 */
+/* kfr-build:2.15.0-web-20261228-001552 */

@@ -4,19 +4,21 @@
  * 画面（src/siteadmin.js）と自動テスト（test/playersite.test.js）で同じものを使う。決まりは docs/データ仕様書.md 11.5
  *
  *   playerSite/main: { name, roster, fileId, gen, publishedAt, pubHash, pubWait } … サイトは1つだけ
- *   siteItems/<種類>:<ID>: { on, order }  … 見せるもの1つに1件（playlist:<ID>・game:<ID>）
+ *   siteItems/<種類>:<ID>: { on, order }  … 見せるもの1つに1件（book:<冊のID>・playlist:<ID>・game:<ID>）
  *
  * 公開用のファイル（app: 'kfr-site'）の中身を作る。入れるのは on のものだけ。
  *   - 「自分だけ」のプレイリスト・クリップは入れない（作った人が更新を押しても。だれが押しても同じ中身になるように）
  *   - 映像は、切り出したクリップと試合の軽い版だけ。元の試合映像は、準備ができていなくても使わない
+ *   - プレーブックの「コーチだけ」の行と、見られない映像の題名は入れない（画面で隠すのではなく、ファイルに入れない）
  *   - bundles[].items[].src の形は今の選手ページ（src/share.js）と同じ。番号への置き換え・壊れた映像の確認をそのまま使う
  */
 (function (root) {
   const node = typeof module === 'object' && module.exports;
   const SH = node ? require('./share.js') : root.KFRShare;
   const KM = node ? require('./marks.js') : root.KFRMarks;
+  const PB = node ? require('./pbcore.js') : root.KFRPlaybook;
   const PAGE = 'site';                                     // 視聴記録の page と、公開用のファイルの名前
-  const KINDS = ['playlist', 'game'];
+  const KINDS = ['book', 'playlist', 'game'];
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const isPrivate = (x) => !!x && x.visibility === 'private';
   const itemId = (kind, id) => `${kind}:${id}`;
@@ -42,7 +44,7 @@
 
   /** 見せる設定のもの（並び順）。obj がないもの（消えた・この人には見えない）は出さない */
   function shown(db, kind) {
-    const list = kind === 'game' ? db.games : db.playlists;
+    const list = kind === 'book' ? db.playbooks : kind === 'game' ? db.games : db.playlists;
     const by = new Map((list || []).map((x) => [x.id, x]));
     return (db.siteItems || []).filter((x) => x.on && parseId(x.id).kind === kind)
       .map((x) => ({ id: x.id, order: num(x.order), at: num(x.createdAt), obj: by.get(parseId(x.id).id) }))
@@ -56,29 +58,75 @@
     return ids.map((id, n) => ({ id, order: n })).filter((x) => was.get(x.id) !== x.order);
   }
 
+  // ------------------------------------------------------------ プレーブック
+  const UNDECIDED = /[（(]未定[）)]/g;
+  /** 選手に出す行が指している映像（行と、文字に付けたもの） */
+  const mediaIn = (rows) => rows.flatMap((b) => (PB.isMedia(b) ? [PB.mediaOf(b)] : PB.linksOf(b)));
+  const bookRows = (db, id) => PB.blocksOf(db.pbBlocks, id);
+  /**
+   * 冊を、選手に出す形にする → { doc, items, out }。itemOf(クリップID): 選手に出せるなら items の1件（なければ null）
+   *   doc:   [{ t: 'h', lv, text } | { t: 'p', text, li?, i? } | { t: 'v', k, title, m }]。文字の映像は links: [{ s, e, title, m }]、付いていた文字がないものは more
+   *   m:     items の key の並び（まだ準備中の映像は items にないので、画面で外す）。n: プレイリストの行の名前（2行以上のとき）
+   *   out:   出せない映像の数（消えた・「自分だけ」・映像がない）
+   */
+  function bookDoc(db, id, itemOf) {
+    const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0;
+    const add = (cid) => { const it = itemOf(cid); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
+    const ref = (m) => {
+      if (m.k === 'clip') { const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null; }
+      const pl = pls.get(m.id); if (!pl || isPrivate(pl)) { out++; return null; }
+      const got = rowsOf(pl).flatMap((r) => r.items.map((cid) => ({ key: add(cid), n: r.name }))).filter((x) => x.key);
+      if (!got.length) return null;
+      return { k: 'playlist', title: pl.name || '', m: got.map((x) => x.key), ...(new Set(got.map((x) => x.n)).size > 1 ? { n: got.map((x) => x.n) } : {}) };
+    };
+    const doc = [];
+    for (const b of PB.forPlayers(bookRows(db, id))) {
+      if (PB.isMedia(b)) { const r = ref(PB.mediaOf(b)); if (r) doc.push({ t: 'v', ...r }); continue; }
+      const text = b.text || '', at = PB.locate(text, PB.linksOf(b));
+      const links = at.on.map(({ l, s, e }) => { const r = ref(l); return r && { s, e, ...r }; }).filter(Boolean), more = at.lost.map(ref).filter(Boolean);
+      doc.push({ ...(PB.isHead(b) ? { t: 'h', lv: PB.lvOf(b) } : { t: 'p', ...(b.list ? { li: 1 } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
+    }
+    return { doc, items: [...items.values()], out };
+  }
+  /** コーチの画面に出す数: 選手に出す行・「コーチだけ」の行・「（未定）」の所 */
+  function bookInfo(db, id) {
+    const all = bookRows(db, id), rows = PB.forPlayers(all);
+    return { rows: rows.length, coach: PB.hiddenIds(all).size, undecided: rows.reduce((n, b) => n + ((b.text || '').match(UNDECIDED) || []).length, 0) };
+  }
+
   /**
    * 公開用のファイルの中身と、そこで使う映像の作り方。
+   * only: この冊だけを作る（「選手の見え方」。見せる設定でなくてもよい）→ { bundle, out }
    * media: { <src>: { type: 'cut'|'lite', id, gameId, rel, start, end, duration, title } }（src がまだなければ、これで作る）
    */
-  function build(db, { clipTitle = (c) => c.title || 'クリップ', track = null, now = Date.now() } = {}) {
+  function build(db, { clipTitle = (c) => c.title || 'クリップ', track = null, now = Date.now(), only = null } = {}) {
     const site = siteOf(db);
     const games = new Map((db.games || []).map((g) => [g.id, g]));
     const clips = new Map((db.clips || []).map((c) => [c.id, c]));
     const videoOf = (g) => SH.gameMediaRel(g, false);
     const media = {};
     const bundles = [];
+    const clipItem = (c, key, extra) => {
+      const src = SH.cutRel(c); const title = clipTitle(c); const marks = KM ? KM.forShare(c, true) : [];
+      media[src] = { type: 'cut', id: c.id, gameId: c.gameId, rel: videoOf(games.get(c.gameId)), start: num(c.start), end: num(c.end), title };
+      return { key, kind: 'clip', title, note: c.note || '', src, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), ...extra, ...(marks.length ? { marks } : {}) };
+    };
+    const usable = (c) => c && !isPrivate(c) && videoOf(games.get(c.gameId));
+    const outs = {};
+    for (const { id, obj: bk } of only ? [{ id: itemId('book', only.id), obj: only }] : shown(db, 'book')) {
+      const { doc, items, out } = bookDoc(db, bk.id, (cid) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${cid}`) : null; });
+      outs[id] = out;
+      if (doc.length) bundles.push({ id, kind: 'book', title: bk.name || '', items, doc });
+    }
+    if (only) return { bundle: bundles[0] || null, out: outs[itemId('book', only.id)] };
     for (const { id, obj: pl } of shown(db, 'playlist')) {
       if (isPrivate(pl)) continue;
       const rows = []; const items = [];
       for (const r of rowsOf(pl)) {
-        const got = r.items.map((cid) => clips.get(cid)).filter((c) => c && !isPrivate(c) && videoOf(games.get(c.gameId)));
+        const got = r.items.map((cid) => clips.get(cid)).filter(usable);
         if (!got.length) continue;
         rows.push({ name: r.name });
-        for (const c of got) {
-          const src = SH.cutRel(c); const title = clipTitle(c); const marks = KM ? KM.forShare(c, true) : [];
-          media[src] = { type: 'cut', id: c.id, gameId: c.gameId, rel: videoOf(games.get(c.gameId)), start: num(c.start), end: num(c.end), title };
-          items.push({ key: `${id}:${c.id}`, kind: 'clip', title, note: c.note || '', src, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), r: rows.length - 1, ...(marks.length ? { marks } : {}) });
-        }
+        for (const c of got) items.push(clipItem(c, `${id}:${c.id}`, { r: rows.length - 1 }));
       }
       if (items.length) bundles.push({ id, kind: 'playlist', title: pl.name || '', rows, items });
     }
@@ -91,25 +139,26 @@
     }
     const roster = SH.cleanRoster(site.roster);
     const tr = track && track.form && roster.length ? { u: track.form, f: track.f, p: PAGE } : null;
-    return { payload: { app: 'kfr-site', v: 1, name: site.name || '', updatedAt: now, bundles, ...(tr ? { roster, track: tr } : {}) }, media };
+    return { payload: { app: 'kfr-site', v: 1, name: site.name || '', updatedAt: now, bundles, ...(tr ? { roster, track: tr } : {}) }, media, outs };
   }
 
-  /** 見せるプレイリストの中の、自分の「自分だけ」のもの（db には自分のものしか入っていない）。only: 調べるプレイリスト（なければ見せる設定のもの全部） */
-  function privates(db, only) {
-    const clips = new Map((db.clips || []).map((c) => [c.id, c]));
-    const pls = only || shown(db, 'playlist').map((x) => x.obj);
-    return { playlists: pls.filter(isPrivate), clips: [...new Set(pls.flatMap((p) => p.items || []))].map((id) => clips.get(id)).filter(isPrivate) };
+  /** 見せるプレイリスト・プレーブックの中の、自分の「自分だけ」のもの（db には自分のものしか入っていない）。only・books: 調べるもの（なければ見せる設定のもの全部） */
+  function privates(db, only, books) {
+    const clips = new Map((db.clips || []).map((c) => [c.id, c])), by = new Map((db.playlists || []).map((p) => [p.id, p]));
+    const refs = (books || (only ? [] : shown(db, 'book').map((x) => x.obj))).flatMap((b) => mediaIn(PB.forPlayers(bookRows(db, b.id))));
+    const pls = [...new Set([...(only || (books ? [] : shown(db, 'playlist').map((x) => x.obj))), ...refs.filter((m) => m.k === 'playlist').map((m) => by.get(m.id)).filter(Boolean)])];
+    return { playlists: pls.filter(isPrivate), clips: [...new Set([...pls.flatMap((p) => p.items || []), ...refs.filter((m) => m.k === 'clip').map((m) => m.id)])].map((id) => clips.get(id)).filter(isPrivate) };
   }
 
-  /** 視聴状況の表: 名前 × プレイリスト。記録の page は 'site'、bundle は playlist:<ID>、clip は playlist:<ID>:<クリップID> */
+  /** 視聴状況の表: 名前 × プレーブック・プレイリスト。記録の page は 'site'、bundle は playlist:<ID> など、clip は playlist:<ID>:<クリップID> など。映像のないプレーブックは、開いたら「見た」 */
   function table(records, payload, roster) {
-    const cols = payload.bundles.filter((b) => b.kind === 'playlist').map((b) => ({ id: b.id, title: b.title, items: b.items,
-      rows: SH.viewStats(records, { pageId: PAGE, bundleId: b.id, clipKeys: b.items.map((x) => x.key), roster }).rows }));
+    const cols = payload.bundles.filter((b) => b.kind === 'playlist' || b.kind === 'book').map((b) => ({ id: b.id, kind: b.kind, title: b.title, items: b.items,
+      rows: SH.viewStats(records, { pageId: PAGE, bundleId: b.id, clipKeys: b.items.map((x) => x.key), roster }).rows.map((r) => (b.items.length ? r : { ...r, done: r.opens > 0 })) }));
     return { cols, names: SH.cleanRoster(roster).map((name, i) => ({ name, cells: cols.map((c) => c.rows[i]), done: cols.every((c) => c.rows[i].done) })) };
   }
 
-  const KFRSite = { PAGE, KINDS, itemId, parseId, siteOf, fileRel, rowsOf, shown, reorder, build, privates, table };
+  const KFRSite = { PAGE, KINDS, itemId, parseId, siteOf, fileRel, rowsOf, shown, reorder, build, bookInfo, privates, table };
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.14.0-web-20261227-232701 */
+/* kfr-build:2.15.0-web-20261228-001552 */

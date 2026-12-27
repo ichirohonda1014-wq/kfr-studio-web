@@ -1229,6 +1229,27 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-vid .pctl button:disabled { opacity: .4; }
 .pb-vnote { margin: 6px 0 0; white-space: pre-wrap; }
 .pb-vnote:empty { display: none; }
+/* コーチだけの行（選手サイトに出さない）: 左の線と、付けた行の札 */
+.pb-row.pb-co { box-shadow: inset 3px 0 0 var(--gold); }
+.pb-row.pb-co .pb-t { color: var(--muted); }
+.pb-row.pb-co1 { padding-right: 84px; }
+.pb-row.pb-co1::after { content: 'コーチだけ'; position: absolute; right: 6px; top: 4px; padding: 0 7px; border: 1px solid var(--gold); border-radius: 99px; color: var(--goldt); font-size: 11px; line-height: 17px; font-weight: 600; background: var(--panel); pointer-events: none; }
+.pb-ti small { flex: none; color: var(--goldt); font-size: 10.5px; font-weight: 600; }
+/* 選手の見え方（webapp/p.css の見た目に合わせる） */
+.pbv { max-height: 56vh; overflow-y: auto; margin: 8px 0; padding: 14px; border-radius: 12px; background: #0E1320; color: #EEF1F7; font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.pbv-n { color: #A9B2C7; font-size: 13px; font-weight: 700; }
+.pbv-h { font-weight: 700; margin-top: 10px; }
+.pbv-h1 { font-size: 20px; border-bottom: 1px solid #222A3D; }
+.pbv-h2 { font-size: 17px; }
+.pbv-h4 { color: #C9D0DE; }
+.pbv-p { color: #DDE3EE; white-space: pre-wrap; }
+.pbv-li { position: relative; padding-left: 16px; }
+.pbv-li::before { content: '•'; position: absolute; left: 3px; color: #8C96AD; }
+.pbv-i1 { margin-left: 18px; } .pbv-i2 { margin-left: 36px; }
+.pbv u { color: #8FB4FF; text-underline-offset: 3px; }
+.pbv mark { background: #FFE45C; color: #1B1B1B; border-radius: 3px; }
+.pbv-v { margin: 5px 0; padding: 7px 11px; border: 1px solid #222A3D; border-radius: 10px; background: #161D2E; font-size: 14px; }
+.pbv-v small { display: block; color: #8C96AD; }
 .pb-pk { display: flex; gap: 8px; margin: 8px 0; }
 .pb-pk .seg { flex: none; }
 .pb-pk input { flex: 1; min-width: 0; }
@@ -1254,4 +1275,4 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-pr.pb-i1 > span { padding-left: 80px; }
 .pb-pr.pb-i2 > span { padding-left: 96px; }
 
-/* kfr-build:2.14.0-web-20261227-232701 */
+/* kfr-build:2.15.0-web-20261228-001552 */
