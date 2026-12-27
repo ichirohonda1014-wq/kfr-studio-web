@@ -291,4 +291,13 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web .lv-codes .codegrid:not(.flat) { grid-auto-rows: minmax(66px, 92px); }
 }
 
-/* kfr-build:2.12.0-web-20261227-213625 */
+/* プレーブック（iPad）: 指で押しやすく。書いている文字は 16px 以上にする（Safari が画面を拡大しないように） */
+@media (pointer: coarse) {
+  html.web .pb-fold { width: 32px; height: 28px; }
+  html.web .pb-grip { width: 30px; padding: 6px 0; opacity: .8; }
+  html.web .pb-row:not(.pb-h1):not(.pb-h2) { font-size: 16px; }
+  html.web .pb-row { padding-top: 3px; padding-bottom: 3px; }
+}
+@media (max-width: 1000px) { html.web .pb-toc { width: 200px; } }
+
+/* kfr-build:2.13.0-web-20261227-222143 */

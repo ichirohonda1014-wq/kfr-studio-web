@@ -1,7 +1,7 @@
 'use strict';
 /*
- * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリストで共通（画面とテストで共有）。
- * - core.js の put / del が、クリップとプレイリストの「変える前・変えた後」をここに渡す。
+ * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリスト・プレーブックで共通（画面とテストで共有）。
+ * - core.js の put / del が、クリップ・プレイリスト・プレーブックの「変える前・変えた後」をここに渡す。
  *   1回の操作（同じ瞬間の変更）は、まとめて1回で戻る。
  * - 戻すのは、その操作で変わった項目だけ。その後に別の人（や自分の別の操作）が同じ項目を変えていたら、上書きしない。
  * - 覚えているのはアプリを開いている間だけ（自分の操作だけ）。
@@ -9,7 +9,8 @@
 (function (root) {
   const IGNORE = new Set(['id', 'updatedAt', 'updatedBy', 'createdAt', 'createdBy']);
   const LINKED = { playlists: ['rows', 'items'] }; // 一緒に戻す項目（片方だけ戻すと食い違う）
-  const MERGE_MS = 10000; // 続けて書いたキャプションは、この間なら1回で戻す
+  const TYPED = new Set(['note', 'text']); // 続けて書く項目（キャプション・プレーブックの行の文字）
+  const MERGE_MS = 10000; // 続けて書いた文字は、この間なら1回で戻す
 
   const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
   const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
@@ -19,9 +20,10 @@
 
   /**
    * get(coll, id) 今の記録 / put(coll, obj) / del(coll, ids)
+   * batch(fn) fn の中の put / del をまとめて1回で書く（件数の多い操作のため）
    * canRestore(coll, obj) 消したものを戻してよいか（クリップは、試合が残っているときだけ）
    */
-  function createHistory({ get, put, del, canRestore = () => true, now = () => Date.now(), later = (fn) => queueMicrotask(fn), limit = 100 }) {
+  function createHistory({ get, put, del, canRestore = () => true, batch = (fn) => fn(), now = () => Date.now(), later = (fn) => queueMicrotask(fn), limit = 100 }) {
     const undo = [], redo = [];
     let pending = [];
     let applying = false;
@@ -36,8 +38,11 @@
       pending.push({ coll, id, before: clone(before), after: clone(after) });
     }
 
-    const onlyNote = (s) => s.changes.length === 1 && s.changes[0].before && s.changes[0].after
-      && changedFields(s.changes[0].before, s.changes[0].after).join() === 'note';
+    const onlyTyped = (s) => { // 続けて書いただけの1回なら、その項目の名前
+      const c = s.changes[0];
+      const f = s.changes.length === 1 && c.before && c.after ? changedFields(c.before, c.after).join() : '';
+      return TYPED.has(f) ? f : '';
+    };
 
     /** ためた変更を1回分にする。できた（か、まとめた先の）1回分を返す */
     function commit() {
@@ -46,7 +51,7 @@
       pending = [];
       redo.length = 0;
       const last = undo[undo.length - 1];
-      if (last && step.at - last.at < MERGE_MS && onlyNote(step) && onlyNote(last) && last.changes[0].id === step.changes[0].id) {
+      if (last && step.at - last.at < MERGE_MS && onlyTyped(step) && onlyTyped(step) === onlyTyped(last) && last.changes[0].id === step.changes[0].id) {
         last.changes[0].after = step.changes[0].after; last.at = step.at;
         return last;
       }
@@ -87,7 +92,7 @@
       // クリップを先に（戻すクリップがある状態で、プレイリストを戻す）
       const list = [...step.changes].sort((a, b) => (a.coll === 'clips' ? 0 : 1) - (b.coll === 'clips' ? 0 : 1));
       applying = true;
-      try { return { step, done: list.filter((c) => move(c, from, to)) }; } finally { applying = false; }
+      try { return { step, done: batch(() => list.filter((c) => move(c, from, to))) }; } finally { applying = false; }
     }
 
     /** 戻す（back）/ やり直す。step を指定すると、その1回分だけ（知らせの「元に戻す」ボタン用） */
@@ -116,6 +121,15 @@
 
   /** 知らせの文（例: クリップ3本の削除） */
   function describe(step) {
+    const book = step.changes.find((c) => c.coll === 'playbooks');
+    if (book) return `プレーブックの冊の${!book.before ? '作成' : !book.after ? '削除' : '変更'}`;
+    const rows = step.changes.filter((c) => c.coll === 'pbBlocks');
+    if (rows.length) {
+      const made = rows.filter((c) => !c.before).length, gone = rows.filter((c) => !c.after).length;
+      const only = (f) => rows.every((c) => c.before && c.after && changedFields(c.before, c.after).join() === f);
+      return made && gone ? '行の入れ替え' : made ? `行の追加${made > 1 ? `（${made}行）` : ''}` : gone ? `行の削除${gone > 1 ? `（${gone}行）` : ''}`
+        : only('text') ? '文字の変更' : only('order') ? '並べ替え' : '行の変更';
+    }
     const clips = step.changes.filter((c) => c.coll === 'clips');
     const main = clips.length ? clips : step.changes;
     const isClip = main[0].coll === 'clips';
@@ -129,4 +143,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.12.0-web-20261227-213625 */
+/* kfr-build:2.13.0-web-20261227-222143 */

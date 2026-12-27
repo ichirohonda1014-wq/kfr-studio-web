@@ -351,10 +351,10 @@ function webChrome() {
  * ブラウザによっては ⌘1〜⌘6 をタブの切り替えに使うので、⌥1〜⌥6 でも同じ
  */
 function webKeys() {
-  const tabs = ['library', 'analyze', 'clips', 'playlists', 'settings', 'live'];
+  const tabs = ['library', 'analyze', 'clips', 'playlists', 'settings', 'live', 'playbook'];
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || !window.S_READY) return;
-    const cmd = e.metaKey || e.ctrlKey, d = /^Digit([1-6])$/.exec(e.code);
+    const cmd = e.metaKey || e.ctrlKey, d = /^Digit([1-7])$/.exec(e.code);
     if (cmd && !e.altKey && !e.shiftKey && e.code === 'KeyO') { e.preventDefault(); return KFR_WEB.emit('menu', 'import'); }
     if (d && !e.shiftKey && (cmd !== e.altKey) && !typing()) { e.preventDefault(); return KFR_WEB.emit('menu', 'tab:' + tabs[d[1] - 1]); }
   });
@@ -412,4 +412,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.12.0-web-20261227-213625 */
+/* kfr-build:2.13.0-web-20261227-222143 */

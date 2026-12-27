@@ -4,6 +4,7 @@
 function setTab(tab) {
   if (!S.views[tab]) return;
   if (['analyze', 'live'].includes(tab) && window.KFR_PHONE) tab = 'library'; // スマホでは分析・ライブコーディングを使わない（webapp/phone.js）
+  if (tab === 'playbook' && (window.KFR_PHONE || S.role === 'player')) tab = 'library'; // プレーブックを書くのは、コーチ・管理者の Mac と iPad だけ
   const prev = S.tab;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
@@ -22,16 +23,16 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  * 権限ごとの「モード」の並び（利用者の指定）
  * - 選手: 試合映像・プレイリストを主に。クリップは「ついで」に見たい人向けに、右の端に小さく。分析のボタンは出さない
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
- * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
+ * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js。スマホでは出さない）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
 // ライブコーディング（live）: 選手は上のモードから、コーチ・管理者は分析の画面から。スマホでは出さない
-const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'share'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live', 'playbook'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
   setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
@@ -162,4 +163,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.12.0-web-20261227-213625 */
+/* kfr-build:2.13.0-web-20261227-222143 */

@@ -275,6 +275,9 @@ function teamWrite(ops) {
   });
   sendPatches(patches);
 }
+/** アプリを閉じる途中か。途中の変更は、書き終わるまで待つ送り方にする（Mac 版だけ） */
+let LEAVING = false;
+window.addEventListener('beforeunload', () => { LEAVING = true; setTimeout(() => { LEAVING = false; }, 0); }, true);
 /** 時刻の決まった変更 [{ k, f, t }] を、自分の記録に書く（権限を変えるときの写しは、元の時刻のまま書く。src/members.js） */
 function sendPatches(patches) {
   const mine = TEAM.files[TEAM.mine];
@@ -284,6 +287,7 @@ function sendPatches(patches) {
       for (const [f, v] of Object.entries(p.f)) if (v !== undefined) r[f] = [JSON.parse(JSON.stringify(v)), p.t];
     }
   }
+  if (LEAVING && api.teamWriteLast) { api.teamWriteLast(patches); return; }
   api.teamWrite(patches).catch((e) => toast('チームのフォルダに保存できませんでした: ' + e.message, 'err', 6000));
 }
 
@@ -300,7 +304,7 @@ function newestTs(k, flds) {
 
 function permissionDenied(coll) {
   if (COACH_ONLY.has(coll) && !isCoach()) {
-    toast(coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
+    toast(['playbooks', 'pbBlocks'].includes(coll) ? 'プレーブックを書けるのはコーチ・管理者だけです' : coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
       : ['sharePages', 'shares', 'playerSite', 'siteItems'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
     return true;
   }
@@ -310,6 +314,24 @@ function permissionDenied(coll) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 変更を記録に書き、画面に知らせる。together の中では、まとめて1回にする */
+let BATCH = null;
+function written(ops, coll) {
+  if (BATCH) { BATCH.ops.push(...ops); if (coll) BATCH.colls.add(coll); return; }
+  teamWrite(ops);
+  if (coll) changed(coll);
+}
+/** fn の中の put / del を、まとめて1回で書いて1回だけ画面に知らせる（500行の貼り付けを元に戻すときなど、件数が多い操作のため） */
+function together(fn) {
+  if (BATCH) return fn();
+  const b = BATCH = { ops: [], colls: new Set() };
+  try { return fn(); } finally {
+    BATCH = null;
+    teamWrite(b.ops);
+    for (const c of b.colls) changed(c);
+  }
+}
 
 /** 追加/更新。画面はすぐ更新し、記録には変わった項目だけ書く（他の人の同時編集を消さないように） */
 function put(coll, items, { silent = false, history = true } = {}) {
@@ -337,18 +359,18 @@ function put(coll, items, { silent = false, history = true } = {}) {
     out.push(merged);
     if (Object.keys(patch).length) ops.push({ coll, id: it.id, data: patch });
   }
-  teamWrite(ops);
-  if (!silent) changed(coll);
+  written(ops, silent ? '' : coll);
   return out;
 }
 
-// ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト共通。src/history.js）
-const HISTORY_TABS = ['analyze', 'clips', 'playlists']; // ここでした操作だけを覚える
-const undoable = (coll) => (coll === 'clips' || coll === 'playlists') && HISTORY_TABS.includes(S.tab);
+// ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト・プレーブック共通。src/history.js）
+const HISTORY_TABS = ['analyze', 'clips', 'playlists', 'playbook']; // ここでした操作だけを覚える
+const undoable = (coll) => (['playbooks', 'pbBlocks'].includes(coll) ? S.tab === 'playbook' : (coll === 'clips' || coll === 'playlists') && HISTORY_TABS.includes(S.tab));
 const HISTORY = KFRHistory.createHistory({
   get: (coll, id) => get(coll, id),
   put: (coll, it) => put(coll, it),
   del: (coll, ids) => del(coll, ids),
+  batch: together,
   canRestore: (coll, it) => coll !== 'clips' || !!game(it.gameId), // 試合が消えたクリップは戻さない
 });
 
@@ -425,8 +447,7 @@ function del(coll, ids) {
     }
   }
   if (coll === 'labelGroups') for (const l of S.db.labels) if (set.has(l.groupId)) { l.groupId = ''; upd('labels', l.id, { groupId: '' }); }
-  teamWrite(ops);
-  changed(coll);
+  written(ops, coll);
 }
 
 /** チームのデータを読み込み、他の人の変更（Google ドライブの同期で届く）を受け取る */
@@ -1097,7 +1118,7 @@ document.addEventListener('click', async (e) => {
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
-  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの' };
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
@@ -1108,7 +1129,7 @@ function auditItemName(k) {
   const i = k.indexOf('/'); const coll = k.slice(0, i), id = k.slice(i + 1);
   const it = S.db[coll] && get(coll, id);
   if (coll === 'members') return userName(id) || id;
-  if (it) return coll === 'clips' ? clipTitle(it) : it.title || it.name || id;
+  if (it) return coll === 'clips' ? clipTitle(it) : it.title || it.name || it.text || id;
   for (const d of Object.values(TEAM.files)) { const f = d && d.rec && d.rec[k]; if (f && (f.title || f.name)) return (f.title || f.name)[0] || id; }
   return `${id}（今はありません）`;
 }
@@ -1195,4 +1216,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.12.0-web-20261227-213625 */
+/* kfr-build:2.13.0-web-20261227-222143 */

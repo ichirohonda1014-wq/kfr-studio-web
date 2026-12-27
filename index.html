@@ -13,10 +13,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="src/styles.css?v=2.12.0-web-20261227-213625">
-<link rel="stylesheet" href="src/live.css?v=2.12.0-web-20261227-213625">
-<link rel="stylesheet" href="webapp/web.css?v=2.12.0-web-20261227-213625">
-<script>window.KFR_WEB_VERSION = '2.12.0-web-20261227-213625';</script>
+<link rel="stylesheet" href="src/styles.css?v=2.13.0-web-20261227-222143">
+<link rel="stylesheet" href="src/live.css?v=2.13.0-web-20261227-222143">
+<link rel="stylesheet" href="webapp/web.css?v=2.13.0-web-20261227-222143">
+<script>window.KFR_WEB_VERSION = '2.13.0-web-20261227-222143';</script>
 <script>window.KFR_DEFAULTS = { clientId: '553899493221-0m6pqoehckfbegvomcm8erjlnq1ampfi.apps.googleusercontent.com', folderId: '1cPQFnv9Kc_osWTxxtVFdWqf2rqQgGlzy' }; /* 公開用の組み立てで、チームの設定に置きかえる（scripts/web-team.txt） */</script>
 </head>
 <body>
@@ -27,6 +27,7 @@
     <button data-tab="analyze">分析</button>
     <button data-tab="clips">クリップ</button>
     <button data-tab="playlists">プレイリスト</button>
+    <button data-tab="playbook">プレーブック</button>
     <button data-tab="share">選手に送る</button>
     <button data-tab="live">ライブコーディング</button>
   </nav>
@@ -43,6 +44,7 @@
   <section class="tab" id="tab-analyze"></section>
   <section class="tab" id="tab-clips"></section>
   <section class="tab" id="tab-playlists"></section>
+  <section class="tab" id="tab-playbook"></section>
   <section class="tab" id="tab-share"></section>
   <section class="tab" id="tab-live"></section>
   <section class="tab" id="tab-settings"></section>
@@ -53,46 +55,48 @@
 <div id="toasts"></div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="webapp/record.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/writer.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/convert.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/records.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/livestore.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/teammake.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/upload.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/host.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/merge.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/trimplan.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/gamesearch.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/marks.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/share.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/playersite.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/codetable.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/labelclip.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/padcore.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/history.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/core.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/defaults.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/player.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/gamesettings.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/library.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/pads.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/analyze.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/markeditor.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/clipstats.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/clips.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/playlists.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/siteadmin.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/sharepages.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/livecore.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/live.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/update.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/members.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/settings.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/install.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/start.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/phone.js?v=2.12.0-web-20261227-213625"></script>
-<script src="webapp/touch.js?v=2.12.0-web-20261227-213625"></script>
-<script src="src/app.js?v=2.12.0-web-20261227-213625"></script>
+<script src="webapp/record.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/writer.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/convert.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/records.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/livestore.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/teammake.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/upload.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/host.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/merge.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/trimplan.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/gamesearch.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/marks.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/share.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/playersite.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/codetable.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/labelclip.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/padcore.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/pbcore.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/history.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/core.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/defaults.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/player.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/gamesettings.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/library.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/pads.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/analyze.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/markeditor.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/clipstats.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/clips.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/playlists.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/playbook.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/siteadmin.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/sharepages.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/livecore.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/live.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/update.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/members.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/settings.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/install.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/start.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/phone.js?v=2.13.0-web-20261227-222143"></script>
+<script src="webapp/touch.js?v=2.13.0-web-20261227-222143"></script>
+<script src="src/app.js?v=2.13.0-web-20261227-222143"></script>
 </body>
 </html>
