@@ -1205,6 +1205,40 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-row.pb-li .pb-in { left: 16px; width: calc(100% - 16px); }
 .pb-row.pb-li .pb-cell::before { content: '•'; position: absolute; left: 3px; color: var(--muted); }
 .pb-row.pb-other .pb-t { color: var(--muted); font-size: 12px; user-select: none; -webkit-user-select: none; }
+.pb-row { flex-wrap: wrap; }
+/* 文字に付けた映像。入力欄を重ねるので、文字の幅が変わる飾りは付けない */
+.pb-link { color: var(--link); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: pointer; }
+.pb-row.pb-media .pb-cell { cursor: pointer; }
+.pb-row.pb-media .pb-t { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); white-space: nowrap; user-select: none; -webkit-user-select: none; font-size: 13px; }
+.pb-media .pb-t:hover { background: var(--hover); }
+.pb-media b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pb-media small { flex: 1 1 0; min-width: 40px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.pb-media em { font-style: normal; color: var(--gold); }
+.pb-play { flex: none; font-style: normal; font-size: 11px; color: var(--link); }
+.pb-play.pb-gone { color: var(--muted); }
+.pb-more { flex: 1 0 100%; padding-left: 22px; }
+.pb-more:empty { display: none; }
+.pb-lost { margin: 2px 6px 2px 0; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); color: var(--link); font-size: 12px; font-weight: 600; cursor: pointer; }
+.pb-vid { flex: 1 1 100%; min-width: 0; margin: 4px max(0px, calc(100% - 742px)) 10px 22px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; font-weight: 400; color: var(--text); }
+.pb-vh { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pb-vh b, .pb-vh span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-vh .btn { flex: none; }
+.pb-vid .vwrap { flex: none; aspect-ratio: 16/9; min-height: 0; max-height: 56vh; width: 100%; box-shadow: none; }
+.pb-vid .plseek { margin: 10px 8px; touch-action: none; }
+.pb-vid .pctl { align-items: center; }
+.pb-vid .pctl button:disabled { opacity: .4; }
+.pb-vnote { margin: 6px 0 0; white-space: pre-wrap; }
+.pb-vnote:empty { display: none; }
+.pb-pk { display: flex; gap: 8px; margin: 8px 0; }
+.pb-pk .seg { flex: none; }
+.pb-pk input { flex: 1; min-width: 0; }
+.pb-pl { height: 44vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.pb-pi { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.pb-pi:hover { background: var(--hover); }
+.pb-pi.on { background: var(--selbg); }
+.pb-pi i { flex: none; width: 18px; height: 18px; line-height: 17px; border: 1px solid var(--line); border-radius: 5px; text-align: center; font-style: normal; font-size: 12px; }
+.pb-pi b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-pi small { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .pb-start { display: block; width: 100%; max-width: 920px; min-height: 40vh; border: 0; background: none; cursor: text; }
 .pb-start.pb-first { min-height: 80px; margin: 8px 0 0 22px; width: calc(100% - 22px); border: 2px dashed var(--line); border-radius: 10px; color: var(--muted); }
 .pb-paste { max-height: 56vh; overflow-y: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
@@ -1220,4 +1254,4 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-pr.pb-i1 > span { padding-left: 80px; }
 .pb-pr.pb-i2 > span { padding-left: 96px; }
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

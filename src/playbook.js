@@ -6,6 +6,8 @@
  * 文書は1行ずつの箱（.pb-row）。書いている行だけに、文字の上へ透明な入力欄（textarea）を重ねる:
  *   - 行の高さと「（未定）」の黄色は、下の文字（.pb-t）が作る。入力欄を開いても行の大きさは変わらない
  *   - 書いている行の入力欄は、ほかの人の変更が届いても作り直さない（日本語の変換とカーソルを守る）
+ *
+ * 映像（クリップ・プレイリスト）は、1行として置くか、行の中の文字に付ける。押すとその行の下に開く（.pb-vid。1つだけ）
  */
 (() => {
   const PB = window.KFRPlaybook;
@@ -18,6 +20,8 @@
     anchor: '',        // まとめて選ぶときの始まり
     picking: false,    // 「選ぶ」を押している間（指では ⇧ を押せないため）
     ta: null, base: '', keep: null, composing: false, timer: 0, // 書いている入力欄・最後に保存した文字・その行の写し
+    links: [], linkText: '', // 書いている行の文字に付けた映像と、それが合っている文字
+    vid: null,         // 開いている映像 { row, m, q: クリップの並び, i }
     drag: null, justDragged: false, rows: new Map(),
   };
   let el, doc, toc;
@@ -58,10 +62,11 @@
   function flush() {
     clearTimeout(V.timer); V.timer = 0;
     if (!V.ta || V.composing || V.ta.value === V.base) return;
-    const id = V.now, text = V.ta.value;
-    V.base = text;
-    if (block(id)) put('pbBlocks', { id, text });
-    else put('pbBlocks', { ...V.keep, text }); // 書いている間にほかの人が行を消した: 書いた文字を残す
+    const id = V.now, text = V.ta.value, links = liveLinks();
+    V.base = V.linkText = text; V.links = links;
+    const more = links.length || PB.linksOf(block(id) || V.keep).length ? { links } : {};
+    if (block(id)) put('pbBlocks', { id, text, ...more });
+    else put('pbBlocks', { ...V.keep, text, ...more }); // 書いている間にほかの人が行を消した: 書いた文字を残す
     V.keep = { ...block(id) };
     HISTORY.commit();
   }
@@ -74,7 +79,7 @@
     if (b && V.ta) { // 戻した文字を入力欄にも出す
       const at = V.ta.selectionStart;
       if (V.ta.value !== (b.text || '')) {
-        V.ta.value = V.base = b.text || ''; paint(V.now, V.base);
+        V.ta.value = V.base = b.text || ''; syncLinks(b); paint(V.now, V.base);
         V.ta.setSelectionRange(Math.min(at, V.base.length), Math.min(at, V.base.length));
       }
     } else if (!b) { // 足した行が消えた: その前の行で続ける
@@ -86,7 +91,12 @@
   // ------------------------------------------------------------------ 描く
   const vis = () => PB.visible(blocks(), look.depth, look.folded);
   const shown = () => vis().map((v) => v.b);
-  const inkOf = (text) => esc(text).replace(/[（(]未定[）)]/g, '<mark>$&</mark>') || '<br>';
+  const mark = (text) => esc(text).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
+  const inkOf = (text, links = []) => (links.length ? PB.pieces(text, links).map((x) => (x.l ? `<span class="pb-link" data-u="${esc(x.l.u)}">${mark(x.text)}</span>` : mark(x.text))).join('') : mark(text)) || '<br>';
+  /** 書いている行の links を、打った文字に合わせたもの */
+  const liveLinks = () => PB.moveLinks(V.links, V.linkText, V.ta.value);
+  const syncLinks = (b) => { V.links = PB.linksOf(b); V.linkText = b.text || ''; };
+  const linksNow = (b) => (V.ta && V.now === b.id ? liveLinks() : PB.linksOf(b));
 
   function build() {
     el = $('#tab-playbook');
@@ -105,6 +115,7 @@
           <button class="btn sm sec" data-pb="list">・ 箇条書き</button>
           <button class="btn sm sec" data-pb="up" title="${esc(comboLabel('Shift+Tab'))}">← 上げる</button><button class="btn sm sec" data-pb="down" title="Tab">下げる →</button>
           <button class="btn sm sec" data-pb="back" aria-label="上へ動かす" title="上へ動かす">↑</button><button class="btn sm sec" data-pb="fwd" aria-label="下へ動かす" title="下へ動かす">↓</button>
+          <button class="btn sm sec" data-pb="video" title="クリップ・プレイリストを入れる（文字を選んで押すと、その文字に付きます）">＋ 映像</button>
           <button class="btn sm sec" data-pb="pick"></button>
           <button class="btn sm danger" data-pb="del">消す</button>
           <span class="muted small" id="pbSel"></span>
@@ -129,18 +140,18 @@
     }
     for (const q of ['.pb-bar', '#pbTools', '.pb-body']) $(q, el).classList.toggle('hidden', !V.book);
     $('#pbEmpty').classList.toggle('hidden', !!V.book);
-    if (!V.book) { doc.innerHTML = ''; V.rows.clear(); return; }
+    if (!V.book) { closeVideo(); doc.innerHTML = ''; V.rows.clear(); return; }
     $('#pbBook').innerHTML = bs.map((b) => `<option value="${esc(b.id)}"${b.id === V.book ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('');
     $$('#pbDepth button').forEach((b) => b.classList.toggle('on', +b.dataset.depth === look.depth));
     renderDoc(); renderToc(); renderTools();
   }
 
   function rowClass({ b, under }) {
-    const kind = PB.isHead(b) ? `pb-h pb-h${PB.lvOf(b)}` : `pb-p pb-u${under}${PB.isBody(b) ? ` pb-i${PB.indentOf(b)}${b.list ? ' pb-li' : ''}` : ' pb-other'}`;
+    const kind = PB.isHead(b) ? `pb-h pb-h${PB.lvOf(b)}` : `pb-p pb-u${under}${PB.isBody(b) ? ` pb-i${PB.indentOf(b)}${b.list ? ' pb-li' : ''}` : PB.isMedia(b) ? ' pb-media' : ' pb-other'}`;
     return `pb-row ${kind}${V.sel.has(b.id) ? ' pb-sel' : b.id === V.now ? ' pb-now' : ''}`;
   }
   function newRow(id) {
-    const r = { el: document.createElement('div'), cls: '', text: undefined, fold: null };
+    const r = { el: document.createElement('div'), cls: '', html: undefined, lost: '', fold: null };
     r.el.dataset.id = id;
     r.el.innerHTML = '<button class="pb-fold" data-pb="fold"></button><div class="pb-cell"><div class="pb-t"></div></div>';
     r.t = r.el.querySelector('.pb-t'); r.f = r.el.firstChild;
@@ -153,20 +164,27 @@
       if (V.ta.value !== V.base) return flush();
       close();
     }
-    const list = vis(), mark = holdPlace(), ids = new Set(list.map((v) => v.b.id));
+    const now = V.ta && block(V.now);
+    if (now && V.ta.value === V.base && (now.text || '') === V.base) syncLinks(now); // 文字に付けた映像だけが変わった
+    const list = vis(), hold = holdPlace(), ids = new Set(list.map((v) => v.b.id));
     for (const [id, r] of V.rows) if (!ids.has(id)) { if (V.now === id && V.ta) close(true); r.el.remove(); V.rows.delete(id); }
     for (const v of list) {
       let r = V.rows.get(v.b.id);
       if (!r) V.rows.set(v.b.id, r = newRow(v.b.id));
       const cls = rowClass(v); if (cls !== r.cls) r.el.className = r.cls = cls;
-      const text = PB.isText(v.b) ? v.b.text || '' : null;
-      if (!(V.ta && V.now === v.b.id) && text !== r.text) { r.t.innerHTML = text === null ? 'この版では表示できない行です' : inkOf(text); r.text = text; }
+      const links = PB.isText(v.b) ? linksNow(v.b) : [];
+      if (!(V.ta && V.now === v.b.id)) {
+        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b)) : 'この版では表示できない行です';
+        if (html !== r.html) r.t.innerHTML = r.html = html;
+      } else paint(v.b.id, V.ta.value);
+      renderLost(r, PB.locate(V.ta && V.now === v.b.id ? V.ta.value : v.b.text || '', links).lost);
       const fold = !v.inside ? '' : v.folded ? '▸' : '▾';
       if (fold !== r.fold) { r.f.textContent = r.fold = fold; r.f.setAttribute('aria-label', v.folded ? '開く' : '畳む'); r.f.classList.toggle('pb-none', !fold); }
     }
     // 並べる。書いている行は動かさず（動かすとカーソルが外れる）、そこから上下へ順に合わせる
     const els = list.map((v) => V.rows.get(v.b.id).el);
-    const k = Math.max(0, V.ta ? list.findIndex((v) => v.b.id === V.now) : 0);
+    const keep = V.ta ? V.now : V.vid ? V.vid.row : ''; // 映像を開いている行も動かさない（動かすと再生が止まる）
+    const k = Math.max(0, list.findIndex((v) => v.b.id === keep));
     let tail = $('.pb-start', doc);
     if (!tail) { tail = document.createElement('button'); tail.className = 'pb-start'; tail.dataset.pb = 'start'; tail.setAttribute('aria-label', '最後に行を足す'); doc.append(tail); }
     const none = !blocks().length;
@@ -177,7 +195,8 @@
       for (let i = k + 1; i < els.length; i++) if (els[i].previousSibling !== els[i - 1]) els[i - 1].after(els[i]);
       if (els[els.length - 1].nextSibling !== tail) els[els.length - 1].after(tail);
     }
-    if (mark) mark();
+    renderVideo();
+    if (hold) hold();
   }
   /** 見ている位置を保つ（ほかの人が上に行を足しても飛ばない）。書いている行があればその行、なければ一番上に見えている行で合わせる */
   function holdPlace() {
@@ -206,7 +225,7 @@
     const lv = !one ? -1 : PB.isHead(one) ? PB.lvOf(one) : PB.isBody(one) ? 0 : -1;
     $$('#pbTools [data-pb]').forEach((b) => {
       const a = b.dataset.pb;
-      if (a !== 'pick') b.disabled = !ids.length;
+      if (a !== 'pick' && a !== 'video') b.disabled = !ids.length;
       if (a.startsWith('lv:')) b.classList.toggle('on', lv === +a.slice(3));
       if (a === 'list') b.classList.toggle('on', lv === 0 && !!one.list);
       if (a === 'pick') { b.textContent = V.picking ? '選ぶのをやめる' : '選ぶ'; b.classList.toggle('on', V.picking); }
@@ -221,7 +240,11 @@
   }
 
   // ------------------------------------------------------------------ 書いている行
-  function paint(id, text) { const r = V.rows.get(id); if (r) { r.t.innerHTML = inkOf(text); r.text = text; } }
+  function paint(id, text) {
+    const r = V.rows.get(id), b = block(id); if (!r) return;
+    const html = inkOf(text, V.ta && V.now === id ? liveLinks() : PB.linksOf(b));
+    if (html !== r.html) r.t.innerHTML = r.html = html;
+  }
   /** この行が隠れていたら、出るように開く */
   function reveal(id) {
     const b = block(id); if (!b || shown().some((x) => x.id === id)) return;
@@ -239,7 +262,7 @@
     if (!r || !PB.isText(b)) return renderMarks();
     const ta = document.createElement('textarea');
     ta.className = 'pb-in'; ta.rows = 1; ta.spellcheck = false; ta.setAttribute('aria-label', PB.isHead(b) ? '見出し' : '本文');
-    ta.value = V.base = b.text || ''; V.keep = { ...b }; V.ta = ta; V.composing = false;
+    ta.value = V.base = b.text || ''; V.keep = { ...b }; V.ta = ta; V.composing = false; syncLinks(b);
     paint(id, ta.value);
     r.t.parentNode.append(ta);
     ta.addEventListener('compositionstart', () => { V.composing = true; clearTimeout(V.timer); });
@@ -261,6 +284,7 @@
     const ta = V.ta;
     paint(V.now, ta.value);
     if (V.composing) return; // 変換の途中では保存しない・行を分けない
+    V.links = liveLinks(); V.linkText = ta.value;
     if (/[\r\n]/.test(ta.value)) { // Return が改行として入ったとき（音声入力など）は、そこで行を分ける
       const at = ta.value.search(/[\r\n]/), rest = ta.value.slice(at).replace(/^(?:\r\n|\r|\n)/, '').replace(/[\r\n]+/g, ' ');
       ta.value = ta.value.slice(0, at) + rest; ta.setSelectionRange(at, at);
@@ -356,7 +380,7 @@
   /** Return: 次の行を作る。見出しの終わりなら本文、行の途中ならそこで分ける、行の頭なら上に空の行 */
   function newLine() {
     const ta = V.ta, from = ta.selectionStart, to = ta.selectionEnd;
-    if (from !== to) { ta.setRangeText('', from, to, 'start'); paint(V.now, ta.value); }
+    if (from !== to) { ta.setRangeText('', from, to, 'start'); V.links = liveLinks(); V.linkText = ta.value; paint(V.now, ta.value); }
     flush();
     const list = blocks(), i = list.findIndex((b) => b.id === V.now), b = list[i];
     if (!b) return;
@@ -364,9 +388,10 @@
     const { orders: [order], patches } = PB.place(list, top ? i : i + 1, 1);
     const row = { id, bookId: V.book, order, text: '', ...(head ? { t: 'p' } : { t: 'p', list: !!b.list, indent: PB.indentOf(b) }) };
     if (!top && from < text.length) {
-      Object.assign(row, { text: text.slice(from) }, head ? { t: 'h', lv: PB.lvOf(b) } : {});
-      patches.push({ id: b.id, text: text.slice(0, from) });
-      V.base = ta.value = text.slice(0, from); // 今の行は、分けた後の文字になる
+      const [mine, next] = PB.splitLinks(PB.linksOf(b), text, from);
+      Object.assign(row, { text: text.slice(from) }, next.length ? { links: next } : {}, head ? { t: 'h', lv: PB.lvOf(b) } : {});
+      patches.push({ id: b.id, text: text.slice(0, from), ...(next.length ? { links: mine } : {}) });
+      V.base = ta.value = V.linkText = text.slice(0, from); V.links = mine; // 今の行は、分けた後の文字になる
       paint(b.id, V.base);
     }
     save([...patches, row]);
@@ -388,7 +413,8 @@
     const at = (p.text || '').length;
     reveal(p.id);
     close(true);
-    save(text ? [{ id: p.id, text: (p.text || '') + text }] : [], [b.id]);
+    const more = PB.linksOf(b);
+    save(text ? [{ id: p.id, text: (p.text || '') + text, ...(more.length ? { links: PB.joinLinks(PB.linksOf(p), p.text || '', more) } : {}) }] : [], [b.id]);
     edit(p.id, at);
   }
 
@@ -398,6 +424,7 @@
     if (r.patches.length) save(r.patches);
   }
   function act(a) {
+    if (a === 'video') return addVideo();
     flush();
     const list = blocks(), ids = targets();
     if (a === 'pick') { V.picking = !V.picking; if (V.picking) { close(); V.anchor = ''; } else V.sel = new Set(); return renderMarks(); }
@@ -498,9 +525,16 @@
       if (a === 'new') return newBook();
       if (a === 'edit') return bookMenu(b);
       if (a === 'start') return startAtEnd();
+      if (a.startsWith('v-')) return videoAct(a.slice(2));
+      if (a === 'lost') { const l = PB.linksOf(block(row.dataset.id)).find((x) => x.u === b.dataset.u); return l && openVideo(row.dataset.id, l); }
       return act(a);
     }
-    if (!row || e.target === V.ta && !e.shiftKey) return;
+    if (!row || e.target.closest('.pb-vid')) return;
+    if (e.target === V.ta && !e.shiftKey) { // 書いている行でも、映像を付けた文字を押したら開く
+      const at = V.ta.selectionStart, hit = at === V.ta.selectionEnd && PB.locate(V.ta.value, liveLinks()).on.find((x) => at > x.s && at < x.e);
+      if (hit && !(V.vid && V.vid.m.u === hit.l.u)) openVideo(V.now, hit.l);
+      return;
+    }
     const id = row.dataset.id;
     if (row.matches('.pb-ti')) { // 一覧の見出しを押す: その見出しへ移る
       if (V.justDragged) return;
@@ -511,6 +545,10 @@
     if (e.target === V.ta) return; // 書いている行の中の ⇧ は、文字を選ぶ
     if (e.shiftKey || V.picking) return selectTo(id);
     const s = getSelection(); if (s && !s.isCollapsed && doc.contains(s.anchorNode)) return; // なぞって文字を写すとき
+    const b2 = block(id), ln = e.target.closest('.pb-link');
+    if (PB.isMedia(b2)) { edit(id); return openVideo(id, PB.mediaOf(b2)); }
+    const l = ln && PB.linksOf(b2).find((x) => x.u === ln.dataset.u);
+    if (l && !(V.vid && V.vid.m.u === l.u)) return openVideo(id, l); // もう開いている文字をもう一度押すと、書ける
     edit(id, offsetAt(id, e.clientX, e.clientY));
   }
 
@@ -618,20 +656,266 @@
     pasteRows(c.lines);
   });
 
+  // ------------------------------------------------------------------ 映像（クリップ・プレイリスト）
+  const infoOf = (m) => {
+    if (m.k === 'clip') {
+      const c = get('clips', m.id); if (!c) return null;
+      return { title: clipTitle(c), sub: [gameLabel(game(c.gameId)), fmtDur(c.end - c.start)], q: [{ c }], hidden: 0 };
+    }
+    const pl = get('playlists', m.id); if (!pl) return null;
+    const rows = plRows(pl), ids = rows.flatMap((r) => r.items);
+    const q = rows.flatMap((r, i) => r.items.map((id) => ({ c: get('clips', id), row: rows.length > 1 ? `#${i + 1} ${r.name || ''}` : '' }))).filter((x) => x.c);
+    return { title: pl.name || '名前のないプレイリスト', sub: [`${q.length}本`, fmtTime(q.reduce((n, x) => n + x.c.end - x.c.start, 0))], q, hidden: ids.length - q.length };
+  };
+  const KIND = { clip: 'クリップ', playlist: 'プレイリスト' };
+  const GONE = '見られません（消されたか、「自分だけ」に変わりました）';
+  const stripHtml = (m) => {
+    const o = infoOf(m);
+    return o ? `<i class="pb-play">▶</i><b>${esc(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
+      : `<i class="pb-play pb-gone">–</i><b class="muted">${esc(m.title || KIND[m.k])}</b><small>${GONE}</small>`;
+  };
+  /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
+  function renderLost(r, lost) {
+    const html = lost.map((l) => `<button class="pb-lost" data-pb="lost" data-u="${esc(l.u)}">▶ ${esc((infoOf(l) || l).title || KIND[l.k])}</button>`).join('');
+    if (html === r.lost) return;
+    r.lost = html;
+    if (!r.more) { r.more = document.createElement('div'); r.more.className = 'pb-more'; r.el.querySelector('.pb-cell').after(r.more); }
+    r.more.innerHTML = html;
+  }
+
+  /** 映像の欄は1つだけ作り、開いた行の下へ移して使う */
+  const VP = { el: null, player: null };
+  function buildVideo() {
+    const x = VP.el = document.createElement('div');
+    x.className = 'pb-vid';
+    x.innerHTML = `<div class="pb-vh"><b></b><span class="muted small"></span><div class="hspacer"></div><button class="btn xs sec" data-pb="v-off">文字から外す</button><button class="btn xs sec" data-pb="v-close" aria-label="映像を閉じる">× 閉じる</button></div>
+      <div class="vwrap"><video preload="auto"></video><div class="vmsg hidden"></div></div>
+      <div class="plseek"><div class="fill"></div><div class="head"></div></div>
+      <div class="pctl"><button data-pb="v-prev">◀ 前</button><button data-pb="v-toggle">再生・停止</button><button data-pb="v-next">次 ▶</button><span class="small muted pb-vn"></span></div>
+      <p class="pb-vnote small"></p>`;
+    const wrap = $('.vwrap', x), v = $('video', x), msg = $('.vmsg', x), bar = $('.plseek', x);
+    const P = VP.player = new Player(v, { onError: (g) => { msg.innerHTML = playErrorHtml(g); msg.classList.remove('hidden'); } });
+    v.addEventListener('loadeddata', () => msg.classList.add('hidden'));
+    v.addEventListener('click', () => P.toggle());
+    v.addEventListener('timeupdate', () => {
+      const c = nowClip(); if (!c) return;
+      const p = clamp((P.time - c.start) / Math.max(0.01, c.end - c.start), 0, 1) * 100 + '%';
+      $('.fill', bar).style.width = $('.head', bar).style.left = p;
+    });
+    bar.addEventListener('pointerdown', (e) => {
+      const go = (ev) => { const c = nowClip(), r = bar.getBoundingClientRect(); if (c) P.seek(c.start + clamp((ev.clientX - r.left) / r.width, 0, 1) * (c.end - c.start)); };
+      const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+      e.preventDefault(); go(e);
+      addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+    });
+    x.addEventListener('mousedown', (e) => { if (e.target.closest('button, .vwrap')) e.preventDefault(); }); // 書いている入力欄から離れない
+    attachScrub(wrap, { getPlayer: () => P, clampToRange: true });
+    KFRMarks.attachMarks(P, wrap, () => KFRMarks.marksIn(nowClip()));
+  }
+  const nowClip = () => (V.vid && V.vid.q[V.vid.i] ? get('clips', V.vid.q[V.vid.i].c.id) : null);
+  /** 押した映像を開く。同じものをもう一度押すと閉じる */
+  function openVideo(row, m) {
+    if (V.vid && V.vid.row === row && V.vid.m.u === m.u && V.vid.m.id === m.id) return closeVideo();
+    const o = infoOf(m);
+    if (!o) return toast(`「${m.title || KIND[m.k]}」は${GONE}`, '', 6000);
+    if (!o.q.length) return toast('見られるクリップがありません');
+    if (!VP.el) buildVideo();
+    if (V.vid) VP.player.pause();
+    V.vid = { row, m, q: o.q, i: 0 };
+    renderVideo(); playVideo();
+    const r = V.rows.get(row); if (r) keepInView(r.el);
+  }
+  function closeVideo() {
+    if (!V.vid) return;
+    V.vid = null; VP.player.unload(); VP.el.remove();
+  }
+  async function playVideo() {
+    const v = V.vid, c = nowClip(); if (!c) return;
+    renderVideo();
+    await VP.player.playRange(c.gameId, c.start, c.end, { loop: false, onEnd: () => { if (V.vid === v && v.i < v.q.length - 1) { v.i++; playVideo(); } } });
+  }
+  function videoAct(a) {
+    const v = V.vid; if (!v) return;
+    if (a === 'close') return closeVideo();
+    if (a === 'toggle') return VP.player.toggle();
+    if (a === 'prev' || a === 'next') { const i = v.i + (a === 'next' ? 1 : -1); if (v.q[i]) { v.i = i; playVideo(); } return; }
+    if (a === 'off') {
+      flush();
+      const b = block(v.row), links = PB.linksOf(b); if (!b) return;
+      closeVideo();
+      const step = save([{ id: b.id, links: links.filter((l) => l.u !== v.m.u) }]);
+      undoToast('文字から映像を外しました。文字は残ります', step);
+    }
+  }
+  /** 開いている映像の欄を、今の記録に合わせる */
+  function renderVideo() {
+    const v = V.vid; if (!v) return;
+    const r = V.rows.get(v.row), b = block(v.row), o = infoOf(v.m);
+    const still = b && (PB.isMedia(b) ? PB.mediaOf(b).id === v.m.id : PB.linksOf(b).some((l) => l.u === v.m.u) || (V.ta && V.now === b.id && V.links.some((l) => l.u === v.m.u)));
+    if (!r || !still || !o) return closeVideo();
+    const cur = v.q[v.i] && v.q[v.i].c.id, at = o.q.findIndex((x) => x.c.id === cur);
+    if (at < 0) { // 見ていたクリップが消えた
+      if (!o.q.length) return closeVideo();
+      v.q = o.q; v.i = Math.min(v.i, o.q.length - 1); return void playVideo();
+    }
+    v.q = o.q; if (o.q[v.i] === undefined || o.q[v.i].c.id !== cur) v.i = at;
+    if (VP.el.parentNode !== r.el) r.el.append(VP.el);
+    const x = VP.el, c = nowClip(), many = v.m.k === 'playlist';
+    $('.pb-vh b', x).textContent = o.title;
+    $('.pb-vh span', x).textContent = many ? `${v.i + 1} / ${o.q.length} ${[v.q[v.i].row, clipTitle(c)].filter(Boolean).join(' ・ ')}` : gameLabel(game(c.gameId));
+    $('[data-pb="v-off"]', x).hidden = !v.m.u;
+    for (const [k, off] of [['prev', !v.i], ['next', v.i >= o.q.length - 1]]) { const y = $(`[data-pb="v-${k}"]`, x); y.hidden = !many; y.disabled = off; }
+    $('.pb-vn', x).textContent = o.hidden ? `見られないクリップが ${o.hidden}本あります` : '';
+    $('.pb-vnote', x).textContent = c.note || '';
+  }
+
+  /** 選ぶ画面。one: 1つだけ選ぶ（文字に付けるとき）→ [{ k, id, title }] */
+  async function pickMedia(title, hint, one) {
+    const LIMIT = 200, q = { k: 'clip', text: '' }, on = new Map();
+    const all = {
+      clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId); return { k: 'clip', id: c.id, title: clipTitle(c), sub: [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: lockIcon(c), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
+      playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: lockIcon(p), hay: [p.name] })),
+    };
+    for (const l of Object.values(all)) for (const x of l) x.hay = KFRGameSearch.norm(x.hay.filter(Boolean).join('\n'));
+    const r = await modal(title, `<p class="muted small">${esc(hint)}</p>
+      <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ</button><button data-k="playlist">プレイリスト</button></div><input type="text" class="inp" autocomplete="off" placeholder="名前・試合・ラベルで探す" aria-label="探す"></div>
+      <div class="pb-pl"></div><p class="muted small pb-pn"></p>`, [['cancel', 'キャンセル', 'sec'], ['ok', one ? '付ける' : '入れる', '']], {
+      width: 640, onOpen: (ov) => {
+        const box = $('.pb-pl', ov), ok = $('[data-act="ok"]', ov);
+        const draw = () => {
+          const ws = KFRGameSearch.norm(q.text).split(/\s+/).filter(Boolean), hit = all[q.k].filter((x) => ws.every((w) => x.hay.includes(w)));
+          $$('.pb-pk [data-k]', ov).forEach((b) => b.classList.toggle('on', b.dataset.k === q.k));
+          box.innerHTML = hit.slice(0, LIMIT).map((x) => `<button class="pb-pi${on.has(x.k + x.id) ? ' on' : ''}" data-i="${esc(x.id)}"><i>${on.has(x.k + x.id) ? '✓' : ''}</i><b>${x.lock}${esc(x.title)}</b><small>${esc(x.sub)}</small></button>`).join('') || `<p class="muted small pad">${all[q.k].length ? '見つかりません' : `${KIND[q.k]}がまだありません`}</p>`;
+          $('.pb-pn', ov).textContent = [on.size ? `${on.size}件を選んでいます` : '', hit.length > LIMIT ? `${hit.length}件のうち ${LIMIT}件を出しています。文字を入れて絞り込めます` : ''].filter(Boolean).join(' ・ ');
+          ok.disabled = !on.size;
+        };
+        ov.addEventListener('click', (e) => {
+          const k = e.target.closest('.pb-pk [data-k]'), it = e.target.closest('.pb-pi');
+          if (k) { q.k = k.dataset.k; draw(); box.scrollTop = 0; }
+          if (!it) return;
+          const x = all[q.k].find((y) => y.id === it.dataset.i), key = x.k + x.id, had = on.has(key), top = box.scrollTop;
+          if (one) on.clear();
+          if (had) on.delete(key); else on.set(key, x);
+          draw(); box.scrollTop = top;
+        });
+        $('.pb-pk input', ov).addEventListener('input', (e) => { q.text = e.target.value; draw(); });
+        draw();
+      },
+    });
+    return r.act === 'ok' ? [...on.values()].map(({ k, id, title: t }) => ({ k, id, title: t })) : [];
+  }
+  /**
+   * 入れる前に、コーチ全員が見られるようにする。やめたら false
+   *   自分の「自分だけ」: 先に聞いてから「全員に公開」に変える
+   *   プレイリストの中の、ほかの人の「自分だけ」: 聞かずに「全員に公開」に変え、変えた本数を知らせる（本多の指定。データ仕様書 5.4）
+   */
+  async function openUp(list) {
+    const pls = list.filter((m) => m.k === 'playlist').map((m) => get('playlists', m.id)).filter(Boolean);
+    const p = KFRSite.privates(S.db, pls);
+    const clips = [...new Set([...p.clips, ...list.filter((m) => m.k === 'clip').map((m) => get('clips', m.id)).filter(isPrivate)])];
+    if (p.playlists.length || clips.length) {
+      const what = [p.playlists.length ? `プレイリスト ${p.playlists.length}件` : '', clips.length ? `クリップ ${clips.length}本` : ''].filter(Boolean).join('と、');
+      if (!await confirmBox('「全員に公開」に変わります', `プレーブックに入れると、あなたの「自分だけ」の${what}が「全員に公開」に変わり、チームのメンバー全員の画面にも出ます。`, '全員に公開して入れる', '')) return false;
+      together(() => { // ⌘Z では戻さない（プレーブックに入れたまま「自分だけ」に戻らないように）
+        if (p.playlists.length) put('playlists', p.playlists.map((x) => ({ id: x.id, visibility: 'all' })), { history: false });
+        if (clips.length) put('clips', clips.map((x) => ({ id: x.id, visibility: 'all' })), { history: false });
+      });
+    }
+    const out = new Set(pls.flatMap((x) => x.items || []).filter((id) => !get('clips', id)));
+    if (out.size) {
+      const ids = KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me, { withPrivate: true }).db.clips.filter((c) => out.has(c.id) && isPrivate(c)).map((c) => c.id);
+      if (ids.length) {
+        teamWrite(ids.map((id) => ({ coll: 'clips', id, data: { opened: true } })));
+        applyMerge();
+        toast(`ほかの人の「自分だけ」のクリップ ${ids.length}本を「全員に公開」に変えました`, '', 8000);
+      }
+    }
+    return true;
+  }
+  const rowsFor = (list, orders) => list.map((m, n) => ({ id: rid(), bookId: V.book, order: orders[n], text: '', ...PB.mediaRow(m) }));
+
+  /** 「＋ 映像」: 文字を選んでいればその文字に付け、なければ今の行の下に入れる */
+  async function addVideo() {
+    if (V.composing) return;
+    flush();
+    let s = 0, e = 0;
+    if (V.ta) [s, e] = [V.ta.selectionStart, V.ta.selectionEnd];
+    else { // 行を開かずに、文字をなぞって選んでいるとき
+      const g = getSelection(), rg = g && g.rangeCount && !g.isCollapsed ? g.getRangeAt(0) : null;
+      const box = (n) => (n.nodeType === 1 ? n : n.parentElement).closest('.pb-t'), t = rg && box(rg.startContainer);
+      const id = t && doc.contains(t) && t === box(rg.endContainer) ? t.closest('.pb-row').dataset.id : '';
+      if (id && PB.isText(block(id))) {
+        const pre = document.createRange(); pre.setStart(t, 0); pre.setEnd(rg.startContainer, rg.startOffset);
+        s = pre.toString().length; e = s + rg.toString().length; V.now = id; V.sel = new Set();
+      }
+    }
+    const book = V.book, now = V.now, b = block(now), text = b ? b.text || '' : '';
+    while (s < e && /\s/.test(text[s])) s++;
+    while (e > s && /\s/.test(text[e - 1])) e--;
+    const words = text.slice(s, e), sel = V.sel.size ? targets().pop() : '';
+    close(true); renderMarks();
+    const list = await pickMedia(words ? '文字に映像を付ける' : '映像を入れる', words ? `「${words}」を押すと、選んだ映像が開きます。` : '今の行の下に入ります。文の途中の文字に付けるときは、先に文字を選んでから「＋ 映像」を押します。', !!words);
+    if (!list.length || V.book !== book || !await openUp(list)) return;
+    if (words) {
+      const cur = block(now), t = cur && (cur.text || '');
+      if (!cur || t.slice(s, e) !== words) return toast('その間に文字が変わったので、付けませんでした。もう一度選んでください', '', 6000);
+      const step = save([{ id: now, links: PB.addLink(PB.linksOf(cur), t, s, e, { u: rid(), ...list[0] }) }]);
+      return undoToast(`「${words}」に映像を付けました`, step);
+    }
+    const all = blocks(), i = all.findIndex((x) => x.id === (sel || now)), at = i < 0 ? all.length : i + 1;
+    const { orders, patches } = PB.place(all, at, list.length), made = rowsFor(list, orders);
+    const step = save([...patches, ...made]);
+    edit(made[made.length - 1].id);
+    keepInView(V.rows.get(V.now).el);
+    undoToast(`映像を${made.length}行入れました`, step);
+  }
+  /** 映像の行で Return: その下に本文の行を作る */
+  function addBelow(id) {
+    const all = blocks(), { orders: [order], patches } = PB.place(all, all.findIndex((b) => b.id === id) + 1, 1), n = rid();
+    save([...patches, { id: n, bookId: V.book, order, t: 'p', text: '' }]);
+    edit(n, 0);
+  }
+
+  /** ほかの画面の「プレーブックへ」。list: [{ k, id }] */
+  async function addFrom(list) {
+    list = list.map((m) => ({ ...m, title: (infoOf(m) || {}).title || '' })).filter((m) => m.title);
+    if (!list.length) return;
+    const bs = books();
+    if (!bs.length) return toast('先に「プレーブック」で、新しい冊を作ってください', '', 5000);
+    const first = (bs.find((b) => b.id === (V.book || stored('kfr.pb.book'))) || bs[0]).id;
+    const heads = (id) => `<option value="">最後に入れる</option>${PB.blocksOf(S.db.pbBlocks, id).filter(PB.isHead).map((b) => `<option value="${esc(b.id)}">${'　'.repeat(PB.lvOf(b) - 1)}${esc(b.text || '（名前のない見出し）')}</option>`).join('')}`;
+    const r = await modal('プレーブックへ', `<label class="fld"><span>冊</span><select name="book" class="sel">${bs.map((b) => `<option value="${esc(b.id)}"${b.id === first ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('')}</select></label>
+      <label class="fld"><span>見出し（その見出しのすぐ下の、最後に入ります）</span><select name="head" class="sel">${heads(first)}</select></label>`, [['cancel', 'キャンセル', 'sec'], ['ok', '入れる', '']], {
+      onOpen: (ov) => $('[name="book"]', ov).addEventListener('change', (e) => { $('[name="head"]', ov).innerHTML = heads(e.target.value); }),
+    });
+    if (r.act !== 'ok' || !await openUp(list)) return;
+    const all = PB.blocksOf(S.db.pbBlocks, r.vals.book), i = all.findIndex((b) => b.id === r.vals.head);
+    const { orders, patches } = PB.place(all, i < 0 ? all.length : PB.bodyEnd(all, i), list.length);
+    const made = rowsFor(list, orders).map((x) => ({ ...x, bookId: r.vals.book }));
+    put('pbBlocks', [...patches, ...made]);
+    toast(`プレーブックに ${made.length}行入れました`, '', 6000, ['開く', () => { setTab('playbook'); openBook(r.vals.book); const id = made[0].id; edit(id); const x = V.rows.get(id); if (x) keepInView(x.el); }]);
+  }
+
   // ------------------------------------------------------------------ 画面の出入り
   S.views.playbook = {
+    addFrom,
+    /** 「プレーブックへ」を出してよいか（書けるのと同じ人・同じ端末） */
+    canAdd: () => isCoach() && !window.KFR_PHONE,
     show() { if (!el) build(); if (!V.book) { V.book = stored('kfr.pb.book'); loadLook(); } render(); },
-    hide() { close(true); V.picking = false; V.sel = new Set(); },
+    hide() { close(true); closeVideo(); V.picking = false; V.sel = new Set(); },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
       if (!V.book || command(e)) return;
       const c = comboOf(e);
+      if (c === 'Escape' && V.vid) { e.preventDefault(); return closeVideo(); }
+      if (V.vid && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
       if ((c === 'Backspace' || c === 'Delete') && V.sel.size) { e.preventDefault(); act('del'); }
       if (c === 'Escape') { V.sel = new Set(); V.picking = false; renderMarks(); }
-      if (c === 'Enter' && !V.sel.size && V.now && block(V.now)) { e.preventDefault(); edit(V.now, (block(V.now).text || '').length); }
+      if (c === 'Enter' && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); addBelow(V.now); }
+      else if (c === 'Enter' && !V.sel.size && V.now && block(V.now)) { e.preventDefault(); edit(V.now, (block(V.now).text || '').length); }
     },
   };
-  onChange((w) => { if (!w || ['playbooks', 'pbBlocks'].includes(w)) render(); });
+  onChange((w) => { if (!w || ['playbooks', 'pbBlocks', 'clips', 'playlists', 'games', 'codes', 'labels'].includes(w)) render(); });
   // アプリを閉じる・ページを離れるとき: 書きかけを保存する（ウェブ版の送る処理より先に動くよう、先に受け取る）
   const keep = () => { V.composing = false; flush(); };
   for (const t of ['pagehide', 'beforeunload']) window.addEventListener(t, keep, true);
@@ -639,4 +923,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

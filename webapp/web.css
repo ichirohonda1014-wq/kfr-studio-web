@@ -297,7 +297,11 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web .pb-grip { width: 30px; padding: 6px 0; opacity: .8; }
   html.web .pb-row:not(.pb-h1):not(.pb-h2) { font-size: 16px; }
   html.web .pb-row { padding-top: 3px; padding-bottom: 3px; }
+  html.web .pb-more { padding-left: 32px; }
+  html.web .pb-vid { margin-left: 32px; }
+  html.web .pb-pi { min-height: 44px; }
+  html.web .pb-lost { padding: 7px 10px; }
 }
 @media (max-width: 1000px) { html.web .pb-toc { width: 200px; } }
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

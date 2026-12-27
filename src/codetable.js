@@ -56,4 +56,4 @@
   else root.KFRCodeTable = KFRCodeTable;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

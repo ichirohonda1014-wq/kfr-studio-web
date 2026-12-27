@@ -6,6 +6,8 @@
  *   playbooks/<ID>: { name, order, show }                                … 冊
  *   pbBlocks/<ID>:  { bookId, order, t, lv?, text, list?, indent? }      … 文書の1行。1行を1つの記録にする
  *                                                                          （冊の全文を1つにすると、2人が同時に直したとき片方が消えるため）
+ *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle }  … 題名は、元が見られなくなったときに出す
+ *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist', id, title }]  … at 文字目からの文字 w に付けた映像
  *
  *   - 階層は order と lv から毎回求める。親の番号は記録しない
  *   - 見出しの「中身」は、次に同じ段か上の段の見出しが来るまで
@@ -20,6 +22,7 @@
   const isHead = (b) => !!b && b.t === 'h';
   const isBody = (b) => !!b && b.t === 'p';
   const isText = (b) => isHead(b) || isBody(b);
+  const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId));
   const lvOf = (b) => clamp(Math.round(num(b.lv, 1)), 1, MAX_LV);
   const indentOf = (b) => clamp(Math.round(num(b.indent)), 0, MAX_INDENT);
 
@@ -248,10 +251,74 @@
     });
   }
 
-  const KFRPlaybook = { MAX_LV, MAX_INDENT, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, byOrder, blocksOf, endOf, withInside, shift, setLevel, toggleList, place, move, stepTarget,
+  // ------------------------------------------------------------------ 映像
+  /** 映像の行 ⇔ { k: 'clip' | 'playlist', id, title } */
+  const mediaOf = (b) => (b.t === 'clip' ? { k: 'clip', id: b.clipId, title: b.clipTitle || '' } : { k: 'playlist', id: b.playlistId, title: b.playlistTitle || '' });
+  const mediaRow = (m) => (m.k === 'clip' ? { t: 'clip', clipId: m.id, clipTitle: m.title } : { t: 'playlist', playlistId: m.id, playlistTitle: m.title });
+
+  /*
+   * 文字に付けた映像。場所（at）だけでなく付けた文字（w）も覚える。文字と links は別の項目なので、
+   * ほかの人や前の版が文字だけを直すと at がずれることがある。そのときは w を探して、一番近い所に付け直す
+   */
+  const linksOf = (b) => (b && Array.isArray(b.links) ? b.links.filter((l) => l && l.w && l.id && (l.k === 'clip' || l.k === 'playlist')) : []);
+  /** links が今の文字のどこにあるか → { on: [{ l, s, e }]（前から順・重ならない）, lost: [見つからない l] } */
+  function locate(text, links) {
+    const on = [], lost = [];
+    for (const l of links) {
+      const free = (s) => !on.some((x) => s < x.e && s + l.w.length > x.s);
+      let best = -1;
+      if (text.startsWith(l.w, l.at) && free(l.at)) best = l.at;
+      else for (let s = text.indexOf(l.w); s >= 0; s = text.indexOf(l.w, s + 1)) if (free(s) && (best < 0 || Math.abs(s - l.at) < Math.abs(best - l.at))) best = s;
+      if (best < 0) lost.push(l); else on.push({ l, s: best, e: best + l.w.length });
+    }
+    return { on: on.sort((a, b) => a.s - b.s), lost };
+  }
+  /** 文字を直したときの links。付けた文字を全部消したら外れ、見つからないものはそのまま残す */
+  function moveLinks(links, was, text) {
+    if (!links.length || was === text) return links;
+    let p = 0; while (p < was.length && p < text.length && was[p] === text[p]) p++;
+    let q = 0; while (q < was.length - p && q < text.length - p && was[was.length - 1 - q] === text[text.length - 1 - q]) q++;
+    const oe = was.length - q, ne = text.length - q, d = ne - oe;
+    const { on, lost } = locate(was, links), out = [];
+    for (const { l, s, e } of on) {
+      let a = s, b = e;
+      if (e <= p) ; else if (s >= oe) { a += d; b += d; } else {
+        if (p <= s && oe >= e) continue;
+        if (p <= s) a = ne;
+        b = oe >= e ? p : e + d;
+      }
+      const w = text.slice(a, b);
+      if (w.trim()) out.push(a === l.at && w === l.w ? l : { ...l, at: a, w });
+    }
+    return [...out, ...lost];
+  }
+  /** at 文字目で行を分けたときの links → [前の行, 後の行]。またぐものは前の行に残す */
+  function splitLinks(links, text, at) {
+    const { on, lost } = locate(text, links), a = [], b = [];
+    for (const { l, s, e } of on) if (s >= at) b.push({ ...l, at: s - at }); else a.push({ ...l, at: s, w: text.slice(s, Math.min(e, at)) });
+    return [[...a, ...lost], b];
+  }
+  /** 文字 text の後ろに、次の行（links を持つ）をつなげたときの links */
+  const joinLinks = (links, text, next) => [...links, ...next.map((l) => ({ ...l, at: l.at + text.length }))];
+  /** s〜e 文字目に映像を付ける（重なっていたものは外れる） */
+  function addLink(links, text, s, e, link) {
+    const { on, lost } = locate(text, links);
+    return [...on.filter((x) => x.e <= s || x.s >= e).map((x) => x.l), { ...link, at: s, w: text.slice(s, e) }, ...lost];
+  }
+  /** 描くための区切り → [{ text, l? }] */
+  function pieces(text, links) {
+    const out = []; let i = 0;
+    for (const { l, s, e } of locate(text, links).on) { if (s > i) out.push({ text: text.slice(i, s) }); out.push({ text: text.slice(s, e), l }); i = e; }
+    if (i < text.length) out.push({ text: text.slice(i) });
+    return out;
+  }
+  /** 見出しのすぐ下の本文の終わり（次の見出しの前）。ほかの画面から映像を入れる所 */
+  function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
+
+  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, MAX_LV, MAX_INDENT, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, byOrder, blocksOf, endOf, withInside, shift, setLevel, toggleList, place, move, stepTarget,
     visible, parentsOf, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

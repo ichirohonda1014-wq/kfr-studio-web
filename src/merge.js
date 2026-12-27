@@ -10,6 +10,7 @@
  *   - コード・ラベル・FILM ROOM（COACH_ONLY）はコーチ・管理者の記録だけ
  *   - メンバーの権限（members）は管理者の記録だけ
  *   - 公開範囲（visibility）は、そのクリップ・プレイリストを作った人の設定だけ
+ *     （例外: コーチ・管理者がプレーブックに入れたプレイリストの中のクリップは、clips の opened で「みんな」になる。後から作った人が決めた公開範囲が勝つ）
  *   - 「自分だけ」のクリップ・プレイリストは作った人にだけ出す
  *   - 試合・クリップ・プレイリストの削除（と、削除の取り消し）は、作った人かコーチ・管理者の操作だけ有効。
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
@@ -37,8 +38,8 @@
   const GUARDED_DEL = new Set(['games', 'clips', 'playlists']);
   /** 管理者だけが決められる項目 */
   const ADMIN_FIELDS = { games: new Set(['cuts']) };
-  /** コーチ・管理者だけが決められる項目（クリップの「止める印」） */
-  const COACH_FIELDS = { clips: new Set(['marks']) };
+  /** コーチ・管理者だけが決められる項目（クリップの「止める印」と、プレーブックに入れて公開した印） */
+  const COACH_FIELDS = { clips: new Set(['marks', 'opened']) };
   /**
    * 記録の形の版（チーム.json と記録ファイルの v）。項目を足すだけなら上げない。上げるときの手順はデータ仕様書 第8節。
    * これより新しい版の記録は、この版のアプリでは正しく読めないので、開かず・書き換えない
@@ -198,11 +199,12 @@
       const coll = k.slice(0, i);
       if (r._del && r._del[0]) continue;
       const o = { id: k.slice(i + 1) };
-      for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis' && fld !== '__dels') o[fld] = e[0];
+      for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis' && fld !== '__dels' && fld !== 'opened') o[fld] = e[0];
       if (coll === 'clips' || coll === 'playlists') {
         const creator = o.createdBy || '';
         const vis = creator && r.__vis && r.__vis[creator];
         o.visibility = vis ? vis[0] : 'all';
+        if (coll === 'clips' && o.visibility === 'private' && r.opened && r.opened[0] === true && r.opened[1] > vis[1]) o.visibility = 'all';
         if (o.visibility === 'private' && creator !== me && !withPrivate) continue; // 「自分だけ」は作った人の画面にだけ出す
       }
       db[coll].push(o);
@@ -284,4 +286,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

@@ -602,6 +602,7 @@ S.views.clips = (() => {
         { label: '公開範囲を変える', value: 'vis' },
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
         ...(ids.length === 1 && isCoach() ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
+        ...(S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : []),
         { label: 'mp4で書き出し', value: 'export' },
         ...(ids.length === 1 && !window.KFR_PHONE ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
@@ -610,6 +611,7 @@ S.views.clips = (() => {
       if (v) return act(v, btn);
       return;
     }
+    if (a === 'pb') return S.views.playbook.addFrom(ids.map((id) => ({ k: 'clip', id })));
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
@@ -734,4 +736,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

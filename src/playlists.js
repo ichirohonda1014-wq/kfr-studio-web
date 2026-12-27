@@ -504,7 +504,11 @@ S.views.playlists = (() => {
     if (act === 'toggle') toggle();
     if (act === 'b5' && L.player) L.player.scrubBy(-5, { clampToRange: true });
     if (act === 'f5' && L.player) L.player.scrubBy(5, { clampToRange: true });
-    if (act === 'plmenu') { if (await popMenu($('#plMenu'), [S.views.share.site.menuItem('playlist', pl.id)]) === 'site') await S.views.share.site.toggle('playlist', pl.id); }
+    if (act === 'plmenu') {
+      const v = await popMenu($('#plMenu'), [S.views.share.site.menuItem('playlist', pl.id), ...(S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : [])]);
+      if (v === 'site') await S.views.share.site.toggle('playlist', pl.id);
+      if (v === 'pb') await S.views.playbook.addFrom([{ k: 'playlist', id: pl.id }]);
+    }
     if (act === 'export') exportPl(pl);
     if (act === 'delpl') {
       if (!deletable('playlists', [pl.id]).length) return;
@@ -548,4 +552,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

@@ -8,13 +8,15 @@
  */
 (function (root) {
   const IGNORE = new Set(['id', 'updatedAt', 'updatedBy', 'createdAt', 'createdBy']);
-  const LINKED = { playlists: ['rows', 'items'] }; // 一緒に戻す項目（片方だけ戻すと食い違う）
+  const LINKED = { playlists: ['rows', 'items'], pbBlocks: ['text', 'links'] }; // 一緒に戻す項目（片方だけ戻すと食い違う）
   const TYPED = new Set(['note', 'text']); // 続けて書く項目（キャプション・プレーブックの行の文字）
   const MERGE_MS = 10000; // 続けて書いた文字は、この間なら1回で戻す
 
   const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
   const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
   const changedFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => !IGNORE.has(f) && !same(a[f], b[f]));
+  /** 変わった項目の名前。プレーブックの行の文字に付けた映像は、文字と一緒に動くので文字の変更に含める */
+  const fieldKey = (a, b) => { const f = changedFields(a, b); return (f.includes('text') ? f.filter((x) => x !== 'links') : f).join(); };
   /** 前はなかった項目に戻すときの「空」の値 */
   const emptyOf = (v) => (Array.isArray(v) ? [] : typeof v === 'string' ? '' : typeof v === 'boolean' ? false : null);
 
@@ -40,7 +42,7 @@
 
     const onlyTyped = (s) => { // 続けて書いただけの1回なら、その項目の名前
       const c = s.changes[0];
-      const f = s.changes.length === 1 && c.before && c.after ? changedFields(c.before, c.after).join() : '';
+      const f = s.changes.length === 1 && c.before && c.after ? fieldKey(c.before, c.after) : '';
       return TYPED.has(f) ? f : '';
     };
 
@@ -126,9 +128,9 @@
     const rows = step.changes.filter((c) => c.coll === 'pbBlocks');
     if (rows.length) {
       const made = rows.filter((c) => !c.before).length, gone = rows.filter((c) => !c.after).length;
-      const only = (f) => rows.every((c) => c.before && c.after && changedFields(c.before, c.after).join() === f);
+      const only = (f) => rows.every((c) => c.before && c.after && fieldKey(c.before, c.after) === f);
       return made && gone ? '行の入れ替え' : made ? `行の追加${made > 1 ? `（${made}行）` : ''}` : gone ? `行の削除${gone > 1 ? `（${gone}行）` : ''}`
-        : only('text') ? '文字の変更' : only('order') ? '並べ替え' : '行の変更';
+        : only('text') ? '文字の変更' : only('order') ? '並べ替え' : only('links') ? '文字に付けた映像の変更' : '行の変更';
     }
     const clips = step.changes.filter((c) => c.coll === 'clips');
     const main = clips.length ? clips : step.changes;
@@ -143,4 +145,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */

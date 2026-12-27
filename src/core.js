@@ -271,7 +271,9 @@ function teamWrite(ops) {
   // 時刻は「今」か「今ある値の時刻 + 1」の新しい方。Mac の時計が遅れていても、見てから直した変更が負けないように（P2-3）
   const patches = ops.map((op) => {
     const k = `${op.coll}/${op.id}`, f = op.del ? { _del: true } : op.data;
-    return { k, f, t: Math.max(now, newestTs(k, Object.keys(f)) + 1) };
+    // 公開範囲と「プレーブックに入れて公開した印」は時刻を比べるので、どちらを書くときも両方より新しくする
+    const flds = Object.keys(f), pair = op.coll === 'clips' && (f.visibility !== undefined || f.opened !== undefined) ? ['visibility', 'opened'] : [];
+    return { k, f, t: Math.max(now, newestTs(k, [...flds, ...pair]) + 1) };
   });
   sendPatches(patches);
 }
@@ -1119,7 +1121,7 @@ document.addEventListener('click', async (e) => {
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
   sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行' };
-const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
+const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', opened: 'プレーブックに入れて公開', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
   admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
@@ -1216,4 +1218,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.13.0-web-20261227-222143 */
+/* kfr-build:2.14.0-web-20261227-232701 */
