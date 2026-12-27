@@ -53,9 +53,39 @@
     return out;
   }
 
-  const KFRTrim = { EDGE, CLIP_EDGE, MIN, union, subtract, total, overlaps, plan, snap };
+  /**
+   * ウェブ版: 区切りのコマの中身（長さ＋中身の並び）を見て、前のコマがなくても完全に始められるか（H.264 は IDR、HEVC は BLA・IDR）。
+   * Mac 版 lib/ffmpeg.js の CLEAN_UNITS と同じ決まり。読み違えたときは false（＝そこでは切らない）
+   */
+  function cleanStart(codec, d) {
+    for (let i = 0; i + 4 < d.length;) {
+      const n = ((d[i] << 24) | (d[i + 1] << 16) | (d[i + 2] << 8) | d[i + 3]) >>> 0, h = d[i + 4];
+      if (!n || i + 4 + n > d.length) return false;
+      if (codec === 'avc' ? (h & 31) === 5 : codec === 'hevc' && ((h >> 1) & 63) >= 16 && ((h >> 1) & 63) <= 20) return true;
+      i += 4 + n;
+    }
+    return false;
+  }
+  /**
+   * snap した範囲を、完全に始められる区切りまで内側に縮める。なければその範囲は消さない。
+   * isClean(区切り) は中身を読んで調べる（Google ドライブから読むので、調べるのは片側 TRY か所まで）
+   */
+  const TRY = 60;
+  async function tidy(keys, cuts, isClean) {
+    const out = [];
+    for (const c of cuts) {
+      let i = keys.indexOf(c.from), j = keys.indexOf(c.to), n = 0, a = false, b = false;
+      while (i < j && n++ < TRY && !(a = await isClean(keys[i]))) i++;
+      n = 0;
+      while (a && j > i && n++ < TRY && !(b = await isClean(keys[j]))) j--;
+      if (a && b && keys[j].pts - keys[i].pts >= 1) out.push({ from: keys[i], to: keys[j] });
+    }
+    return out;
+  }
+
+  const KFRTrim = { EDGE, CLIP_EDGE, MIN, union, subtract, total, overlaps, plan, snap, cleanStart, tidy };
   if (typeof module === 'object' && module.exports) module.exports = KFRTrim;
   else root.KFRTrim = KFRTrim;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

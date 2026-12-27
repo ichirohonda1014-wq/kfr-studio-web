@@ -370,8 +370,117 @@ window.KFR_CONV = (() => {
     } catch (_) { return null; } finally { input.dispose(); }
   }
 
+  // ---------------------------------------------------------------- トリミングした部分を映像から抜く（Mac 版 lib/ffmpeg.js の trimFile と同じ考え方）
+  const SAFE = '元の映像はそのままです';
+  const HEAD = { metadataOnly: true }; // 中身を読まずに、時刻だけを知る
+  /** 無音の1こま（元の音と同じ速さ・同じ数） */
+  async function silent(MB, rate, ch) {
+    const t = new MB.BufferTarget(), out = new MB.Output({ format: new MB.Mp4OutputFormat(), target: t });
+    const s = new MB.AudioSampleSource({ codec: 'aac', bitrate: 128e3 });
+    out.addAudioTrack(s); await out.start();
+    const x = new MB.AudioSample({ data: new Float32Array(rate * ch), format: 'f32', numberOfChannels: ch, sampleRate: rate, timestamp: 0 });
+    await s.add(x); x.close(); await out.finalize();
+    const inp = new MB.Input({ source: new MB.BufferSource(t.buffer), formats: MB.ALL_FORMATS }), ps = [];
+    try { for await (const p of new MB.EncodedPacketSink(await inp.getPrimaryAudioTrack()).packets()) ps.push(p); } finally { inp.dispose(); }
+    return ps[ps.length >> 1].data;
+  }
+  async function keysOf(sink, check) {
+    const out = [];
+    for (let k = await sink.getFirstPacket(HEAD); k; k = await sink.getNextKeyPacket(k, HEAD)) { out.push({ pts: k.timestamp }); if (check) check(); }
+    return out;
+  }
+  async function countOf(track, check) {
+    let n = 0; for await (const _ of new (await lib()).EncodedPacketSink(track).packets(undefined, undefined, HEAD)) { n++; if (check && n % 2000 === 0) check(); }
+    return n;
+  }
+  /**
+   * src の映像から ranges（秒）の中身だけを抜いた mp4 を、端末の中に作る。映像は変換しない。残すコマの時刻と全体の長さは変えない。
+   * 音は、抜いた所だけを無音の1こまに置きかえる（残す所の音はそのまま）。
+   * 作った後に、区切りの時刻・コマと音の数・長さ・切れ目の絵が合うかを確かめる。合わなければ、できたものを消してエラー
+   * 返す: { blob, removed: [{ s, e }], tmp, drop }
+   */
+  async function trim(src, ranges, opt = {}) {
+    const MB = await lib(), input = open(MB, src), onProgress = opt.onProgress || (() => {});
+    const check = () => { if (opt.cancelled && opt.cancelled()) throw stopped(); };
+    let T = null, out = null, chk = null;
+    try {
+      const v = await input.getPrimaryVideoTrack(), a = await input.getPrimaryAudioTrack();
+      const codec = v && await v.getCodec(), cfg = a && await a.getDecoderConfig();
+      if (!['avc', 'hevc'].includes(codec) || (await input.getVideoTracks()).length > 1 || (a && ((await input.getAudioTracks()).length > 1 || !cfg || cfg.codec !== 'mp4a.40.2'))) {
+        throw new Error(`この映像の形は、ウェブ版では削除できません。Mac 版で削除してください。${SAFE}`);
+      }
+      const hush = a && await silent(MB, cfg.sampleRate, cfg.numberOfChannels).catch(() => { throw new Error(`この映像の音は、ウェブ版では扱えません。Mac 版で削除してください。${SAFE}`); });
+      const vs = new MB.EncodedPacketSink(v), dur = await input.computeDuration();
+      const keys = await keysOf(vs, check), near = KFRTrim.snap(keys, ranges);
+      if (!near.length) throw new Error(`消せる部分がありませんでした（トリミングした部分が短すぎます）。${SAFE}`);
+      const cuts = await KFRTrim.tidy(keys, near, async (k) => { check(); return KFRTrim.cleanStart(codec, (await vs.getKeyPacket(k.pts)).data); });
+      if (!cuts.length) throw new Error(`この映像は、途中を抜くと再生が止まってしまう作りのため、トリミングした部分を削除できません。${SAFE}。再生で飛ばすのは、今までどおり使えます`);
+
+      const gone = cuts.reduce((t, c) => t + c.to.pts - c.from.pts, 0);
+      T = await makeTarget(MB, src.size * Math.max(0.05, 1 - gone / dur) + 50e6);
+      out = makeOutput(MB, T);
+      const room = async (tr) => ({ maximumPacketCount: Math.ceil((await tr.computePacketStats(200)).averagePacketRate * dur * 1.35 + 1000) });
+      const vo = new MB.EncodedVideoPacketSource(codec), ao = a && new MB.EncodedAudioPacketSource('aac');
+      out.addVideoTrack(vo, { ...(await room(v)), rotation: await v.getRotation(), flip: await v.getFlip() }); if (a) out.addAudioTrack(ao, await room(a));
+      await out.start();
+
+      // 音は、絵と同じ時刻まで進めながら書く（別々に進めると、離れた2か所を読むことになり、同じ所を2回受け取る）
+      let sounds = 0, sound = async () => {};
+      if (a) {
+        const as = new MB.EncodedPacketSink(a); let meta = { decoderConfig: cfg }, p = await as.getFirstPacket(HEAD);
+        sound = async (until) => {
+          for (; p && p.timestamp <= until; p = await as.getNextPacket(p, HEAD)) {
+            const t = p.timestamp, off = cuts.some((c) => t >= c.from.pts && t + p.duration <= c.to.pts);
+            const real = off ? null : await as.getPacket(t);
+            if (real && Math.abs(real.timestamp - t) > 1e-6) throw new Error(`映像の音を正しく読めませんでした。${SAFE}`);
+            await ao.add(real || new MB.EncodedPacket(hush, 'key', t, p.duration), meta);
+            meta = undefined; if (++sounds % 500 === 0) check();
+          }
+        };
+      }
+      let meta = { decoderConfig: await v.getDecoderConfig() }, from = keys[0].pts, kept = 0;
+      for (let i = 0; i <= cuts.length; i++) {
+        const c = cuts[i], before = cuts[i - 1];
+        if (c && c.from.pts <= from) { from = c.to.pts; continue; } // 映像の最初から消すとき
+        const end = c ? await vs.getKeyPacket(c.from.pts, HEAD) : undefined;
+        for await (const p of vs.packets(await vs.getKeyPacket(from), end)) {
+          if (before && p.timestamp < before.to.pts - 1e-4) continue; // 再開するコマより前に出る絵は、消した所の絵を使うので捨てる
+          await sound(p.timestamp);
+          await vo.add(p, meta); meta = undefined;
+          if (++kept % 60 === 0) { check(); onProgress(Math.min(1, p.timestamp / dur)); }
+        }
+        if (c) from = c.to.pts;
+      }
+      await sound(Infinity); check();
+      vo.close(); if (a) ao.close();
+      await out.finalize(); out = null;
+
+      // できたものを確かめる（端末の中だけを読む）
+      const blob = await T.blob(), bad = () => new Error(`できた映像を確かめたところ、元の映像と合いませんでした。${SAFE}`);
+      chk = new MB.Input({ source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS });
+      const cv = await chk.getPrimaryVideoTrack(), ca = await chk.getPrimaryAudioTrack();
+      const got = await keysOf(new MB.EncodedPacketSink(cv), check);
+      const want = keys.filter((k) => !cuts.some((c) => k.pts > c.from.pts - 0.002 && k.pts < c.to.pts - 0.002));
+      if (got.length !== want.length || want.some((k, i) => Math.abs(k.pts - got[i].pts) > 0.002) || !!ca !== !!a
+        || Math.abs(await chk.computeDuration() - dur) > 0.5 || await countOf(cv, check) !== kept || (a && await countOf(ca, check) !== sounds)) throw bad();
+      if (await cv.canDecode()) { // 切れ目の手前と、再開した所が本当に絵になるか
+        const pic = new MB.VideoSampleSink(cv);
+        for (const c of cuts) for (const t of [c.from.pts - 0.002, c.to.pts + 0.002]) {
+          check(); if (t < want[0].pts) continue;
+          const s = await pic.getSample(t).catch(() => null); if (!s) throw bad();
+          const ok = Math.abs(s.timestamp - t) < 0.2; s.close(); if (!ok) throw bad();
+        }
+      }
+      return { blob, tmp: T.tmp, drop: T.drop, removed: cuts.map((c) => ({ s: Math.ceil(c.from.pts * 100) / 100, e: Math.floor(c.to.pts * 100) / 100 })) };
+    } catch (e) {
+      if (out) await out.cancel().catch(() => {});
+      if (T) await T.drop();
+      throw e;
+    } finally { input.dispose(); if (chk) chk.dispose(); }
+  }
+
   return {
-    supported, probe, queue, hold, thumb, clipThumb, readable, compose, kept: keptMade, dropKept, clean, busy: () => busy > 0,
+    supported, probe, queue, trim, hold, thumb, clipThumb, readable, compose, kept: keptMade, dropKept, clean, busy: () => busy > 0,
     /** 書き出すクリップ1本（元の大きさのまま・高画質） */
     master: (src, start, end, opt = {}) => run(src, { ...opt, force: true, start, end, quality: 1.5 }),
     /** 選手に送るクリップ（720p まで） */
@@ -384,4 +493,4 @@ window.KFR_CONV = (() => {
   };
 })();
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

@@ -120,7 +120,7 @@ async function openTrimEditor(gid) {
         <button type="button" class="btn sec sm" data-tr="tail" title="今の位置から映像の最後までをトリミングします">今の位置〜最後</button>
       </div>
       <div class="ph" style="margin:10px 0 4px">トリミング <small>${cs.length ? `${cs.length}か所・計 ${fmtTime(total)}` : 'まだありません'}</small></div>
-      ${!cs.length ? '' : window.KFR_WEB ? '<p class="muted small">トリミングした部分を映像から削除して、ドライブの容量を減らすのは、Mac 版でできます。</p>' : `<div class="cutbtns"><button type="button" class="btn danger sm" data-tr="purge" title="トリミングした部分を、Google ドライブの映像のファイルから消して、小さくします">トリミングした部分を映像から削除…</button></div>`}
+      ${!cs.length ? '' : window.KFR_WEB && !KFR_WEB.canTrim() ? '<p class="muted small">トリミングした部分を映像から削除して、ドライブの容量を減らすのは、パソコンの Chrome・Edge か Mac 版でできます。</p>' : `<div class="cutbtns"><button type="button" class="btn danger sm" data-tr="purge" title="トリミングした部分を、Google ドライブの映像のファイルから消して、小さくします">トリミングした部分を映像から削除…</button></div>`}
       ${cs.length ? `<div class="cutlist">${cs.map((c, i) => `<div class="cutrow">
         <span class="mono">${fmtTime(c.s)} 〜 ${fmtTime(c.e)}</span><small class="muted">${fmtTime(c.e - c.s)}${goneIn(c) ? ' ・ 映像から削除済み' : ''}</small><div class="hspacer"></div>
         <button type="button" class="btn sec xs" data-tr="check:${i}" title="少し前から再生して、飛ばし方を確かめます">▶ 確かめる</button>
@@ -198,7 +198,7 @@ async function openTrimEditor(gid) {
   if (st.purge) await purgeTrim(gid);
 }
 
-// ---------------------------------------------------------------- トリミングした部分を映像から削除（管理者だけ・Mac 版だけ）
+// ---------------------------------------------------------------- トリミングした部分を映像から削除（管理者だけ。Mac 版と、パソコンの Chrome・Edge のウェブ版）
 /** この試合のクリップ全部（他の人の「自分だけ」も）。そこを消してしまわないためだけに使う（中身・本数の内訳は画面に出さない） */
 const allClipsOf = (gid) => KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me, { withPrivate: true }).db.clips.filter((c) => c.gameId === gid);
 const TRIMMING = new Set();
@@ -208,6 +208,10 @@ async function purgeTrim(gid) {
   if (!g || !rel) return toast('この試合の映像は、まだチームのフォルダに届いていません', 'err');
   if (offlineStop('映像からの削除は')) return;
   if (TRIMMING.has(gid) || (g.video.next && g.video.next.from === rel)) return toast('この試合は、いま削除の作業をしているところです');
+  if (window.KFR_WEB) {
+    if ((await api.trimPending()).some((x) => x.gameId === gid && x.ready && x.from === rel) && await resumeTrim(gid)) return;
+    await latestClips(); // ほかの人が作ったばかりのクリップを受け取ってから、消す範囲を決める
+  }
   // 途中で切れた映像から作り直すと、欠けたまま切り替わるおそれがあるので始めない
   const st = (await api.teamSyncState([rel]))[rel];
   if (KFRGameSearch.brokenVideo(g, st)) return toast('Google ドライブの映像が途中で切れているので、削除できません。先に元の映像で送り直してください', 'err', 9000);
@@ -221,17 +225,40 @@ async function purgeTrim(gid) {
     + '消した部分は、トリミングを取り消しても見られなくなります。アプリからは元に戻せません。'
     + (p.kept ? ` トリミングした部分にクリップが ${p.kept}本 あるので、その前後は残します。` : '')
     + ' クリップ・プレイリストの位置は変わりません。元の映像は Google ドライブのゴミ箱に入り、ゴミ箱から消えたとき（最大30日後）に空き容量が増えます。'
-    + ' 終わるまでアプリを開いたままにしてください。', '映像から削除する');
+    + (window.KFR_WEB ? ' 映像を一度受け取って、小さくしてから送り直すので、長い試合では時間がかかります。終わるまで、この画面を開いたままにしてください。' : ' 終わるまでアプリを開いたままにしてください。'), '映像から削除する');
   if (!ok) return;
+  await makeTrimmed(gid, p.ranges);
+}
+/** ウェブ版: ほかの人の変更を受け取る（つながっていなければ、今あるもののまま） */
+async function latestClips() { try { await api.teamRefresh(); await new Promise((r) => setTimeout(r, 400)); } catch (_) {} }
+/** ウェブ版: 途中で閉じた削除の続き。消した所に後からクリップが作られていたら、できた映像は使わずに捨てる。続けたら true */
+async function resumeTrim(gid) {
+  await latestClips();
+  const x = (await api.trimPending()).find((q) => q.gameId === gid), g = game(gid);
+  if (!x) return false;
+  if (!isAdmin() || !g || gameRel(g) !== x.from || g.video.next || allClipsOf(gid).some((c) => KFRTrim.overlaps(x.removed, { s: c.start, e: c.end }))) {
+    if (x.rel && !(g && gameRel(g) === x.rel) && !(g && g.video.next && g.video.next.rel === x.rel)) await removeTeamFiles([x.rel]);
+    await api.trimForget(gid);
+    return false;
+  }
+  if (!x.rel) toast(`「${g.title}」のトリミングした部分の削除を、続きから進めます`, '', 6000);
+  await makeTrimmed(gid, []);
+  return true;
+}
+/** 小さくした映像を作って送り、記録に「次の映像」として書く。切り替えは library.js の finishTrims */
+async function makeTrimmed(gid, ranges) {
+  const g = game(gid), rel = gameRel(g), removed = gameRemoved(g);
+  if (TRIMMING.has(gid)) return;
   TRIMMING.add(gid);
   try {
-    const r = await api.trimDelete({ gameId: gid, title: g.title, rel, ranges: p.ranges, jobId: startJob('トリミングした部分を削除') });
+    const r = await api.trimDelete({ gameId: gid, title: g.title, rel, ranges, jobId: startJob('トリミングした部分を削除') });
     const cur = game(gid);
-    if (!cur || gameRel(cur) !== rel) { removeTeamFiles([r.rel]); return toast('作業の間に試合映像が変わったので、削除をやめました', 'err', 8000); }
+    if (!cur || gameRel(cur) !== rel) { removeTeamFiles([r.rel]); if (window.KFR_WEB) api.trimForget(gid); return toast('作業の間に試合映像が変わったので、削除をやめました', 'err', 8000); }
     put('games', { id: gid, video: { ...cur.video, next: { rel: r.rel, size: r.size, removed: KFRTrim.union(removed, r.removed), from: rel, by: S.me } } });
-    toast('小さくした映像を Google ドライブに送っています。届いたら自動で切り替えます（アプリを開いたままにしてください）', '', 8000);
+    if (window.KFR_WEB) await api.trimForget(gid);
+    else toast('小さくした映像を Google ドライブに送っています。届いたら自動で切り替えます（アプリを開いたままにしてください）', '', 8000);
     S.views.library.finishTrims();
   } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

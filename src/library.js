@@ -254,13 +254,32 @@ S.views.library = (() => {
    *   → 3. 公開中の選手ページを公開し直す → 4. 前の映像をゴミ箱へ。途中でアプリを閉じても、次に開いたとき続きから
    */
   let finishing = false;
+  const reopened = new Set();
+  /** ウェブ版: 画面を閉じて止まっていた削除を、開き直したときに続ける（作り終えていたものだけ。1つの試合につき1回） */
+  async function reopenTrims() {
+    for (const x of await api.trimPending()) {
+      if (reopened.has(x.gameId)) continue;
+      reopened.add(x.gameId);
+      if (x.ready) resumeTrim(x.gameId).then((ok) => { if (!ok) stopped(x.gameId); }, (e) => console.warn('trim', e.message));
+      else { await api.trimForget(x.gameId); stopped(x.gameId); }
+    }
+    function stopped(id) {
+      const g = game(id);
+      if (g) toast(`「${g.title}」のトリミングした部分の削除は、途中で止まりました。元の映像はそのままです。もう一度「編集 ▾」→「トリミング」から始めてください`, 'err', 12000);
+    }
+  }
   async function finishTrims() {
-    if (finishing || window.KFR_WEB || !isAdmin() || !S.health || S.health.cutOff || S.offline) return;
+    if (finishing || !isAdmin() || !S.health || S.health.cutOff || S.offline) return;
     finishing = true;
     try {
+      if (window.KFR_WEB) await reopenTrims();
       for (const { id } of [...S.db.games]) {
         let v = (game(id) || {}).video || {};
-        const n = v.next;
+        let n = v.next;
+        if (n && n.by === S.me && window.KFR_WEB) { // 切り替える前に、ほかの人が作ったばかりのクリップを受け取る
+          await latestClips();
+          v = (game(id) || {}).video || {}; n = v.next;
+        }
         if (n && n.by === S.me) {
           const { next, ...rest } = v;
           const clash = allClipsOf(id).some((c) => KFRTrim.overlaps(KFRTrim.subtract(n.removed, gameRemoved(game(id))), { s: c.start, e: c.end }));
@@ -272,12 +291,14 @@ S.views.library = (() => {
           }
           const st = (await api.teamSyncState([n.rel]))[n.rel] || {};
           if (!st.exists || !st.uploaded || !game(id)) continue; // まだ届いていない。次の回に
+          if (window.KFR_WEB && st.size !== n.size) { console.warn('trim size', n.rel, st.size, n.size); continue; } // 大きさが合わないものには切り替えない
           S.present[n.rel] = true; S.sync[n.rel] = st;
           v = { ...rest, rel: n.rel, size: n.size, removed: n.removed, prev: { rel: v.rel, by: S.me } };
           put('games', { id, video: v });
         }
         if (v.prev && v.prev.by === S.me) {
           if (!(await S.views.share.republishGame(id, v.prev.rel)) || !game(id)) continue;
+          if (window.KFR_WEB && !(await api.teamFlush())) continue; // 切り替えた記録が届く前に、元の映像を動かさない（次の回に）
           const moved = await removeTeamFiles([v.prev.rel]);
           if (!game(id)) continue;
           const { prev, ...rest } = game(id).video;
@@ -635,4 +656,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

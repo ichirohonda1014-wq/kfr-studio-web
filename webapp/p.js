@@ -342,6 +342,21 @@
     };
     /** i 行目の見出しの中身の終わり */
     var endOf = function (i) { var j = i + 1; while (j < doc.length && !(doc[j].t === 'h' && doc[j].lv <= doc[i].lv)) j++; return j; };
+    /** i 行目の三角ボタンで畳める範囲の終わり（見出しは中身全体、本文は下の入れ子リスト・字下げ行） */
+    var foldEndOf = function (i) {
+      var r = doc[i];
+      if (r.t === 'h') return endOf(i);
+      if (r.t !== 'p') return i + 1;
+      var ind = r.i || 0, j = i + 1, last = i + 1;
+      while (j < doc.length && doc[j].t !== 'h') {
+        if (doc[j].t === 'p') { if ((doc[j].i || 0) <= ind) break; last = j + 1; }
+        else if (last > i + 1) last = j + 1;
+        else break;
+        j++;
+      }
+      return last;
+    };
+    var markHtml = function (r) { var m = r.lm || (r.li ? '\u2022' : ''); return m ? '<span class="p-lm">' + esc(m) + '</span>' : ''; };
     // 出す深さ: 見出し n まで（n の中は畳む）。0 は全部。手で開く・畳むと、どれでもなくなる
     var deep = 0, depth = 0; doc.forEach(function (r) { if (r.t === 'h') deep = Math.max(deep, r.lv); });
     var setDepth = function (n) { depth = n; shut = {}; if (n) doc.forEach(function (r, i) { if (r.t === 'h' && r.lv >= n && endOf(i) > i + 1) shut[i] = 1; }); };
@@ -350,23 +365,30 @@
 
     var heads = doc.map(function (r, i) { return { r: r, i: i }; }).filter(function (x) { return x.r.t === 'h' && x.r.lv <= 2; });
     app.innerHTML = '<div class="p-top p-stick" id="dTop"><button class="back" id="pBack">‹ 一覧</button><div class="ttl">' + esc(b.title || 'プレーブック') + '</div>' + (heads.length > 1 ? '<button class="back" id="dTocBtn">目次</button>' : '') + '</div>' +
-      '<div class="p-toc" id="dToc" style="display:none">' + heads.map(function (x) { return '<button class="t' + x.r.lv + '" data-to="' + x.i + '">' + '<span>' + esc(x.r.text || '（名前のない見出し）') + '</span><em></em></button>'; }).join('') + '</div>' +
+      '<div class="p-toc" id="dToc" style="display:none">' + heads.map(function (x) { return '<button class="t' + x.r.lv + '" data-to="' + x.i + '">' + '<span>' + (x.r.lm ? esc(x.r.lm) + ' ' : '') + esc(x.r.text || '（名前のない見出し）') + '</span><em></em></button>'; }).join('') + '</div>' +
       '<div class="p-doc" id="dDoc">' + (deep ? '<div class="p-dall" id="dAll">' + [1, 2, 3, 4].filter(function (n) { return n <= deep; }).concat(0).map(function (n) { return '<button data-lv="' + n + '">' + (n ? (n === 1 ? '見出し' : '') + n + 'まで' : 'すべて') + '</button>'; }).join('') + '</div>' : '') + doc.map(function (r, i) {
-        var c = r.t === 'v' ? strip(r, i + '.v') : r.t === 'h' ? '<div class="p-dh h' + r.lv + '" data-h="' + i + '"><i></i><span>' + body(r, i) + '</span><em></em></div>' : '<div class="p-dp' + (r.li ? ' li' : '') + (r.i ? ' i' + r.i : '') + '">' + (body(r, i) || '<br>') + '</div>';
+        var has = foldEndOf(i) > i + 1;
+        var fbtn = has ? '<button type="button" class="p-fold" data-fold="' + i + '" aria-label="開く・畳む"></button>' : '<span class="p-fold off"></span>';
+        var c = r.t === 'v' ? strip(r, i + '.v')
+          : r.t === 'h' ? '<div class="p-dh h' + r.lv + '" data-h="' + i + '">' + fbtn + markHtml(r) + '<span class="p-ht">' + body(r, i) + '</span><em></em></div>'
+          : '<div class="p-dp' + (r.i ? ' i' + r.i : '') + '">' + fbtn + markHtml(r) + '<span class="p-pt">' + (body(r, i) || '<br>') + '</span></div>';
         return '<div class="p-dr" id="dr' + i + '">' + c + (r.more || []).map(function (m, n) { return strip(m, i + '.m.' + n); }).join('') + '</div>';
       }).join('') + '</div>';
     var $ = function (id) { return document.getElementById(id); };
     var closeVideo = function () { if (!box) return; stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; };
-    /** 開いている見出しに合わせて、行を出す・隠す */
+    /** 開いている見出し・入れ子リストに合わせて、行を出す・隠す */
     var draw = function () {
       var hide = 0;
       doc.forEach(function (r, i) {
-        var el = $('dr' + i), off = i < hide, has = r.t === 'h' && endOf(i) > i + 1;
+        var el = $('dr' + i), off = i < hide, has = foldEndOf(i) > i + 1;
         el.style.display = off ? 'none' : '';
         if (off && box && box.parentNode === el) closeVideo();
-        if (r.t !== 'h') return;
-        el.firstChild.firstChild.textContent = !has ? '' : shut[i] ? '▸' : '▾';
-        if (has && shut[i]) { if (!off) hide = endOf(i); }
+        var fb = el.querySelector('[data-fold]');
+        if (fb) {
+          fb.textContent = !has ? '' : shut[i] ? '\u25b8' : '\u25be';
+          fb.setAttribute('aria-expanded', has && !shut[i] ? 'true' : 'false');
+        }
+        if (has && shut[i] && !off) hide = Math.max(hide, foldEndOf(i));
       });
       Array.prototype.forEach.call(app.querySelectorAll('[data-lv]'), function (el) { el.className = +el.getAttribute('data-lv') === depth ? 'on' : ''; });
       marks();
@@ -434,10 +456,18 @@
     $('dDoc').onclick = function (e) {
       var lv = e.target.closest('[data-lv]'); if (lv) { setDepth(+lv.getAttribute('data-lv')); draw(); return; }
       if (box && box.contains(e.target)) return;
+      var f = e.target.closest('[data-fold]');
+      if (f) {
+        var fi = +f.getAttribute('data-fold'); if (foldEndOf(fi) === fi + 1) return;
+        if (shut[fi]) delete shut[fi]; else shut[fi] = 1;
+        depth = -1;
+        draw();
+        return;
+      }
       var v = e.target.closest('[data-v]'), h = e.target.closest('[data-h]');
       if (v) { openVideo(v.getAttribute('data-v')); return; }
       if (!h) return;
-      var i = +h.getAttribute('data-h'); if (endOf(i) === i + 1) return;
+      var i = +h.getAttribute('data-h'); if (foldEndOf(i) === i + 1) return;
       if (shut[i]) delete shut[i]; else shut[i] = 1;
       depth = -1;
       draw();
@@ -673,4 +703,4 @@
   start();
 })();
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

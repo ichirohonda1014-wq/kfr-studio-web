@@ -725,7 +725,7 @@
     forgetToken: () => { H.token = ''; H.exp = 0; H.email = ''; localStorage.removeItem('kfr.token'); sessionStorage.removeItem('kfr.token'); },
     /** 選手サイトの住所（前にこの端末で開いたもの） */
     playerUrl: (s) => `p.html${MOCK ? '?mock=' + encodeURIComponent(MOCK) : ''}#k=${encodeURIComponent(s.k)}&p=${encodeURIComponent(s.p)}`,
-    machine: () => H.machine || '',
+    machine: () => H.machine || '', canTrim,
     leaving: () => { H.leaving = true; },
     /** この試合の映像が、もう Google ドライブに届いているか（名前に [試合の番号] を付けている。届き終わったものだけが一覧に出る） */
     uploaded(gameId) {
@@ -1121,6 +1121,58 @@
     });
   }
 
+  // ---------------------------------------------------------------- トリミングした部分を映像から削除（Mac 版 main.js の game:trimDelete と同じ役。データ仕様書 4.2）
+  /*
+   * 新しい映像を「別のファイル」として置くまで。元の映像にはさわらない（切り替えとゴミ箱は src/library.js finishTrims）。
+   * 途中で閉じたときのために、kfr.up.trim-<試合の番号> に trim: { from（元の映像）, name, removed, size, rel（送り終えたら） } と、できた動画（made）・送り先（to）を覚える
+   */
+  const trimKey = (gameId) => 'trim-' + gameId;
+  function canTrim() { return ['chrome', 'edge'].includes(KFR_INSTALL.browserOf(navigator)) && !!window.KFR_CONV && !!navigator.locks; } // iPad は、本物で確かめてから
+  async function trimDelete({ gameId, title, rel, ranges, jobId }) {
+    if (!canTrim() || !(await KFR_CONV.supported())) throw new Error('パソコンの Chrome か Edge の新しい版で開くか、Mac 版で削除してください');
+    return navigator.locks.request('kfr-up-' + trimKey(gameId), { ifAvailable: true }, (lock) => {
+      if (!lock) throw new Error('この試合は、別のタブで削除の作業をしているところです');
+      return runJob(jobId, `トリミングした部分を削除: ${title}`, (cancelled) => trimNow({ gameId, rel, ranges, jobId, cancelled }));
+    });
+  }
+  async function trimNow({ gameId, rel, ranges, jobId, cancelled }) {
+    const id = trimKey(gameId), had = upGet(id), show = (ratio, message) => job(jobId, { ratio, message: `${message}（${KEEP}）` });
+    let t = had && had.trim && had.trim.from === rel ? had.trim : null, made = null;
+    if (t && t.rel) return { rel: t.rel, size: t.size, removed: t.removed };
+    if (t && had.made) made = await KFR_CONV.kept(had.made.tmp, had.made.size);
+    if (!made) {
+      await upDrop(id);
+      if (!ranges.length) throw new Error('小さくした映像がこの端末に残っていませんでした。元の映像はそのままです。もう一度「編集 ▾」→「トリミング」から始めてください');
+      const L = H.localGames[gameId], own = L && L.savedFrom === rel ? localFile(gameId) : null; // この端末に保存した同じ映像があれば、それを読む
+      const src = own || await driveSrc(rel);
+      const base = rel.split('/').pop().replace(/\.[^.]+$/, '').replace(/（削除済み \d+）$/, '');
+      upSet(id, { trim: { from: rel } });
+      try {
+        made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.trim(src, ranges, { cancelled, onProgress: (r) => show(r * 0.5, `${own ? '' : '映像を受け取りながら、'}トリミングした部分を抜いています ${pct(r)}`) }); });
+        if (made.blob.size >= src.size) { await made.drop(); throw new Error('小さくなりませんでした。元の映像はそのままです'); }
+      } catch (e) { await upDrop(id); throw e; }
+      t = { from: rel, name: `${base}（削除済み ${Date.now()}）.mp4`, removed: made.removed, size: made.blob.size };
+      upSet(id, { trim: t, ...(made.tmp ? { made: { tmp: made.tmp, size: t.size } } : {}) });
+    }
+    const key = Object.keys(DIRS).find((k) => DIRS[k] === rel.split('/')[0]), to = `${DIRS[key]}/${t.name}`;
+    try {
+      await scanMedia();
+      if (!H.rel2id[to]) addFile(to, await uploadBlob(await ensureDir(key), t.name, made.blob, (r) => show(0.5 + r * 0.5, `小さくした映像を送っています ${pct(r)}`), cancelled, '', id), t.size, 'video/mp4'); // もうあれば、送り終えた直後に閉じていた
+    } catch (e) {
+      if (e.cancelled || !made.tmp) { await made.drop(); await upDrop(id); throw e; }
+      throw new Error('小さくした映像を送れませんでした。元の映像はそのままです。もう一度「トリミングした部分を映像から削除…」を押すと、続きから送れます');
+    }
+    upSet(id, { trim: { ...t, rel: to }, made: null }); // 記録に書き終わるまでは覚えておく（trimForget で消す）
+    await made.drop();
+    return { rel: to, size: t.size, removed: t.removed };
+  }
+  /** 途中で閉じた作業: [{ gameId, from, removed, ready（作り終えていて、続きから送れる・送り終えている） }]。別のタブで作業中のものは入れない */
+  async function trimPending() {
+    const ids = upIds().filter((k) => k.startsWith('trim-') && upGet(k)); if (!ids.length || !navigator.locks) return [];
+    const held = new Set((await navigator.locks.query()).held.map((l) => l.name));
+    return ids.filter((k) => !held.has('kfr-up-' + k)).map((k) => { const r = upGet(k), t = r.trim || {}; return { gameId: k.slice(5), from: t.from, removed: t.removed || [], rel: t.rel || '', ready: !!(t.rel || r.made) }; });
+  }
+
   // ---------------------------------------------------------------- 書き出し（convert.js の compose。だめなときは再生しながら録画 = record.js）
   const recItem = (it, extra = {}) => ({ url: H.rel2id[it.rel] ? `media/${H.rel2id[it.rel]}` : '', start: it.start, end: it.end, title: it.title, telop: it.telop, ...extra });
   // 書き出し先: Chrome・Edge は場所を選べる。ほかのブラウザ（Safari・iPad）はダウンロードに入る
@@ -1346,10 +1398,11 @@
     // ライブコーディング（この端末だけに保存。webapp/livestore.js）
     liveList: async () => LIVE.list(), liveTrash: async (id) => LIVE.trash(id), liveRestore: async (id) => LIVE.restore(id),
     liveSave: async (s) => { if (navigator.storage && navigator.storage.persist && !H.persisted) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {}); return LIVE.save(s); },
+    trimDelete, trimPending, trimForget: (gameId) => upDrop(trimKey(gameId)),
     canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames: (o) => upLock(o.gameId, () => joinGames(o)), shareCut, shareLite,
     sharePublish, shareUnpublish, shareCheck, shareViews, teamRefresh: poll,
 
   };
 })();
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

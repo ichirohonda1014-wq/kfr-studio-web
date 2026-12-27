@@ -17,6 +17,8 @@
  */
 (function (root) {
   const MAX_LV = 4, MAX_INDENT = 2;
+  const UL_STYLES = ['', 'disc', 'circle', 'square', 'dash'];
+  const OL_STYLES = ['', 'dec', 'alpha', 'roman', 'paren', 'circle'];
   const STEP = 1024;    // 端に足すときの間。広くとって、間に何度入れても詰まりにくくする
   const MIN_GAP = 1e-6; // これより詰まったら、その冊だけ番号を振り直す
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
@@ -27,6 +29,15 @@
   const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId));
   const lvOf = (b) => clamp(Math.round(num(b.lv, 1)), 1, MAX_LV);
   const indentOf = (b) => clamp(Math.round(num(b.indent)), 0, MAX_INDENT);
+  /** リストの種類。'ul'（箇条書き）・'ol'（番号付き）・''（なし）。前の版の list: true は 'ul' として読む */
+  const listOf = (b) => (!b || !b.list ? '' : b.list === 'ol' ? 'ol' : 'ul');
+  /** リストの記号の指定。'' は階層ごとの既定 */
+  function listStyleOf(b) {
+    const k = listOf(b), s = b && typeof b.listStyle === 'string' ? b.listStyle : '';
+    if (k === 'ol') return OL_STYLES.includes(s) ? s : '';
+    if (k === 'ul') return UL_STYLES.includes(s) ? s : '';
+    return '';
+  }
 
   /** 並び順。order が同じなら ID の順（どの端末でも同じ順になる） */
   const byOrder = (a, b) => num(a.order) - num(b.order) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -96,8 +107,8 @@
     const set = new Set(ids), to = new Map();
     list.forEach((b, i) => {
       if (!set.has(b.id) || !isText(b)) return;
-      if (!lv) { if (isHead(b)) to.set(b.id, { id: b.id, t: 'p', list: false, indent: 0 }); return; }
-      if (!isHead(b)) { to.set(b.id, { id: b.id, t: 'h', lv, list: false, indent: 0 }); return; }
+      if (!lv) { if (isHead(b)) to.set(b.id, { id: b.id, t: 'p', indent: 0 }); return; }
+      if (!isHead(b)) { to.set(b.id, { id: b.id, t: 'h', lv, indent: 0 }); return; }
       const d = lv - lvOf(b);
       to.set(b.id, { id: b.id, lv });
       for (let k = i + 1; d && k < endOf(list, i); k++) if (isHead(list[k]) && !set.has(list[k].id)) to.set(list[k].id, { id: list[k].id, lv: lvOf(list[k]) + d });
@@ -108,13 +119,138 @@
     return { patches };
   }
 
-  /** 本文の箇条書きを付ける・外す（全部付いていれば外す） */
-  function toggleList(list, ids) {
-    const set = new Set(ids), ps = list.filter((b) => set.has(b.id) && isBody(b));
-    if (!ps.length) return { error: '箇条書きにできるのは本文の行だけです' };
-    const on = !ps.every((b) => b.list);
-    return { patches: ps.filter((b) => !!b.list !== on).map((b) => ({ id: b.id, list: on })) };
+  // ------------------------------------------------------------------ リスト（箇条書き・番号付き）
+  function toAlpha(n) {
+    let s = '', x = Math.max(1, Math.floor(n));
+    while (x > 0) { x--; s = String.fromCharCode(97 + (x % 26)) + s; x = Math.floor(x / 26); }
+    return s;
   }
+  const ROMAN = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+  function toRoman(n) {
+    let x = Math.max(1, Math.floor(n)), s = '';
+    for (const [v, r] of ROMAN) while (x >= v) { s += r; x -= v; }
+    return s;
+  }
+  function toCircled(n) {
+    const x = Math.max(1, Math.floor(n));
+    if (x <= 20) return String.fromCharCode(0x2460 + x - 1);
+    if (x <= 35) return String.fromCharCode(0x3251 + x - 21);
+    if (x <= 50) return String.fromCharCode(0x32B1 + x - 36);
+    return `(${x})`;
+  }
+  const UL_MARK = { disc: '•', circle: '◦', square: '▪', dash: '–' };
+  const UL_DEFAULT = ['disc', 'circle', 'square'];
+  const OL_DEFAULT = ['dec', 'alpha', 'roman'];
+  /** 1行のリスト記号の文字 */
+  function formatMarker(kind, style, depth, count) {
+    if (kind === 'ul') return UL_MARK[style || UL_DEFAULT[depth % UL_DEFAULT.length]] || '•';
+    if (kind === 'ol') {
+      const s = style || OL_DEFAULT[depth % OL_DEFAULT.length];
+      if (s === 'alpha') return `${toAlpha(count)}.`;
+      if (s === 'roman') return `${toRoman(count)}.`;
+      if (s === 'paren') return `(${count})`;
+      if (s === 'circle') return toCircled(count);
+      return `${count}.`;
+    }
+    return '';
+  }
+  /**
+   * 冊の並び list から、各行のリスト記号を求める → Map<行の ID, 記号の文字>
+   *   - 既定では階層ごとに記号が変わる（箇条書き: • → ◦ → ▪ / 番号付き: 1. → a. → i.）
+   *   - 見出しの深さは、上の見出しのうち同じリスト種類の数。本文の深さは字下げ（0〜2）
+   *   - 映像の行が間に入っても、連番は途切れない
+   */
+  function listMarkers(list) {
+    const out = new Map();
+    const hKinds = new Array(MAX_LV + 1).fill(''), hCounts = new Array(MAX_LV + 1).fill(0);
+    const pCounts = new Array(MAX_INDENT + 1).fill(0);
+    for (const b of list || []) {
+      if (isHead(b)) {
+        const lv = lvOf(b), k = listOf(b);
+        pCounts.fill(0);
+        for (let x = lv + 1; x <= MAX_LV; x++) { hCounts[x] = 0; hKinds[x] = ''; }
+        hKinds[lv] = k;
+        if (k === 'ol') {
+          hCounts[lv]++;
+          let d = 0; for (let x = 1; x < lv; x++) if (hKinds[x] === 'ol') d++;
+          out.set(b.id, formatMarker('ol', listStyleOf(b), d, hCounts[lv]));
+        } else if (k === 'ul') {
+          hCounts[lv] = 0;
+          let d = 0; for (let x = 1; x < lv; x++) if (hKinds[x] === 'ul') d++;
+          out.set(b.id, formatMarker('ul', listStyleOf(b), d, 0));
+        } else hCounts[lv] = 0;
+      } else if (isBody(b)) {
+        const ind = indentOf(b), k = listOf(b);
+        for (let x = ind + 1; x <= MAX_INDENT; x++) pCounts[x] = 0;
+        if (k === 'ol') {
+          pCounts[ind]++;
+          out.set(b.id, formatMarker('ol', listStyleOf(b), ind, pCounts[ind]));
+        } else if (k === 'ul') {
+          pCounts[ind] = 0;
+          out.set(b.id, formatMarker('ul', listStyleOf(b), ind, 0));
+        } else pCounts[ind] = 0;
+      }
+    }
+    return out;
+  }
+  /** 単一行の記号指定時に、同じ親・同じ段で続いている同じ種類のリスト行をまとめて集める */
+  function sameListGroup(list, idx, kind) {
+    const b = list[idx], out = [b];
+    if (isHead(b)) {
+      const lv = lvOf(b);
+      for (let i = idx - 1; i >= 0; i--) {
+        if (!isHead(list[i])) continue;
+        const x = lvOf(list[i]);
+        if (x < lv) break;
+        if (x === lv) { if (listOf(list[i]) === kind) out.unshift(list[i]); else break; }
+      }
+      for (let i = idx + 1; i < list.length; i++) {
+        if (!isHead(list[i])) continue;
+        const x = lvOf(list[i]);
+        if (x < lv) break;
+        if (x === lv) { if (listOf(list[i]) === kind) out.push(list[i]); else break; }
+      }
+      return out;
+    }
+    const ind = indentOf(b);
+    for (let i = idx - 1; i >= 0; i--) {
+      if (isHead(list[i])) break;
+      if (!isBody(list[i])) continue;
+      const x = indentOf(list[i]);
+      if (x < ind) break;
+      if (x === ind) { if (listOf(list[i]) === kind) out.unshift(list[i]); else break; }
+    }
+    for (let i = idx + 1; i < list.length; i++) {
+      if (isHead(list[i])) break;
+      if (!isBody(list[i])) continue;
+      const x = indentOf(list[i]);
+      if (x < ind) break;
+      if (x === ind) { if (listOf(list[i]) === kind) out.push(list[i]); else break; }
+    }
+    return out;
+  }
+  /**
+   * リスト（箇条書き 'ul'・番号付き 'ol'）を付ける・外す・記号を変える。見出し1〜4にも本文にも付けられる
+   * style を省くとトグル（選んだ行が全部同じ種類なら外す）。style を渡すとその記号にする（1行だけ選んで既に同じ種類なら、同じ段の続きもそろえる）
+   */
+  function setList(list, ids, kind, style) {
+    const set = new Set(ids), ts = list.filter((b) => set.has(b.id) && isText(b));
+    if (!ts.length) return { error: 'リストにできるのは見出しと本文の行だけです' };
+    if (style === undefined) {
+      const off = !kind || ts.every((b) => listOf(b) === kind);
+      if (off) return { patches: ts.filter((b) => listOf(b) || b.listStyle).map((b) => ({ id: b.id, list: false, listStyle: '' })) };
+      return { patches: ts.filter((b) => listOf(b) !== kind).map((b) => ({ id: b.id, list: kind, listStyle: '' })) };
+    }
+    const valid = kind === 'ol' ? (OL_STYLES.includes(style) ? style : '') : kind === 'ul' ? (UL_STYLES.includes(style) ? style : '') : '';
+    let targets = ts;
+    if (ts.length === 1 && listOf(ts[0]) === kind) {
+      const idx = list.findIndex((b) => b.id === ts[0].id);
+      if (idx >= 0) targets = sameListGroup(list, idx, kind);
+    }
+    return { patches: targets.filter((b) => listOf(b) !== kind || listStyleOf(b) !== valid).map((b) => ({ id: b.id, list: kind, listStyle: valid })) };
+  }
+  /** 箇条書きの付け外し（setList の短縮） */
+  const toggleList = (list, ids) => setList(list, ids, 'ul');
 
   // ------------------------------------------------------------------ 並び順
   /**
@@ -164,9 +300,24 @@
     return { before: null };
   }
 
+  /** 畳める範囲の終わり。見出しは endOf、本文はすぐ下に字下げが深い行（入れ子リストなど）が続く間 */
+  function foldEndOf(list, i) {
+    if (isHead(list[i])) return endOf(list, i);
+    if (!isBody(list[i])) return i + 1;
+    const ind = indentOf(list[i]);
+    let j = i + 1, last = i + 1;
+    while (j < list.length && !isHead(list[j])) {
+      if (isBody(list[j])) { if (indentOf(list[j]) <= ind) break; last = j + 1; }
+      else if (last > i + 1) last = j + 1;
+      else break;
+      j++;
+    }
+    return last;
+  }
+
   // ------------------------------------------------------------------ 見せ方
   /**
-   * 画面に出す行。depth: 1〜4 はその段までの見出しだけ、0 はすべて。folded: 畳んだ見出しの ID
+   * 画面に出す行。depth: 1〜4 はその段までの見出しだけ、0 はすべて。folded: 畳んだ見出し・入れ子リストの ID
    * → [{ b, under: 上の見出しの段（本文の字下げに使う）, inside: 中に出せる行があるか, folded }]
    */
   function visible(list, depth, folded) {
@@ -177,8 +328,8 @@
       if (isHead(b)) under = lvOf(b);
       if (i < skip || !show(b)) return;
       let inside = false;
-      if (isHead(b)) {
-        const end = endOf(list, i);
+      if (isHead(b) || (!depth && isBody(b))) {
+        const end = foldEndOf(list, i);
         for (let k = i + 1; k < end && !inside; k++) inside = show(list[k]);
         if (inside && folded.has(b.id)) skip = end;
       }
@@ -186,9 +337,16 @@
     });
     return out;
   }
-  /** この行を出すために開く見出し（上にある見出しの ID） */
+  /** この行を出すために開く行（上にある見出しと、入れ子の親の本文の ID） */
   function parentsOf(list, id) {
     const i = list.findIndex((b) => b.id === id), out = [];
+    if (i < 0) return out;
+    if (isBody(list[i])) {
+      let ind = indentOf(list[i]);
+      for (let k = i - 1; k >= 0 && ind > 0 && !isHead(list[k]); k--) {
+        if (isBody(list[k]) && indentOf(list[k]) < ind) { out.push(list[k].id); ind = indentOf(list[k]); }
+      }
+    }
     let lv = isHead(list[i]) ? lvOf(list[i]) : MAX_LV + 1;
     for (let k = i - 1; k >= 0 && lv > 1; k--) if (isHead(list[k]) && lvOf(list[k]) < lv) { out.push(list[k].id); lv = lvOf(list[k]); }
     return out;
@@ -213,13 +371,13 @@
   /** 書式つきの貼り付け（Google ドキュメントなど）→ [{ text, indent, heading?, list? }]。書式は持ち込まない */
   function linesFromHtml(rootNode) {
     const out = [];
-    let buf = '', at = { list: false, depth: 0, margin: 0, heading: 0 };
+    let buf = '', at = { list: '', depth: 0, margin: 0, heading: 0 };
     const flush = () => {
       const text = buf.replace(/\u00a0/g, ' ').replace(/[\r\n]+/g, ' ').trim();
       buf = '';
       if (!text) return;
       const o = { text, indent: Math.min(MAX_INDENT, at.list ? Math.max(0, at.depth - 1) : at.margin) };
-      if (at.heading) o.heading = at.heading; else if (at.list) o.list = true;
+      if (at.heading) o.heading = at.heading; else if (at.list) o.list = at.list;
       out.push(o);
     };
     const walk = (node, ctx) => {
@@ -230,8 +388,8 @@
         if (SKIP_TAGS.has(tag)) continue;
         if (tag === 'br') { flush(); continue; }
         let next = null;
-        if (tag === 'ul' || tag === 'ol') next = { ...ctx, list: true, depth: ctx.depth + 1 };
-        else if (tag === 'li') next = { ...ctx, list: true, depth: +c.getAttribute('aria-level') || Math.max(1, ctx.depth) };
+        if (tag === 'ul' || tag === 'ol') next = { ...ctx, list: tag, depth: ctx.depth + 1 };
+        else if (tag === 'li') next = { ...ctx, list: ctx.list || 'ul', depth: +c.getAttribute('aria-level') || Math.max(1, ctx.depth) };
         else if (/^h[1-6]$/.test(tag)) next = { ...ctx, heading: +tag[1] };
         else if (tag === 'tr') next = ctx;                                  // 表は1行を1つの行にする
         else if (tag === 'td' || tag === 'th') { if (buf.trim()) buf += ' '; walkInline(c); continue; }
@@ -240,7 +398,7 @@
         flush(); walk(c, next); flush();
       }
     };
-    const walkInline = (cell) => { if (!buf.trim()) at = { list: false, depth: 0, margin: 0, heading: 0 }; buf += (cell.textContent || '').replace(/\s+/g, ' ').trim(); };
+    const walkInline = (cell) => { if (!buf.trim()) at = { list: '', depth: 0, margin: 0, heading: 0 }; buf += (cell.textContent || '').replace(/\s+/g, ' ').trim(); };
     walk(rootNode, at);
     flush();
     return out;
@@ -265,7 +423,8 @@
   function propose(lines) {
     let seen = new Map(), cur = 0;
     return lines.map((l) => {
-      const body = { text: l.text, t: 'p', list: !!l.list, indent: clamp(num(l.indent), 0, MAX_INDENT) };
+      const list = l.list === 'ol' ? 'ol' : l.list ? 'ul' : false;
+      const body = { text: l.text, t: 'p', list, indent: clamp(num(l.indent), 0, MAX_INDENT) };
       const head = (lv) => { if (lv > MAX_LV) return { ...body, list: false, indent: 0 }; cur = lv; return { text: l.text, t: 'h', lv }; };
       if (/^(?:・|⇒)/.test(l.text)) return body;
       const mark = (MARKS.find(([, re]) => re.test(l.text)) || [''])[0];
@@ -341,10 +500,10 @@
   /** 見出しのすぐ下の本文の終わり（次の見出しの前）。ほかの画面から映像を入れる所 */
   function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
 
-  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, byOrder, blocksOf, endOf, withInside, shift, setLevel, toggleList, place, move, stepTarget,
+  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */

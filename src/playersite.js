@@ -81,13 +81,14 @@
       if (!got.length) return null;
       return { k: 'playlist', title: pl.name || '', m: got.map((x) => x.key), ...(new Set(got.map((x) => x.n)).size > 1 ? { n: got.map((x) => x.n) } : {}) };
     };
-    const doc = [];
-    for (const b of PB.forPlayers(bookRows(db, id))) {
+    const doc = [], rows = PB.forPlayers(bookRows(db, id)), markers = PB.listMarkers(rows);
+    for (const b of rows) {
       if (PB.isHead(b)) head = b.id;
       if (PB.isMedia(b)) { const r = ref(PB.mediaOf(b)); if (r) doc.push({ t: 'v', ...r }); continue; }
       const text = b.text || '', at = PB.locate(text, PB.linksOf(b));
       const links = at.on.map(({ l, s, e }) => { const r = ref(l); return r && { s, e, ...r }; }).filter(Boolean), more = at.lost.map(ref).filter(Boolean);
-      doc.push({ ...(PB.isHead(b) ? { t: 'h', id: b.id, lv: PB.lvOf(b) } : { t: 'p', ...(b.list ? { li: 1 } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
+      const lk = PB.listOf(b), lm = markers.get(b.id) || '';
+      doc.push({ ...(PB.isHead(b) ? { t: 'h', id: b.id, lv: PB.lvOf(b), ...(lm ? { lm } : {}) } : { t: 'p', ...(lk ? { li: lk === 'ol' ? 2 : 1 } : {}), ...(lm ? { lm } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
     }
     return { doc, items: [...items.values()], out };
   }
@@ -193,4 +194,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.16.0-web-20261228-003427 */
+/* kfr-build:2.17.0-web-20261228-020606 */
