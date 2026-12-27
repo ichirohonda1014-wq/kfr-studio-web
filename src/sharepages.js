@@ -19,6 +19,8 @@ S.views.share = (() => {
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const curPage = () => get('sharePages', Z.page) || pages()[0] || null;
+  /** 確かめる相手: 選手ページか、選手サイト（id は 'site'） */
+  const target = (id) => (id === KFRSite.PAGE ? SITE.page() : get('sharePages', id));
   const PROBLEM = { gone: '消えた', video: '映像がまだない', preparing: '切り出し中' };
 
   /** 中身が変わったかを見るための短い印（公開した後に変更があるか） */
@@ -95,14 +97,14 @@ S.views.share = (() => {
    */
   async function verify(pageId, attempt = 0) {
     clearTimeout(Z.accTimer[pageId]); delete Z.accTimer[pageId];
-    const page = get('sharePages', pageId); const c = cfg();
+    const page = target(pageId); const c = cfg();
     if (!page || !page.fileId || !c.apiKey || !api.shareCheck) { delete Z.access[pageId]; return; }
     const fileId = page.fileId;
     Z.access[pageId] = { state: 'checking', fileId };
     render();
     let r;
     try { r = await api.shareCheck({ apiKey: c.apiKey, viewerUrl: c.viewerUrl, fileId }); } catch (_) { r = { ok: false, reason: 'other' }; }
-    if ((get('sharePages', pageId) || {}).fileId !== fileId) return; // 確かめている間に URL を作り直した
+    if ((target(pageId) || {}).fileId !== fileId) return; // 確かめている間に URL を作り直した
     if (!r.ok && ['private', 'net'].includes(r.reason) && attempt < 12) {
       Z.access[pageId] = { state: 'checking', fileId, wait: true };
       Z.accTimer[pageId] = setTimeout(() => verify(pageId, attempt + 1), 10000);
@@ -192,19 +194,26 @@ S.views.share = (() => {
   function render() {
     if (!el.classList.contains('on')) return;
     const list = pages();
-    const page = curPage();
+    const onSite = Z.page === KFRSite.PAGE;
+    const page = onSite ? null : curPage();
     if (page) Z.page = page.id;
+    const top = onSite && $('.sp-main', el) ? $('.sp-main', el).scrollTop : 0; // 見せるものを並べ替えても、見ている位置を変えない
+    const side = onSite && $('.site-tblw', el) ? $('.site-tblw', el).scrollLeft : 0;
     el.innerHTML = `
       <div class="sp">
         <aside class="sp-pages">
+          ${SITE.navHtml(onSite)}
           <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 新規</button></div>
           ${list.map((p) => `<button class="plrow${page && p.id === page.id ? ' on' : ''}" data-page="${esc(p.id)}"><b>${esc(p.name || '（名前なし）')}</b>
             <small>${SH.pageShares(S.db, p.id).length}件のまとめ${p.fileId ? '' : ' ・ 未公開'}</small></button>`).join('')}
           <p class="muted small sp-help">選手ページ＝選手に送るリンク1つ分です（例: 全員・ガード・1年生）。選手はサインインなしで、送ったものだけを見られます。</p>
           ${isAdmin() ? '<button class="btn sec sm" id="spCfg" style="width:100%">⚙ 選手への共有の設定</button>' : ''}
         </aside>
-        <div class="sp-main">${page ? pageHtml(page) : emptyHtml()}</div>
+        <div class="sp-main">${onSite ? SITE.html() : page ? pageHtml(page) : emptyHtml()}</div>
       </div>`;
+    if (top) $('.sp-main', el).scrollTop = top;
+    if (side && $('.site-tblw', el)) $('.site-tblw', el).scrollLeft = side;
+    if (onSite && SITE.wantsViews() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
     if (page && SH.cleanRoster(page.roster).length && trackCfg() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
   }
   function emptyHtml() {
@@ -544,9 +553,11 @@ S.views.share = (() => {
   // ------------------------------------------------------------ 操作の受け取り
   el.addEventListener('click', async (e) => {
     const t = e.target;
+    if (SITE.click(t)) return;
     if (t.closest('#spNew, #spNew2')) return newPage();
     if (t.closest('#spCfg')) return configBox();
     const pr = t.closest('[data-page]'); if (pr) { Z.page = pr.dataset.page; return render(); }
+    if (Z.page === KFRSite.PAGE) return;
     const page = curPage(); if (!page) return;
     const pa = t.closest('[data-pa]');
     if (pa) {
@@ -574,7 +585,7 @@ S.views.share = (() => {
       }
     }
   });
-  onChange((w) => { if (['sharePages', 'shares', 'shareConfig', 'clips', 'games', 'playlists', 'role'].includes(w)) render(); });
+  onChange((w) => { if (['sharePages', 'shares', 'shareConfig', 'playerSite', 'siteItems', 'clips', 'games', 'playlists', 'role'].includes(w)) render(); });
 
   /**
    * 試合映像のファイルが変わったとき（トリミングした部分の削除）: その試合の映像を使っている公開中の選手ページを公開し直す。
@@ -604,7 +615,11 @@ S.views.share = (() => {
     return editShare(page, { title: String(title || '').slice(0, 60), message: '', lite: true, items: ids.map((id) => ({ k: 'clip', id })) }, true);
   }
 
-  return { show: render, hide() {}, republishGame, sendClips };
+  // ------------------------------------------------------------ 選手サイト（src/siteadmin.js）
+  const SITE = createSiteAdmin({ cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, cutting: Z.cutting, canCut, render,
+    open: () => { Z.page = KFRSite.PAGE; render(); } });
+
+  return { show: render, hide() {}, republishGame, sendClips, site: SITE };
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

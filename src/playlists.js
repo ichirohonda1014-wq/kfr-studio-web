@@ -17,19 +17,7 @@ const ROW_COLORS = [
 ];
 
 /** 行の一覧（items と食い違わないように直したもの。記録は書き換えない） */
-function plRows(pl) {
-  if (!pl) return [];
-  const items = (pl.items || []).filter((id, i, a) => a.indexOf(id) === i);
-  const inItems = new Set(items);
-  const seen = new Set();
-  const rows = (Array.isArray(pl.rows) && pl.rows.length ? pl.rows : [{ id: 'r0', name: 'クリップ' }]).map((r) => ({
-    id: r.id || rid(), name: r.name || '', color: r.color || '', showTitle: !!r.showTitle,
-    items: (r.items || []).filter((id) => inItems.has(id) && !seen.has(id) && seen.add(id)),
-  }));
-  const rest = items.filter((id) => !seen.has(id));
-  if (rest.length) rows[rows.length - 1].items.push(...rest);
-  return rows;
-}
+const plRows = (pl) => KFRSite.rowsOf(pl, rid); // 決まりは src/playersite.js（選手サイトと同じ並びにする）
 /** 行を保存（items も一緒に） */
 function savePlRows(plId, rows) {
   const clean = rows.map((r) => ({ id: r.id, name: r.name, color: r.color || '', showTitle: !!r.showTitle, items: [...r.items] }));
@@ -206,6 +194,7 @@ S.views.playlists = (() => {
           <button class="btn sm sec" data-a="back" title="プレイリストの一覧に戻る">← 一覧</button>
           <input class="inp title" id="plName">
           <select class="sel sm" id="plVis" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}">${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>
+          <button class="btn sm sec" data-a="plmenu" id="plMenu">編集 ▾</button>
           <span class="muted" id="plStat"></span>
           <div class="hspacer"></div>
           <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
@@ -265,6 +254,7 @@ S.views.playlists = (() => {
     }
     const nm = $('#plName'); if (document.activeElement !== nm) nm.value = pl.name;
     const mine = pl.createdBy === S.me;
+    $('#plMenu').classList.toggle('hidden', !isCoach());
     const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? visHelp(pl.visibility || 'all') : '公開範囲は作った人だけが変えられます';
     renderRows();
   }
@@ -514,6 +504,7 @@ S.views.playlists = (() => {
     if (act === 'toggle') toggle();
     if (act === 'b5' && L.player) L.player.scrubBy(-5, { clampToRange: true });
     if (act === 'f5' && L.player) L.player.scrubBy(5, { clampToRange: true });
+    if (act === 'plmenu') { if (await popMenu($('#plMenu'), [S.views.share.site.menuItem('playlist', pl.id)]) === 'site') await S.views.share.site.toggle('playlist', pl.id); }
     if (act === 'export') exportPl(pl);
     if (act === 'delpl') {
       if (!deletable('playlists', [pl.id]).length) return;
@@ -557,4 +548,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

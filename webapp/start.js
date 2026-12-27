@@ -136,7 +136,7 @@ async function openTeam(me, kept) {
   } catch (e) {
     endLoading();
     if (KFR_WEB.tokenOk() && (e.noFolder || e.status === 404)) return chooseTeam(me, e.noFolder ? '' : 'いつものチームのフォルダは、このアカウントでは見つかりませんでした。');
-    if (KFR_WEB.tokenOk()) renderRetry(me, e.message || String(e)); else renderSignIn(e.message || String(e));
+    if (KFR_WEB.tokenOk()) renderRetry(me, e.message || String(e), e.code === 'newer'); else renderSignIn(e.message || String(e));
   }
 }
 
@@ -165,14 +165,15 @@ async function chooseTeam(me, msg, auto = true) {
 }
 
 /** サインインはできているのに開けなかった（通信の都合など）: サインインからやり直さずに、もう一度開く */
-function renderRetry(me, msg) {
+/** reload: 新しい版の記録だったとき。ページごと読み直して、画面を新しい版にする */
+function renderRetry(me, msg, reload = false) {
   const el = authScreen(`
     <h2>開けませんでした</h2>
     <div id="authMsg" class="auth-msg"></div>
-    <button class="btn wide" id="wRetry">もう一度開く</button>
+    <button class="btn wide" id="wRetry">${reload ? 'ページを開き直す' : 'もう一度開く'}</button>
     <button class="link" id="wOther">別のアカウントでサインイン</button>`);
   authMsg(msg);
-  el.querySelector('#wRetry').addEventListener('click', () => openTeam(me));
+  el.querySelector('#wRetry').addEventListener('click', () => (reload ? location.reload() : openTeam(me)));
   el.querySelector('#wOther').addEventListener('click', () => { KFR_WEB.signOut(); renderSignIn(); });
 }
 
@@ -303,4 +304,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

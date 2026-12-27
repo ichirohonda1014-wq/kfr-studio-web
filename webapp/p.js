@@ -1,6 +1,8 @@
 'use strict';
 /*
- * 選手ページ（サインインなし）。
+ * 選手ページ（サインインなし）。次の2つの形を、公開用のファイルの中身（app）で見分ける。
+ *   kfr-share … 「選手に送る」の選手ページ（まとめが新しい順に並ぶ）
+ *   kfr-site  … 選手サイト（プレイリスト・試合映像。src/playersite.js が作る。「見た」＝8割以上を実際に再生）
  * リンク: p.html#k=<鍵>&p=<選手ページの番号>[&b=<まとめ>]
  *   k … Google の「鍵」（API キー。チームの管理者が作る。このページからは Google ドライブの公開されたファイルを読むことしかできない）
  *   p … 公開用のファイル（Google ドライブの「リンクを知っている全員」が見られるファイル）の番号。推測できない長さ
@@ -75,10 +77,39 @@
   }
 
   // ------------------------------------------------------------ 見た印（この端末だけ）
-  var seenKey = function () { return 'kfrp.seen.' + String(H.p || H.v || '').slice(0, 16); };
+  // 選手サイトは URL を作り直しても残るよう、サイトとして覚える（名前を変えたら、その人の分）
+  var seenKey = function () { return 'kfrp.seen.' + (isSite() ? 'site.' + who() : String(H.p || H.v || '').slice(0, 16)); };
   var SEEN = {};
   function loadSeen() { SEEN = ls(seenKey()) || {}; }
   function markSeen(key) { if (!SEEN[key]) { SEEN[key] = 1; ls(seenKey(), SEEN); } }
+
+  function isSite() { return !!(DATA && DATA.app === 'kfr-site'); }
+  function known(j) { return !!(j && (j.app === 'kfr-share' || j.app === 'kfr-site') && j.bundles); }
+
+  // ------------------------------------------------------------ 実際に再生した部分（選手サイトの「見た」。同じ所の繰り返しは1回分）
+  /* <watched> test/playersite.test.js がここを取り出して確かめる */
+  /** 見た区間の一覧 list に [s, e] を足す（重なり・すき間 0.05秒以内はつなげる） */
+  function addSpan(list, s, e) {
+    if (!(e > s)) return list;
+    var out = [];
+    list.forEach(function (x) {
+      if (x[1] < s - 0.05 || x[0] > e + 0.05) out.push(x); else { s = Math.min(s, x[0]); e = Math.max(e, x[1]); }
+    });
+    out.push([s, e]);
+    return out;
+  }
+  function spanSec(list) { return list.reduce(function (a, x) { return a + x[1] - x[0]; }, 0); }
+  function watchedEnough(list, len) { return len > 0 && spanSec(list) >= len * 0.8 - 0.05; }
+  /* </watched> */
+  var COV = {}; // クリップごとの、見た区間（このページを開いている間だけ）
+  /** 再生が進んだ分を足す。飛ばしたとき（シーク）は足さない */
+  function cover(it, t) {
+    var prev = P.covPrev; P.covPrev = P.v.seeking ? null : t;
+    if (prev == null || P.v.seeking || !(t > prev) || t - prev > 1.5) return;
+    COV[it.key] = addSpan(COV[it.key] || [], prev, t);
+  }
+  /** 「見た」か。選手サイトは実際に再生した長さ、今までの選手ページは8割の位置まで来たか */
+  function enough(it, t, len) { return isSite() ? watchedEnough(COV[it.key] || [], len) : len > 0 && (t - (it.s || 0)) / len >= 0.8; }
 
   // ------------------------------------------------------------ 読み込み
   function load() {
@@ -90,14 +121,14 @@
     }, function () {
       throw Object.assign(new Error('net'), { fail: { status: 'net', reason: '' } });
     }).then(function (j) {
-      if (!j || j.app !== 'kfr-share') throw Object.assign(new Error('形が違います'), { shape: true });
-      DATA = j; ls(cacheKey, j); route();
+      if (!known(j)) throw Object.assign(new Error('形が違います'), { shape: true });
+      DATA = j; ls(cacheKey, j); loadSeen(); route();
     }).catch(function (e) {
       if (e.shape) { msg('このリンクは選手ページではありません', 'コーチから届いたリンクを、そのまま開いてください。'); return; }
       var x = explain(e.fail || { status: 'net', reason: '' });
       var cached = ls(cacheKey);
       // 届かない・混雑のときだけ、前に読み込んだ一覧を出す（リンクが違う・使えないときは出さない）
-      if (cached && cached.app === 'kfr-share' && (x.kind === 'net' || x.kind === 'busy')) { DATA = cached; DATA._offline = x; route(); return; }
+      if (known(cached) && (x.kind === 'net' || x.kind === 'busy')) { DATA = cached; DATA._offline = x; loadSeen(); route(); return; }
       msg(x.title, x.body, x.kind === 'net' || x.kind === 'busy', x.code);
     });
   }
@@ -107,7 +138,11 @@
   // まとめを開いたこと・クリップを見たことを Google フォームに送る（サインインなし）。コーチのアプリで「視聴状況」に出る
   function tracking() { return !!(DATA && DATA.track && DATA.track.u && DATA.roster && DATA.roster.length); }
   function whoKey() { return 'kfrp.who.' + String((DATA && DATA.track && DATA.track.p) || H.p || '').slice(0, 24); }
-  function who() { return tracking() ? (ls(whoKey()) || '') : ''; }
+  function who() {
+    var n = tracking() ? (ls(whoKey()) || '') : '';
+    return n && isSite() && DATA.roster.indexOf(n) < 0 ? '' : n; // 選手サイト: 一覧から外れた名前は選び直してもらう
+  }
+  function siteName() { return DATA.name || (isSite() ? '選手サイト' : 'コーチから届いたクリップ'); }
   function devId() {
     var d = ls('kfrp.dev');
     if (!d) { d = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); ls('kfrp.dev', d); }
@@ -125,12 +160,12 @@
   }
   function renderWho() {
     document.title = (DATA.name ? DATA.name + ' - ' : '') + 'Keio Film Studio';
-    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div></div>' +
+    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(siteName()) + '</div></div>' +
       '<div class="p-who"><div class="q">あなたの名前を選んでください</div>' +
-      '<div class="n">このページを開いたこと・見たクリップは、コーチに伝わります。次からは聞きません。</div>' +
+      '<div class="n">' + (isSite() ? '' : 'このページを開いたこと・見たクリップは、コーチに伝わります。') + '次からは聞きません。</div>' +
       '<div class="p-who-list">' + DATA.roster.map(function (n, i) { return '<button data-w="' + i + '">' + esc(n) + '</button>'; }).join('') + '</div></div>';
     Array.prototype.forEach.call(app.querySelectorAll('[data-w]'), function (el) {
-      el.onclick = function () { ls(whoKey(), DATA.roster[+el.getAttribute('data-w')]); route(); };
+      el.onclick = function () { ls(whoKey(), DATA.roster[+el.getAttribute('data-w')]); loadSeen(); route(); };
     });
   }
 
@@ -149,19 +184,32 @@
     b.items.forEach(function (x) { if (x.e != null) t += Math.max(0, x.e - x.s) - (x.skip || []).reduce(function (a, c) { return a + Math.max(0, Math.min(c.e, x.e) - Math.max(c.s, x.s)); }, 0); });
     return t;
   }
+  /** 選手サイトの一覧: 種類ごとに見出しを付けて並べる（中身がない種類は出さない） */
+  var SECTIONS = [['playlist', 'プレイリスト'], ['game', '試合映像']];
+  function siteList(list) {
+    return SECTIONS.map(function (sec) {
+      var bs = list.filter(function (b) { return b.kind === sec[0]; });
+      return !bs.length ? '' : '<div class="p-sec">' + sec[1] + '</div>' + bs.map(function (b) {
+        var n = b.items.length, seen = b.items.filter(function (x) { return SEEN[x.key]; }).length, opened = SEEN['open:' + b.id], game = b.kind === 'game';
+        var d = /^\d+-(\d+)-(\d+)/.exec(b.date || '');
+        return '<button class="p-bundle" data-b="' + esc(b.id) + '"><div class="t">' + (!opened ? '<span class="p-new">NEW</span>' : !game && seen >= n ? '<span class="p-done">✓</span>' : '') + '<span class="tt">' + esc(b.title || sec[1]) + '</span></div>' +
+          '<div class="s">' + (game ? (d ? +d[1] + '/' + +d[2] + ' ・ ' : '') + fmt(bundleSec(b)) : n + '本 ・ ' + fmt(bundleSec(b)) + (seen < n ? ' ・ <b>まだ見ていないクリップ ' + (n - seen) + '本</b>' : '')) + '</div></button>';
+      }).join('');
+    }).join('');
+  }
   function renderHome() {
     document.title = (DATA.name ? DATA.name + ' - ' : '') + 'Keio Film Studio';
     var list = (DATA.bundles || []);
-    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(DATA.name || 'コーチから届いたクリップ') + '</div>' +
+    app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(siteName()) + '</div>' +
       (who() ? '<div class="p-me">' + esc(who()) + ' さんとして見ています ・ <button id="pWho">名前を変える</button></div>' : '') + '</div>' +
       (DATA._offline ? '<div class="p-msgbox">' + esc(DATA._offline.title) + '。前に読み込んだ一覧を出しています（映像は見られないことがあります）。<br>' + esc(DATA._offline.body) + '<div class="p-code">' + esc(DATA._offline.code) + '</div></div>' : '') +
-      '<div class="p-list">' + (list.length ? list.map(function (b) {
+      '<div class="p-list">' + (list.length ? isSite() ? siteList(list) : list.map(function (b) {
         var n = b.items.length, seen = b.items.filter(function (x) { return SEEN[x.key]; }).length, opened = SEEN['open:' + b.id];
         var d = new Date(b.at || 0);
         return '<button class="p-bundle" data-b="' + esc(b.id) + '"><div class="t">' + (seen >= n ? '<span class="p-done">✓</span>' : !opened ? '<span class="p-new">NEW</span>' : '') + esc(b.title || 'まとめ') + '</div>' +
           (b.message ? '<div class="m">' + esc(b.message) + '</div>' : '') +
           '<div class="s">' + (d.getMonth() + 1) + '/' + d.getDate() + ' ・ ' + n + '本 ・ ' + fmt(bundleSec(b)) + (seen ? ' ・ ' + seen + '/' + n + ' 見た' : '') + '</div></button>';
-      }).join('') : '<div class="p-empty">まだ何も届いていません。</div>') + '</div>';
+      }).join('') : '<div class="p-empty">' + (isSite() ? 'まだ何もありません。' : 'まだ何も届いていません。') + '</div>') + '</div>';
     Array.prototype.forEach.call(app.querySelectorAll('[data-b]'), function (el) { el.onclick = function () { setHash({ b: el.getAttribute('data-b') }); }; });
     var w = document.getElementById('pWho'); if (w) w.onclick = function () { ls(whoKey(), ''); renderWho(); };
   }
@@ -224,8 +272,9 @@
   // ------------------------------------------------------------ 再生（1画面に1本）
   function openBundle(b) {
     markSeen('open:' + b.id);
-    report('open', b.id, '');
-    startPlayer({ title: b.title || 'まとめ', message: b.message || '', items: b.items, back: true, bid: b.id });
+    var game = b.kind === 'game'; // 選手サイトの試合映像は、見た記録を送らない
+    if (!game) report('open', b.id, '');
+    startPlayer({ title: b.title || 'まとめ', message: b.message || '', items: b.items, back: true, bid: game ? '' : b.id, rows: b.rows, kind: b.kind });
   }
   function openTest() {
     startPlayer({ title: '再生テスト', message: '', items: [{ key: 'test', kind: 'game', title: 'テスト用の映像', note: '', src: H.v, s: 0, e: null }], back: false, diag: true });
@@ -233,7 +282,7 @@
 
   function startPlayer(o) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: false, held: false };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: false, held: false, covPrev: null };
     app.innerHTML =
       '<div class="p-top">' + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><div class="cnt" id="pCnt"></div></div>' +
       '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div></div>' +
@@ -244,7 +293,7 @@
       (o.message ? '<div class="p-msgbox">' + esc(o.message) + '</div>' : '') +
       '<div id="pEnd"></div>' +
       (o.diag ? '<div class="p-diag" id="pDiag"></div>' : '') +
-      '<div class="p-items"><div class="h">このまとめ（' + o.items.length + '本）</div><div id="pItems"></div></div>';
+      '<div class="p-items"' + (o.kind === 'game' ? ' style="display:none"' : '') + '><div class="h">' + (o.kind === 'playlist' ? 'このプレイリスト' : 'このまとめ') + '（' + o.items.length + '本）</div><div id="pItems"></div></div>';
     var v = P.v = document.getElementById('pv');
     var $ = function (id) { return document.getElementById(id); };
     if (o.back) $('pBack').onclick = function () { setHash({}); };
@@ -301,7 +350,7 @@
   }
   function play() {
     var me = P, v = P.v;
-    if (P.held) { P.held = false; P.ended = false; v.currentTime = cur().s || 0; } // 触る前に1本終わっていた: 最初から見る
+    if (P.held) { P.held = false; P.ended = false; delete COV[cur().key]; v.currentTime = cur().s || 0; } // 触る前に1本終わっていた: 最初から見る
     var pr = v.play();
     if (pr && pr.catch) pr.catch(function (e) {
       diag('再生を始められません: ' + (e && e.name));
@@ -336,7 +385,7 @@
   }
   function setItem(i, autoplay) {
     var it = P.items[i]; if (!it) return;
-    P.i = i; P.ended = false; P.held = false;
+    P.i = i; P.ended = false; P.held = false; P.covPrev = null;
     document.getElementById('pEnd').innerHTML = '';
     document.getElementById('pTitle').textContent = it.title || '';
     document.getElementById('pNote').textContent = it.note || '';
@@ -376,7 +425,8 @@
   function renderItems() {
     document.getElementById('pItems').innerHTML = P.items.map(function (x, i) {
       var len = x.e != null ? fmt(x.e - x.s) : '';
-      return '<button class="p-item' + (i === P.i ? ' cur' : '') + '" data-i="' + i + '"><span class="n">' + (i + 1) + '</span><span class="x">' + esc(x.title || '') + '</span><span class="d">' + len + '</span><span class="ok">' + (SEEN[x.key] ? '✓' : '') + '</span></button>';
+      var rows = P.o.rows || [], head = rows[x.r] && rows.length + (rows[0].name === 'クリップ' ? 0 : 1) > 1 && (!i || P.items[i - 1].r !== x.r); // 行の名前（1行だけで初めの名前のままなら出さない）
+      return (head ? '<div class="p-row">' + esc(rows[x.r].name || '（無題）') + '</div>' : '') + '<button class="p-item' + (i === P.i ? ' cur' : '') + '" data-i="' + i + '"><span class="n">' + (i + 1) + '</span><span class="x">' + esc(x.title || '') + '</span><span class="d">' + len + '</span><span class="ok">' + (SEEN[x.key] ? '✓' : isSite() && P.o.kind === 'playlist' ? '<i class="p-dot" title="まだ見ていません"></i>' : '') + '</span></button>';
     }).join('');
   }
   /** 範囲の終わり・トリミングの部分・見た印 */
@@ -387,7 +437,8 @@
     if (t < (it.s || 0) - 0.3 && !v.seeking) v.currentTime = it.s || 0;
     markCheck();
     var len = e - (it.s || 0);
-    if (P.touched && len > 0 && (t - (it.s || 0)) / len >= 0.8) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
+    if (isSite()) cover(it, t);
+    if (P.touched && enough(it, t, len)) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
     if (e && t >= e - 0.04 && !P.dragging && !P.ended) onEnd();
     showTime();
   }
@@ -398,12 +449,11 @@
     var it = cur();
     // 自動で始まっただけで一度も触っていないときは、次へ進まず「見た」にも数えない（開いただけで全部見たにならないように）
     if (!P.touched) { P.ended = true; P.held = true; P.v.pause(); showCover('play'); return; }
-    clipDone(it);
-    markSeen(it.key);
+    if (!isSite() || enough(it, endOf(it), endOf(it) - (it.s || 0))) { clipDone(it); markSeen(it.key); }
     if (P.loop) { P.v.currentTime = it.s || 0; play(); return; }
     if (P.i < P.items.length - 1) { setItem(P.i + 1, true); return; }
     P.ended = true; P.v.pause();
-    document.getElementById('pEnd').innerHTML = '<div class="p-end">最後まで見ました。<br><button class="p-btn red" id="pAgain">最初から</button>' + (P.o.back ? '<button class="p-btn" id="pList">一覧へ</button>' : '') + '</div>';
+    document.getElementById('pEnd').innerHTML = '<div class="p-end">' + (isSite() && P.o.kind === 'playlist' && P.items.some(function (x) { return !SEEN[x.key]; }) ? '最後のクリップです。飛ばしたクリップには ● が付いています。' : '最後まで見ました。') + '<br><button class="p-btn red" id="pAgain">最初から</button>' + (P.o.back ? '<button class="p-btn" id="pList">一覧へ</button>' : '') + '</div>';
     document.getElementById('pAgain').onclick = function () { setItem(0, true); };
     var l = document.getElementById('pList'); if (l) l.onclick = function () { setHash({}); };
     renderItems();
@@ -419,7 +469,7 @@
     }
     if (ev === 'pause') { playBtn.textContent = '▶'; cancelAnimationFrame(P.raf); }
     if (ev === 'playing' || ev === 'seeking') markHide();
-    if (ev === 'seeked' || ev === 'playing') P.mkPrev = v.currentTime;
+    if (ev === 'seeked' || ev === 'playing') { P.mkPrev = v.currentTime; P.covPrev = v.currentTime; }
     if (ev === 'waiting' || ev === 'loadstart') { clearTimeout(P.waitT); P.waitT = setTimeout(function () { if (P && (P.v.readyState < 3)) showCover('wait'); }, 600); }
     if (ev === 'canplay') { clearTimeout(P.waitT); if (!P.started) showCover('play'); else if (!v.paused) showCover(''); }
     if (ev === 'error') { clearTimeout(P.waitT); clearTimeout(P.dogT); showCover('error'); probe(P.src); }
@@ -452,4 +502,4 @@
   start();
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

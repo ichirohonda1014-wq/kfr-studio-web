@@ -74,6 +74,8 @@ const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしまし
 /** 新しく作るものの公開範囲。クリップ（kind = 'clips'）は ver2 から「自分だけ」が既定（設定で「全員に公開」にしたときだけ全員）。プレイリストは今までどおり「全員」が既定 */
 const defaultVisibility = (kind) => { const v = ((S.db && S.db.settings) || {}).defaultVisibility; return kind === 'clips' ? (v === 'all' ? 'all' : 'private') : (v === 'private' ? 'private' : 'all'); };
 const lockIcon = (x) => (isPrivate(x) ? '<span class="lock" title="自分だけ（他のメンバーには表示されません）">🔒</span>' : '');
+/** 画面に出すメールアドレス。ほかの人のものは管理者にだけ見せる（ほかの人には空） */
+const emailText = (email) => (email && (isAdmin() || lc(email) === lc(S.me)) ? email : '');
 const userName = (email) => (email === S.me ? '自分' : S.users[email] || (email ? String(email).split('@')[0] : ''));
 
 // ---- コードリスト（コードボタンのまとまり）。どのリストにも入っていないコードは「基本」リスト扱い
@@ -293,7 +295,7 @@ function newestTs(k, flds) {
 function permissionDenied(coll) {
   if (COACH_ONLY.has(coll) && !isCoach()) {
     toast(coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
-      : ['sharePages', 'shares'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
+      : ['sharePages', 'shares', 'playerSite', 'siteItems'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
     return true;
   }
   if (coll === 'members' && !isAdmin()) { toast('メンバーの権限は管理者だけが変更できます', 'err', 5000); return true; }
@@ -591,24 +593,12 @@ function syncLabel(g) {
   if (window.KFR_WEB) return { cls: 'ok', text: '再生できます' };
   return { cls: '', text: `クラウド（${HERE}に${st.cachedPct}%）` };
 }
-/** メンバーごとの状態（各自のアプリが自分のファイルに書いたもの） */
-function memberSync(g) {
-  const out = [];
-  const byEmail = {};
-  for (const d of Object.values(TEAM.files)) {
-    if (!d || !d.email || !d.sync) continue;
-    const e = lc(d.email);
-    const s = d.sync[g.id];
-    if (!s) continue;
-    if (!byEmail[e] || (s.t || 0) > (byEmail[e].t || 0)) byEmail[e] = s;
-  }
-  for (const [e, s] of Object.entries(byEmail)) out.push({ email: e, name: e === S.me ? '自分' : S.users[e] || e.split('@')[0], ...s });
-  return out;
-}
-const SYNC_TEXT = { local: '保存済み', cloud: 'クラウドで再生可', missing: '未着', uploading: 'アップロード中' };
+/** メンバーごとの状態（各自のアプリが自分のファイルに書いたもの）。まだ書いていない人も「未確認」として入れる */
+const memberSync = (g) => KFRMerge.syncOf(TEAM.files, S.users, g.id).map((m) => (m.email === S.me ? { ...m, name: '自分' } : m));
+const SYNC_TEXT = { local: '保存済み', cloud: 'クラウドで再生可', missing: '未着', uploading: 'アップロード中', '': '未確認' };
 function memberSyncText(g) {
   const ms = memberSync(g);
-  if (!ms.length) return { short: '', title: '' };
+  if (!ms.some((m) => m.s)) return { short: '', title: '' }; // まだだれの状態も分からない
   const ok = ms.filter((m) => m.s === 'local' || m.s === 'cloud').length;
   return { short: `${ok}/${ms.length}人に届いています`, title: ms.map((m) => `${m.name}: ${SYNC_TEXT[m.s] || m.s}`).join('\n'), all: ok === ms.length };
 }
@@ -774,7 +764,7 @@ function popMenu(anchor, items) {
 
 /**
  * ラベルをまとめて付け外しするプルダウン（1つのクリップに複数のラベルが付く前提）。
- * チェックを付けたり外したりしてから、欄外をクリック（または Esc / Enter）で閉じると、まとめて反映する。
+ * チェックを付けたり外したりしてから、欄外をクリック（または「完了」・Enter）で閉じると、まとめて反映する。Esc は取り消し（何も変えずに閉じる）。
  * 複数のクリップを選んでいるときは「一部に付いている」状態（−）も表示する。
  */
 function labelPicker(anchor, clipIds) {
@@ -797,10 +787,10 @@ function labelPicker(anchor, clipIds) {
     const m = document.createElement('div');
     m.className = 'pop lpick';
     const draw = () => {
-      m.innerHTML = `<div class="lp-h"><b>${clips.length > 1 ? `${clips.length}本の` : ''}ラベル</b><small>チェックして、欄外をクリックで閉じる</small></div>
+      m.innerHTML = `<div class="lp-h"><b>${clips.length > 1 ? `${clips.length}本の` : ''}ラベル</b><small>欄外をクリックで反映、Esc で取り消し</small></div>
         ${groups.filter(([, ls]) => ls.length).map(([g, ls]) => `<div class="lp-g"><div class="pop-head">${esc(g.name)}${g.exclusive ? '（どれか1つ）' : ''}</div>
           <div class="lp-items">${ls.map((l) => `<button class="lp-i ${st[l.id]}" data-l="${l.id}" style="--c:${esc(g.color || '#6E7891')}"><span class="lp-box">${st[l.id] === 'all' ? '✓' : st[l.id] === 'some' ? '−' : ''}</span>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div></div>`).join('')}
-        <div class="lp-f"><button class="link" data-lp="none">すべて外す</button><div class="hspacer"></div><button class="btn sm" data-lp="done">閉じる</button></div>`;
+        <div class="lp-f"><button class="link" data-lp="none">すべて外す</button><div class="hspacer"></div><button class="btn sm" data-lp="done" title="欄の外を押しても同じ。Esc で取り消し">完了</button></div>`;
     };
     draw();
     document.body.appendChild(m);
@@ -824,16 +814,17 @@ function labelPicker(anchor, clipIds) {
       if (ups.length) put('clips', ups);
       return ups.length;
     };
-    const close = () => {
+    const close = (cancel = false) => {
       m.remove();
       document.removeEventListener('mousedown', out, true);
       document.removeEventListener('keydown', key, true);
+      if (cancel) return resolve(0);
       const n = apply();
       if (n) toast(`${n}本のラベルを更新しました`);
       resolve(n);
     };
     const out = (e) => { if (!m.contains(e.target)) close(); };
-    const key = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); } };
+    const key = (e) => { if (e.isComposing) return; if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(e.key === 'Escape'); } };
     m.addEventListener('click', (e) => {
       const b = e.target.closest('[data-l]');
       if (b) {
@@ -903,19 +894,49 @@ const thumbObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: '200px' });
 
+/** 画像を出せないとき、空欄のままにせず理由を出す。押すと読み直す（retry がなければ理由だけ） */
+function thumbFail(img, why, retry) {
+  const box = img.parentElement;
+  if (!box) return;
+  const b = document.createElement(retry ? 'button' : 'span');
+  b.className = 'thumb-err';
+  b.textContent = why;
+  if (retry) {
+    b.type = 'button'; b.append(document.createElement('br'), '読み直す'); b.title = `${why}。押すと読み直します`;
+    b.addEventListener('click', (e) => { e.stopPropagation(); b.replaceWith(img); retry(); }); // カードを開く操作にしない
+  }
+  img.replaceWith(b);
+}
+/** 画像を出せない理由（分かる範囲で） */
+function thumbWhy(g) {
+  if (S.offline) return 'オフラインです';
+  if (g && gameRel(g) && S.present[gameRel(g)] === false) return '映像が未着です';
+  return '画像を読めません';
+}
+// 試合映像のサムネイル（<img data-gamethumb="試合ID">）が読めなかったとき。error は上に伝わらないので capture で受ける
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || !img.dataset || !img.dataset.gamethumb) return;
+  const src = img.getAttribute('src');
+  thumbFail(img, S.offline ? 'オフラインです' : '画像を読めません', () => { img.removeAttribute('src'); img.src = src; });
+}, true);
+
 async function loadThumb(img) {
   const id = img.dataset.clipthumb;
   const c = get('clips', id);
   if (!c) return;
   const g = game(c.gameId);
-  if (!g) return;
+  if (!g) return thumbFail(img, '試合がありません');
   const t = c.start + Math.min(1.5, (c.end - c.start) / 2);
   const key = `${id}:${t.toFixed(1)}`;
   try {
     if (!thumbCache[key]) thumbCache[key] = api.clipThumb({ clipId: id, t, gameId: g.id, rel: gameRel(g) });
     const p = await thumbCache[key];
-    if (p) { img.src = fileUrl(p); img.classList.add('ok'); }
-  } catch (_) { delete thumbCache[key]; }
+    if (!p) throw new Error('画像がありません');
+    img.onload = () => img.classList.add('ok');
+    img.onerror = () => { delete thumbCache[key]; img.removeAttribute('src'); thumbFail(img, thumbWhy(g), () => loadThumb(img)); };
+    img.src = fileUrl(p);
+  } catch (_) { delete thumbCache[key]; thumbFail(img, thumbWhy(g), () => loadThumb(img)); }
 }
 function observeThumbs(root) { root.querySelectorAll('img[data-clipthumb]:not(.ok)').forEach((i) => thumbObserver.observe(i)); }
 
@@ -1002,11 +1023,12 @@ function setHealth(h) {
 /** オフラインのためにできない操作なら、知らせて true（映像の追加・削除・選手に送る など） */
 function offlineStop(what) {
   if (!S.health || !S.health.cutOff) return false;
+  if (S.health.locked) { toast(`${window.KFR_WEB ? 'ページを開き直す' : 'アプリを新しくする'}まで、${what}できません`, 'err', 6000); return true; }
   if (!S.offline) { toast('Google ドライブにつないでいるところです。数秒待ってから、もう一度試してください', '', 5000); return true; }
   toast(`オフラインの間は、${what}できません。インターネットにつながってから、もう一度試してください`, 'err', 6000);
   return true;
 }
-function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || e || '名前の分からない人')}さん`; }
+function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || emailText(e) || e.split('@')[0] || '名前の分からない人')}さん`; }
 function healthItems() {
   const h = S.health; if (!h) return [];
   const here = HERE;
@@ -1014,6 +1036,10 @@ function healthItems() {
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
   if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>タグ・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
   if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。${h.unkept ? `${here}の控えにも書けていないので、<b>保存できるまでこの画面を閉じないでください</b>。` : `変更は${here}に控えてあり、保存できしだい送ります。`}${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
+  const upd = btn('update', window.KFR_WEB ? '開き直す' : 'アップデートを確かめる', false);
+  if (h.locked) out.push({ kind: 'err', html: `<b>チームの記録が新しい形になりました。${window.KFR_WEB ? 'ページを開き直して' : 'アプリを新しくして'}ください。</b>この版ではチームに保存しません。${window.KFR_WEB ? 'この画面でのこれからの変更は残らないことがあります。' : `変更は${here}に控えてあり、新しいアプリで開くと送ります。`}`, btns: upd });
+  const newer = Object.values(h.newer || {});
+  if (newer.length && !h.locked) out.push({ kind: 'warn', html: `<b>${[...new Set(newer.map(healthWho))].join('、')}は、新しい版のアプリを使っています。</b>この版では、その人の新しい変更を表示できません${newer.some((x) => x.hasCopy) ? '（前に読めた分を表示しています）' : ''}。${window.KFR_WEB ? 'ページを開き直して' : 'アプリを新しくして'}ください。`, btns: upd });
   const n = h.mineNote;
   if (n) {
     const msg = n.kind === 'newer-local' ? `前回チームのフォルダに保存できなかった変更を、${here}の控えから保存しました。`
@@ -1049,6 +1075,7 @@ document.addEventListener('click', async (e) => {
   try {
     if (act === 'flush') { const ok = await api.teamFlush(); toast(ok ? 'チームのフォルダに保存しました' : 'まだ保存できません。しばらくして、もう一度試してください', ok ? '' : 'err'); }
     if (act === 'note') await api.teamDismissNote();
+    if (act === 'update') { if (window.KFR_WEB) location.reload(); else checkUpdateNow(true); }
     if (act === 'restore') { await api.teamRestoreMember(f); toast('チームのフォルダに戻しました'); }
     if (act === 'forget') {
       if (!(await confirmBox('この人の記録を表示から外しますか？', `${HERE}に残っている写しを消します。その人のクリップや試合の記録が画面から消えます（Google ドライブのゴミ箱にある元のファイルは消えません）。`, '表示から外す'))) return;
@@ -1063,7 +1090,7 @@ document.addEventListener('click', async (e) => {
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
-  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置' };
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
@@ -1161,4 +1188,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

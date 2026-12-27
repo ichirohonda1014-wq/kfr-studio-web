@@ -600,7 +600,7 @@ S.views.settings = (() => {
     const list = [...people.values()].sort((a, b) => order[roleOf(a.email)] - order[roleOf(b.email)] || a.email.localeCompare(b.email));
     const admin = isAdmin();
     return `<div class="mlist">${list.map((p) => `<div class="mrow" data-member="${esc(p.email)}">
-        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc(p.email)}${p.email === S.owner ? ' ・ フォルダを作った人' : ''}${p.joined ? '' : ' ・ まだアプリで開いていません'}</small></div>
+        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc([emailText(p.email), p.email === S.owner && 'フォルダを作った人', !p.joined && 'まだアプリで開いていません'].filter(Boolean).join(' ・ '))}</small></div>
         ${admin && p.email !== S.owner && p.email !== S.me
           ? `<select class="sel sm" data-mrole>${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
           : `<span class="bdg sub">${ROLE[roleOf(p.email)]}</span>`}
@@ -806,4 +806,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

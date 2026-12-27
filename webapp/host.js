@@ -474,6 +474,7 @@
 
     const list = await listOnce(H.dirIds.people);
     H.team = await teamP;
+    if (KFRMerge.tooNew(H.team)) throw KFRRecords.newerError(); // 何も書かないうちに確かめる
     return { list, mediaP };
   }
   async function openTeam(me) {
@@ -860,10 +861,13 @@
   const PUBLIC_DONE = new Set();
   async function makePublic(id) {
     if (PUBLIC_DONE.has(id)) return;
-    try {
+    for (let tries = 0; ; tries++) try {
       await req('POST', `/drive/v3/files/${id}/permissions`, { params: { ...common, fields: 'id' },
         body: JSON.stringify({ type: 'anyone', role: 'reader', allowFileDiscovery: false }), headers: { 'Content-Type': 'application/json' } });
+      break;
     } catch (e) {
+      // 続けて公開しすぎたとき（Google の一時的な制限）は、少し待ってやり直す
+      if (tries < 4 && (e.status === 429 || (e.status === 403 && /rateLimitExceeded/i.test(e.detail || '')))) { await new Promise((f) => setTimeout(f, 1500 * 2 ** tries)); continue; }
       if (e.status === 403) {
         const why = (/"reason":\s*"([^"]+)"/.exec(e.detail || '') || [])[1] || '不明';
         throw Object.assign(new Error('Google ドライブで「リンクを知っている全員」に公開できませんでした。チームのフォルダの持ち主のアカウント（大学・会社のアカウントなど）の設定で、外への公開が禁止されている可能性があります。'
@@ -881,7 +885,7 @@
     // 送る用に作った映像が空・途中までのものは、外して公開し、画面で作り直す（Mac 版と同じ）
     const broken = KFRShare.payloadRels(payload).filter((r) => shareBroken(r));
     const { payload: out, missing, waiting } = KFRShare.withIds(payload, Object.fromEntries(Object.entries(H.rel2id).filter(([r]) => !broken.includes(r))), { dropMissing: true });
-    for (const id of new Set(KFRShare.payloadRels(out))) await makePublic(id);
+    await KFRShare.pooled(KFRShare.payloadRels(out), 4, makePublic);
     if (!H.dirIds.pages) H.dirIds.pages = await createFolder(H.folderId, DIRS.pages);
     const name = rel.split('/').pop();
     const ex = newest((await children(H.dirIds.pages)).filter((f) => f.name === name));
@@ -1303,9 +1307,9 @@
     liveList: async () => LIVE.list(), liveTrash: async (id) => LIVE.trash(id), liveRestore: async (id) => LIVE.restore(id),
     liveSave: async (s) => { if (navigator.storage && navigator.storage.persist && !H.persisted) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {}); return LIVE.save(s); },
     canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames: (o) => upLock(o.gameId, () => joinGames(o)), shareCut, shareLite,
-    sharePublish, shareUnpublish, shareCheck, shareViews,
+    sharePublish, shareUnpublish, shareCheck, shareViews, teamRefresh: poll,
 
   };
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

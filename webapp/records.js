@@ -11,6 +11,10 @@
  */
 const KFRRecords = (() => {
   const CLOCK_SKEW_MS = 2 * 60 * 1000; // これ以上未来の時刻の記録があれば「時計のずれ」として知らせる
+  const M = typeof module !== 'undefined' ? require('../src/merge.js') : null; // 画面では KFRMerge（後から読まれるので、使うときに見る）
+  const tooNew = (x) => (M || window.KFRMerge).tooNew(x);
+  /** 新しい版の記録で、いま開いている版では読めない（データ仕様書 第8節） */
+  const newerError = () => Object.assign(new Error('このチームの記録は、新しい版で作られています。この版では正しく読めないので、開いていません（記録は書き換えていません）。ページを開き直してください。'), { code: 'newer' });
   const RETRY_MS = 10000;              // 保存できないときのやり直し（Mac 版と同じ）
   const safe = (s) => String(s || '').toLowerCase().replace(/[^\w@.+-]/g, '_');
   const validRec = (d) => !!d && typeof d === 'object' && !!d.rec && typeof d.rec === 'object' && !Array.isArray(d.rec);
@@ -47,10 +51,10 @@ const KFRRecords = (() => {
       standin: false, offline: false, // standin: この端末の控えだけで開いている（まだ Google ドライブにつないでいない） / offline: つながらない
     };
     /** Google ドライブに書いてはいけない間（控えだけで開いた・オフライン）。つなぎ直して、先に受け取ってから送る（データ仕様書 9.4） */
-    const blocked = () => R.standin || R.offline;
+    const blocked = () => R.standin || R.offline || (R.health && R.health.locked);
     const mineKey = () => `${R.folderId}|mine|${R.mineName}`;
     const copyKey = (n) => `cache|${R.folderId}|${n}`;
-    const emptyHealth = () => ({ saveError: '', savedAt: 0, mineNote: null, missing: {}, broken: {}, clock: {}, cloud: true, cutOff: false, offline: false });
+    const emptyHealth = () => ({ saveError: '', savedAt: 0, mineNote: null, missing: {}, broken: {}, clock: {}, newer: {}, locked: false, cloud: true, cutOff: false, offline: false });
     const health = () => JSON.parse(JSON.stringify(R.health || emptyHealth()));
     let lastHealth = '';
     function healthChanged() {
@@ -66,6 +70,7 @@ const KFRRecords = (() => {
     async function keepOnce() {
       let took = false;
       await d.bk.update(mineKey(), (old) => {
+        if (tooNew(old)) { R.health.locked = R.health.cutOff = true; healthChanged(); return old; } // 新しい版のタブが書いた控え: 古い形で上書きしない
         if (validRec(old)) took = mergeRec(R.mine.rec, old.rec);
         R.mine.updatedAt = Math.max(now(), (R.mine.updatedAt || 0) + 1, ((old && old.updatedAt) || 0) + 1);
         return R.mine;
@@ -127,6 +132,7 @@ const KFRRecords = (() => {
         if (!d.ready()) { d.needAuth(); throw Object.assign(new Error('サインインの確認が必要です'), { auth: true }); }
         await d.lock(`kfr-rec-${R.folderId}-${R.mineName}`, async () => {
           await keep(); // ほかのタブが控えに書いた分も合わせてから送る
+          if (R.health.locked) throw newerError();
           R.dirty = false;
           const snap = JSON.stringify(R.mine);
           if (R.mineId) {
@@ -145,7 +151,7 @@ const KFRRecords = (() => {
       } catch (e) {
         R.dirty = true;
         // サインインが切れただけなら「続ける」の帯が出ているので、保存できない帯は重ねない
-        R.health.saveError = e.auth ? '' : (e.message || '通信できません');
+        R.health.saveError = e.auth || e.code === 'newer' ? '' : (e.message || '通信できません');
         d.emit('saving', { pending: true, error: e.message, auth: !!e.auth });
         healthChanged();
         if (e.network && d.netDown) d.netDown(); // オフラインかどうかを確かめてもらう
@@ -192,7 +198,7 @@ const KFRRecords = (() => {
     function noteGood(n, x, st, save = true) {
       if (save) { if (nameMatches(n, x)) d.bk.put(copyKey(n), { name: n, stamp: st, data: x, good: 1 }); else d.bk.del(copyKey(n)); }
       R.seen[n] = st; R.unread.delete(n);
-      delete R.health.broken[n]; delete R.health.missing[n];
+      delete R.health.broken[n]; delete R.health.missing[n]; delete R.health.newer[n];
       noteClock(n, x);
     }
     /**
@@ -210,6 +216,12 @@ const KFRRecords = (() => {
       } catch (e) {
         if (isNetwork(e)) { R.unread.add(n); return { data: (copy && copy.data) || null, fresh: false }; } // 通信の都合。次の回に読み直す
       }
+      if (x && tooNew(x)) { // 新しい版で書いた記録: 読まずに、前に読めた写しを出し続ける
+        R.unread.delete(n); R.seen[n] = st;
+        delete R.health.broken[n]; delete R.health.missing[n];
+        R.health.newer[n] = { ...who(x), hasCopy: !!copy };
+        return { data: (copy && copy.data) || null, fresh: false };
+      }
       if (x) { noteGood(n, x, st); return { data: x, fresh: true }; }
       R.unread.delete(n);
       R.seen[n] = st;
@@ -223,6 +235,8 @@ const KFRRecords = (() => {
     // ---------------------------------------------------------------- 開く
     async function loadMine(f) {
       let mine = null, note = null;
+      const bk = await d.bk.get(mineKey());
+      if (tooNew(bk)) throw newerError();
       const via = !!f && isShortcut(f);
       if (via) f = await d.drive.shortcutTarget(f);
       R.mineId = f && !via ? f.id : ''; // 近道の先には書かない（チームのフォルダに本体を新しく作る）
@@ -239,8 +253,8 @@ const KFRRecords = (() => {
           }
           note = { kind: 'broken', moved };
         }
+        if (tooNew(mine)) throw newerError();
       }
-      const bk = await d.bk.get(mineKey());
       if (validRec(bk)) {
         if (!mine) { mine = bk; note = note ? { ...note, restored: true } : { kind: 'missing', restored: true }; }
         else {
@@ -254,7 +268,7 @@ const KFRRecords = (() => {
 
     async function loadCopies() {
       copies = {};
-      for (const x of (await d.bk.range(`cache|${R.folderId}|`)) || []) if (x && x.name && x.data && nameMatches(x.name, x.data)) copies[x.name] = x;
+      for (const x of (await d.bk.range(`cache|${R.folderId}|`)) || []) if (x && x.name && x.data && !tooNew(x.data) && nameMatches(x.name, x.data)) copies[x.name] = x;
     }
     /**
      * この端末の控えだけで開く（すぐ開く・オフライン）。前に開いたことがなければ null。
@@ -263,7 +277,7 @@ const KFRRecords = (() => {
     async function openKept({ me, folderId, machine, offline }) {
       Object.assign(R, { me, folderId, mineName: `${safe(me.email)}__${machine}.json`, mineId: '', mine: null, seen: {}, health: emptyHealth(), dirty: false, unread: new Set(), mineSeen: false, gone: 0, closed: false, standin: true, offline: !!offline });
       const bk = await d.bk.get(mineKey());
-      if (!validRec(bk) || !nameMatches(R.mineName, bk)) return null;
+      if (!validRec(bk) || !nameMatches(R.mineName, bk) || tooNew(bk)) return null;
       await loadCopies();
       R.mine = bk; R.dirty = true;
       R.me = me = { email: me.email, name: bk.name || me.name || me.email.split('@')[0] };
@@ -363,7 +377,7 @@ const KFRRecords = (() => {
       }
       for (const n of Object.keys(R.seen)) {
         if (byName[n]) continue;
-        delete R.seen[n]; delete R.health.broken[n]; R.unread.delete(n);
+        delete R.seen[n]; delete R.health.broken[n]; delete R.health.newer[n]; R.unread.delete(n);
         const c = await d.bk.get(copyKey(n)); // 消えた: 表示からは消さず（写しのまま）、画面に知らせる
         if (c && c.data) R.health.missing[n] = who(c.data); else d.emit('team:changed', { file: n, data: null });
       }
@@ -408,8 +422,8 @@ const KFRRecords = (() => {
       sendNow: () => { R.dirty = true; return flush(); },
       get dirty() { return R.dirty || !!R.sending; }, get unread() { return [...R.unread]; }, get mineId() { return R.mineId; }, get mineName() { return R.mineName; } };
   }
-  return { createRecords, mergeRec, validRec, nameMatches, safe };
+  return { createRecords, newerError, mergeRec, validRec, nameMatches, safe };
 })();
 if (typeof module !== 'undefined') module.exports = KFRRecords; else window.KFRRecords = KFRRecords;
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

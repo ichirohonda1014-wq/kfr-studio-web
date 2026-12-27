@@ -1,0 +1,319 @@
+'use strict';
+/*
+ * 「選手に送る」の中の「選手サイト」（コーチ・管理者だけ）。sharepages.js が作って、左の欄の一番上に出す。
+ * 選手に見せるプレイリスト・試合を決め、「選手サイトを更新」で公開用のファイルを書き出す。視聴状況の表もここ。
+ * 公開用のファイルの中身は src/playersite.js。決まりは docs/データ仕様書.md 11.5
+ *
+ * 更新の決まり
+ *   - 選手の画面が変わるのは「選手サイトを更新」を押したときだけ。押した時点の中身（run.payload）を覚え、
+ *     映像がまだのものは外して公開し、できたものから同じ中身のまま足していく（途中で変えた設定は混ぜない）
+ *   - 足している間に、ほかの人が更新したら、そこでやめる（新しい方を前の中身で上書きしない）
+ */
+function createSiteAdmin(h) {
+  const SH = window.KFRShare; const ST = window.KFRSite;
+  const W = { run: null, tab: 'items', todo: false, hidden: null };
+  const KIND = { playlist: 'プレイリスト', game: '試合映像' };
+  const UPDATE = '選手サイトを更新';
+  const site = () => ST.siteOf(S.db);
+  const build = () => ST.build(S.db, { clipTitle, track: h.trackCfg() });
+  const isOn = (id) => !!(get('siteItems', id) || {}).on;
+  const link = () => (site().fileId ? SH.viewerLink(h.cfg(), site().fileId) : '');
+  const nameOf = () => site().name || '選手サイト';
+  const changedSince = () => { const s = site(); return !!s.fileId && h.hashOf(build().payload) !== s.pubHash; };
+
+  // ------------------------------------------------------------ 見せるものを決める
+  /** ほかの人の「自分だけ」のクリップ（この画面には届かない）の数。プレイリストごと */
+  function hiddenIn(pl) {
+    const ids = (pl.items || []).filter((id) => !get('clips', id));
+    if (!ids.length) return 0;
+    if (!W.hidden || Date.now() - W.hidden.at > 30000) {
+      W.hidden = { at: Date.now(), ids: new Set(KFRMerge.mergeTeam(TEAM.team, TEAM.files, S.me, { withPrivate: true }).db.clips.filter(isPrivate).map((c) => c.id)) };
+    }
+    return ids.filter((id) => W.hidden.ids.has(id)).length;
+  }
+  const quote = (l) => l.slice(0, 5).map((x) => `「${x}」`).join('') + (l.length > 5 ? `ほか${l.length - 5}件` : '');
+  /** 「自分だけ」のものを「全員に公開」に変える。HISTORY には入れない（⌘Z で、見せたまま「自分だけ」に戻らないように） */
+  function openUp(p) {
+    if (p.playlists.length) put('playlists', p.playlists.map((x) => ({ id: x.id, visibility: 'all' })), { history: false });
+    if (p.clips.length) put('clips', p.clips.map((x) => ({ id: x.id, visibility: 'all' })), { history: false });
+  }
+  const privText = (p) => [p.playlists.length ? `プレイリスト${quote(p.playlists.map((x) => x.name || '（名前なし）'))}` : '', p.clips.length ? `クリップ ${p.clips.length}本` : ''].filter(Boolean).join('と、');
+
+  /** 見せる（add）・見せない（remove）を変える。「自分だけ」のものがあれば、公開範囲が変わることを先に聞く。やめたら false */
+  async function setShown(add, remove = []) {
+    const pls = add.map(ST.parseId).filter((x) => x.kind === 'playlist').map((x) => get('playlists', x.id)).filter(Boolean);
+    const p = ST.privates(S.db, pls);
+    if (p.playlists.length || p.clips.length) {
+      const ok = await confirmBox('「全員に公開」に変わります', `選手サイトに見せると、「自分だけ」の${privText(p)}が「全員に公開」に変わり、チームのメンバー全員の画面にも出ます。`, '全員に公開して見せる', '');
+      if (!ok) return false;
+      openUp(p);
+    }
+    // 新しく見せるものは、種類ごとに一番上へ
+    const top = {}; for (const k of ST.KINDS) top[k] = Math.min(0, ...ST.shown(S.db, k).map((x) => x.order));
+    const now = add.filter((id) => !isOn(id)).reverse().map((id) => ({ id, on: true, order: --top[ST.parseId(id).kind] }));
+    const off = remove.filter(isOn).map((id) => ({ id, on: false }));
+    if (now.length || off.length) put('siteItems', [...now, ...off]);
+    const hid = pls.reduce((n, x) => n + hiddenIn(x), 0);
+    if (hid) toast(`ほかの人の「自分だけ」のクリップ ${hid}本は、選手サイトには出ません（作った人が「全員に公開」にすると出ます）`, '', 8000);
+    return true;
+  }
+  /** プレイリスト・試合の「編集 ▾」から */
+  const menuItem = (kind, id) => ({ label: '選手サイトに見せる', value: 'site', checked: isOn(ST.itemId(kind, id)) });
+  async function toggle(kind, id) {
+    const k = ST.itemId(kind, id); const on = !isOn(k);
+    if (!(on ? await setShown([k]) : await setShown([], [k]))) return;
+    toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${UPDATE}」を押すと、選手の画面に反映されます`, '', 8000);
+  }
+  async function pick(kind) {
+    const list = (kind === 'game' ? realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [...S.db.playlists].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)))
+      .map((x) => ({ id: ST.itemId(kind, x.id), t: (kind === 'game' ? x.title : x.name) || '（名前なし）', lock: isPrivate(x),
+        s: kind === 'game' ? `${x.date || ''} ・ ${fmtTime(x.duration || 0)}` : `${(x.items || []).filter((id) => get('clips', id)).length}本` }));
+    if (!list.length) return toast(kind === 'game' ? '試合映像がまだありません' : 'プレイリストがまだありません');
+    const r = await modal(`選手サイトに見せる${KIND[kind]}`, `
+      <input class="inp" id="siteQ" placeholder="名前で探す" style="width:100%;margin-bottom:8px">
+      <div class="sp-src">${list.map((x, i) => `<label class="sp-srow" data-t="${esc(x.t.toLowerCase())}"><input type="checkbox" name="i${i}"${isOn(x.id) ? ' checked' : ''}><span class="t">${x.lock ? '🔒 ' : ''}${esc(x.t)}<small class="muted">${esc(x.s)}</small></span></label>`).join('')}</div>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '決める', '']], { width: 520, onOpen: (ov) => {
+      ov.querySelector('#siteQ').addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); ov.querySelectorAll('.sp-srow').forEach((x) => { x.style.display = x.dataset.t.includes(q) ? '' : 'none'; }); });
+    } });
+    if (r.act !== 'ok') return;
+    await setShown(list.filter((x, i) => r.vals['i' + i] && !isOn(x.id)).map((x) => x.id), list.filter((x, i) => !r.vals['i' + i] && isOn(x.id)).map((x) => x.id));
+    h.render();
+  }
+
+  // ------------------------------------------------------------ 公開
+  async function update() {
+    if (!h.cfg().apiKey) return toast('管理者が「⚙ 選手への共有の設定」で鍵を入れる必要があります', 'err', 6000);
+    if (W.starting) return;
+    W.starting = true; h.render();
+    try {
+      // ほかのコーチが直前に変えた分も入れる（受け取ってから画面に入るまで少し待つ）
+      try { await api.teamRefresh(); await new Promise((f) => setTimeout(f, 400)); } catch (_) {}
+      const p = ST.privates(S.db);
+      if (p.playlists.length || p.clips.length) {
+        const r = await modal('「自分だけ」のものが入っています', `<p>選手サイトに見せる設定のものの中に、「自分だけ」の${esc(privText(p))}があります。</p>
+          <p class="muted small">出すには「全員に公開」に変えます（チームのメンバー全員の画面にも出ます）。</p>`,
+        [['cancel', 'キャンセル', 'sec'], ['skip', '入れずに更新', 'sec'], ['ok', '全員に公開して更新', '']], { width: 520 });
+        if (r.act === 'cancel') return;
+        if (r.act === 'ok') openUp(p);
+      }
+      const { payload, media } = build();
+      if (W.run) clearTimeout(W.run.timer);
+      const run = W.run = { payload, media, hash: h.hashOf(payload), rel: ST.fileRel(site()), gen: site().gen || 0, t0: Date.now(), at: 0, tried: new Set(), failed: new Set(), fixed: new Set(), left: [], chain: Promise.resolve() };
+      await push(run, true);
+    } finally { W.starting = false; h.render(); }
+  }
+  /** いまの更新を続けてよいか（新しい更新・URL の作り直し・ほかの人の更新があれば、やめる） */
+  const alive = (run) => W.run === run && (site().gen || 0) === run.gen && (!run.at || site().publishedAt === run.at);
+  /** 公開は1つずつ順番に */
+  const push = (run, first) => (run.chain = run.chain.then(() => pushNow(run, first)));
+  async function pushNow(run, first) {
+    clearTimeout(run.timer);
+    if (!first) { try { await api.teamRefresh(); await new Promise((f) => setTimeout(f, 400)); } catch (_) {} }
+    if (!alive(run)) { if (W.run === run) W.run = null; return; }
+    let r;
+    try { r = await api.sharePublish({ rel: run.rel, payload: run.payload }); } catch (e) {
+      toast(e.message || '公開できませんでした', 'err', 10000);
+      if (first || e.code === 'nopublic') { W.run = null; h.render(); } else retry(run);
+      return;
+    }
+    if (W.run !== run) return;
+    run.left = r.missing || [];
+    if (r.fileId) {
+      const old = site().fileId;
+      run.at = Date.now();
+      put('playerSite', { id: 'main', gen: run.gen, fileId: r.fileId, publishedAt: run.at, pubHash: run.hash, pubWait: r.waiting || 0 });
+      if (old && old !== r.fileId) toast('選手サイトのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
+      if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトを更新しました', '', 8000);
+      else if (!r.waiting) toast('選手サイトに全部そろいました');
+      if (first || !r.waiting) h.verify(ST.PAGE);
+    }
+    // 前に作った映像が空だったものは、1回だけ作り直す
+    for (const b of r.broken || []) if (!run.fixed.has(b)) { run.fixed.add(b); run.tried.delete(b); }
+    if (r.fileId && !r.waiting) W.run = null;
+    else { prepare(run); if (r.pending || run.left.some((x) => !run.failed.has(x))) retry(run); else if (!run.busy) stopped(run); }
+    h.render();
+  }
+  /** Google ドライブに届くのを待って、公開し直す（最初の10分は15秒ごと、その後は1分ごと） */
+  function retry(run) { clearTimeout(run.timer); run.timer = setTimeout(() => push(run, false), Date.now() - run.t0 < 10 * 60000 ? 15000 : 60000); }
+  function stopped(run) {
+    W.run = null;
+    toast(`${run.failed.size}本は映像を準備できませんでした。もう一度「${UPDATE}」を押すと、やり直します`, 'err', 12000);
+  }
+  /** まだない映像を作る（クリップは送る分だけの切り出し、試合は軽い版）。できたものから公開し直す */
+  async function prepare(run) {
+    if (run.busy) return;
+    const todo = () => run.left.filter((x) => !run.tried.has(x) && run.media[x] && !h.cutting.has(x) && !h.cutting.has('lite:' + run.media[x].id));
+    if (!todo().length) return;
+    run.busy = true;
+    try {
+      if (!(await h.canCut())) {
+        toast('このブラウザでは、選手に見せる映像を準備できません。新しい Chrome か Safari、または Mac 版で「' + UPDATE + '」を押してください', 'err', 12000);
+        run.left.forEach((x) => { run.tried.add(x); run.failed.add(x); });
+        return;
+      }
+      const make = async (srcs) => { // 1つ失敗しても、ほかは続ける
+        srcs.forEach((x) => { run.tried.add(x); h.cutting.add(x); });
+        try {
+          const m = run.media[srcs[0]];
+          if (m.type === 'cut') {
+            await api.shareCut({ items: srcs.map((x, i) => { const c = run.media[x]; return { gameId: c.gameId, rel: c.rel, start: c.start, end: c.end, title: c.title, out: x, i, id: c.id }; }), jobId: startJob('選手サイトのクリップを切り出し') });
+          } else {
+            h.cutting.add('lite:' + m.id);
+            await api.shareLite({ gameId: m.id, rel: m.rel, out: srcs[0], duration: m.duration, title: m.title, jobId: startJob('選手用の軽い版') });
+            if (game(m.id)) put('games', { id: m.id, shareLite: { state: 'ready', rel: srcs[0], at: Date.now() } });
+          }
+          srcs.forEach((x) => run.failed.delete(x));
+          return true;
+        } catch (e) {
+          if (e && e.cancelled) throw e;
+          if (srcs.length > 1) { srcs.forEach((x) => h.cutting.delete(x)); for (const x of srcs) await make([x]); return true; }
+          run.failed.add(srcs[0]); jobError(e);
+          return false;
+        } finally { srcs.forEach((x) => { h.cutting.delete(x); h.cutting.delete('lite:' + run.media[x].id); }); }
+      };
+      for (;;) {
+        const list = todo(); if (!list.length || !alive(run)) break;
+        const cuts = list.filter((x) => run.media[x].type === 'cut');
+        if (await make(cuts.length ? cuts.slice(0, 5) : [list[0]])) await push(run, false);
+      }
+    } catch (e) { jobError(e); if (W.run === run) { clearTimeout(run.timer); W.run = null; } } finally {
+      run.busy = false;
+      if (W.run === run && run.left.length && run.left.every((x) => run.failed.has(x))) { clearTimeout(run.timer); stopped(run); }
+      h.render();
+    }
+  }
+
+  function state() {
+    const s = site();
+    if (W.starting) return { t: '更新しています…', k: 'warn' };
+    const changed = changedSince();
+    const more = changed ? `。まだ選手に出していない変更があります（「${UPDATE}」を押すと反映されます）` : '';
+    if (W.run) return { t: `${s.fileId ? '公開中・' : ''}${W.run.left.length ? `${W.run.left.length}本を準備中` : 'Google ドライブに届くのを待っています'}（できたら自動で足します。この画面を開いたままにしてください）${more}`, k: 'warn', changed };
+    if (!s.fileId) return { t: 'まだ公開していません', k: 'warn' };
+    const acc = h.accessState({ id: ST.PAGE, fileId: s.fileId });
+    if (acc && acc.k) return acc;
+    if (changed) return { t: `まだ選手に出していない変更があります（「${UPDATE}」を押すと選手の画面に反映されます）`, k: 'warn', changed };
+    if (s.pubWait) return { t: `公開中・あと ${s.pubWait}本は準備中です。準備していた画面を閉じたときは、もう一度「${UPDATE}」を押すと続きます`, k: 'warn' };
+    return { t: `公開中（${h.when(s.publishedAt)}）${acc ? ' ・ ' + acc.t : ''}`, k: '' };
+  }
+
+  // ------------------------------------------------------------ 画面
+  function navHtml(on) {
+    const n = ST.KINDS.reduce((a, k) => a + ST.shown(S.db, k).length, 0);
+    const sub = !site().fileId ? '未公開' : changedSince() ? '<span class="sp-warn">未公開の変更あり</span>' : '公開中';
+    return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>${n}件を見せる設定 ・ ${sub}</small></button>`;
+  }
+  function html() {
+    const s = site(); const st = state(); const url = link();
+    return `
+      <div class="sp-head">
+        <div><h2>${esc(nameOf())}</h2><div class="small ${st.k ? 'sp-warn' : 'muted'}">${esc(st.t)}</div></div>
+        <div class="hspacer"></div>
+        <button class="btn${st.changed || !s.fileId ? '' : ' sec'} sm" data-site="update"${W.starting ? ' disabled' : ''}>${UPDATE}</button>
+        <button class="btn sec sm" data-site="menu">…</button>
+      </div>
+      <p class="muted small" style="margin-top:0">選手全員に送るリンクは1つだけです。選手はサインインなしで開き、名前を選んで、ここで見せると決めたものだけを見られます。</p>
+      ${!h.cfg().apiKey ? '<div class="sp-note">公開するには、管理者が「⚙ 選手への共有の設定」で Google の鍵を入れる必要があります。見せるものは先に決めておけます。</div>' : ''}
+      ${url ? `<div class="sp-link"><span class="small muted">選手サイトのリンク（中身を更新しても、リンクは変わりません）</span>
+        <div class="sp-linkrow"><input class="inp" readonly value="${esc(url)}"><button class="btn sec sm" data-site="copy">コピー</button><button class="btn sm" data-site="line">LINEで送る</button></div></div>` : ''}
+      <div class="sp-bar"><div class="seg">${[['items', '見せるもの'], ['views', '視聴状況']].map(([k, l]) => `<button data-site-tab="${k}" class="${W.tab === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${W.tab === 'views' ? viewsHtml() : ST.KINDS.map(listHtml).join('')}`;
+  }
+  function listHtml(kind) {
+    const list = ST.shown(S.db, kind);
+    const sub = (x) => {
+      if (kind === 'game') return [x.obj.date || '', fmtTime(x.obj.duration || 0), x.obj.shareLite && x.obj.shareLite.state === 'ready' ? '' : `<span class="sp-warn">${gameRel(x.obj) ? '軽い版をまだ作っていません（更新のときに作ります。できるまで選手には出ません）' : '映像がまだありません'}</span>`];
+      if (isPrivate(x.obj)) return ['<span class="sp-warn">🔒「自分だけ」なので、選手には出ません</span>'];
+      const cs = (x.obj.items || []).map((id) => get('clips', id)).filter(Boolean); const mine = cs.filter(isPrivate).length; const hid = hiddenIn(x.obj);
+      return [`${cs.length}本`, SH.fmtLen(cs.reduce((a, c) => a + c.end - c.start, 0)), mine ? `<span class="sp-warn">「自分だけ」${mine}本は、更新のときに公開するか聞きます</span>` : '', hid ? `<span class="sp-warn">ほかの人の「自分だけ」${hid}本は出ません</span>` : ''];
+    };
+    return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ 見せるものを選ぶ</button></div>
+      ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc((kind === 'game' ? x.obj.title : x.obj.name) || '（名前なし）')}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
+        <button class="x" data-site-mv="-1" title="上へ"${i ? '' : ' disabled'}>↑</button><button class="x" data-site-mv="1" title="下へ"${i < list.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sec sm" data-site-off>見せない</button></div>`).join('') || '<div class="empty sm">まだ選んでいません。</div>'}</div>`;
+  }
+
+  // ------------------------------------------------------------ 視聴状況（プレイリスト × 名前）
+  const tableNow = () => { const v = h.views(); return ST.table((v && v.recs) || [], build().payload, site().roster); };
+  function viewsHtml() {
+    const names = SH.cleanRoster(site().roster); const v = h.views();
+    if (!h.trackCfg()) return `<div class="sp-note">${isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください。' : '管理者が「⚙ 選手への共有の設定」で、視聴の記録を設定する必要があります。'}</div>`;
+    if (!names.length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm" data-site="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
+    if (!v) return '<div class="empty sm">読み込み中です…</div>';
+    const t = tableNow();
+    if (!t.cols.length) return '<div class="empty sm">見せるプレイリストがまだありません。</div>';
+    const rows = t.names.filter((n) => !W.todo || !n.done);
+    const cell = (c) => (c.done ? '<b class="ok">✓ 全部見た</b>' : c.opens || c.seen ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
+    return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
+      <div class="sp-bar site-vbar"><label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
+        <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button></div>
+      ${!v.recs ? '' : rows.length ? `<div class="site-tblw"><table class="site-tbl"><thead><tr><th>名前</th>${t.cols.map((c) => `<th title="${esc(c.title)}"><span>${esc(c.title || '（名前なし）')}</span><small>${t.names.filter((n) => n.cells[t.cols.indexOf(c)].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
+        <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${n.cells.map((c, i) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(c)}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty sm">全員が全部見ました。</div>'}
+      <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
+  }
+  async function cellBox(name, i) {
+    const t = tableNow(); const col = t.cols[i]; const c = col && (t.names.find((n) => n.name === name) || { cells: [] }).cells[i]; if (!c) return;
+    const un = new Set(c.unseen); const left = col.items.filter((x) => un.has(x.key));
+    await modal(`${name} ・ ${col.title || '（名前なし）'}`, `
+      <p>${c.opens ? `最後に開いた日時: <b>${esc(h.ago(c.last) || '不明')}</b>（${c.opens}回）` : 'まだ開いていません。'}</p>
+      ${left.length ? `<p class="small muted">まだ見ていないクリップ（${left.length}本）</p><div class="sp-items">${left.map((x) => `<div class="sp-it"><span class="n">${col.items.indexOf(x) + 1}</span><span class="t">${esc(x.title)}</span></div>`).join('')}</div>` : '<p>全部のクリップを見ました。</p>'}`,
+    [['ok', '閉じる', '']], { width: 460 });
+  }
+
+  // ------------------------------------------------------------ 名前の一覧・サイトの名前・URL
+  async function editRoster() {
+    const r = await modal('選手サイトの名前の一覧', `
+      <p class="muted small" style="margin-top:0">選手の名前を、1行に1人ずつ入れてください。選手は初めて開いたときに、この一覧から自分の名前を選びます（その端末が覚えます）。<br>この一覧は、選手サイトのリンクを知っている人には見えます。</p>
+      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(SH.cleanRoster(site().roster).join('\n'))}</textarea>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
+    if (r.act !== 'ok') return;
+    put('playerSite', { id: 'main', roster: SH.cleanRoster(r.vals.roster) });
+    toast(`名前の一覧を保存しました。「${UPDATE}」を押すと選手の画面に反映されます`, '', 7000);
+  }
+  async function menu(anchor) {
+    const s = site();
+    const v = await popMenu(anchor, [
+      { label: 'サイトの名前を変更', value: 'rename' },
+      { label: `選手の名前の一覧（${SH.cleanRoster(s.roster).length}人）`, value: 'roster' },
+      ...(s.fileId ? [{ label: '選手が開けるか確かめる', value: 'check' }, { sep: true }, { label: 'URL を作り直す（前のリンクを使えなくする）', value: 'reissue' }] : []),
+    ]);
+    if (v === 'roster') return editRoster();
+    if (v === 'check') return h.verify(ST.PAGE);
+    if (v === 'rename') {
+      const name = await promptBox('選手サイトの名前', '名前（選手の画面の一番上に出ます）', s.name || '');
+      if (name) put('playerSite', { id: 'main', name });
+    }
+    if (v === 'reissue') {
+      if (!(await confirmBox('URL を作り直しますか？', '前のリンクは使えなくなります（転送されたリンクも開けなくなります）。今の設定の内容で公開し直すので、選手に新しいリンクを送ってください。視聴の記録は残ります。', '作り直す', ''))) return;
+      if (W.run) { clearTimeout(W.run.timer); W.run = null; }
+      try { await api.shareUnpublish({ rel: ST.fileRel(site()) }); } catch (e) { return toast(e.message, 'err', 6000); }
+      put('playerSite', { id: 'main', gen: (site().gen || 0) + 1, fileId: '', pubHash: '', publishedAt: 0, pubWait: 0 });
+      return update();
+    }
+  }
+
+  /** 押された所が選手サイトのものなら true */
+  function click(t) {
+    const c = t.closest('[data-site],[data-site-tab],[data-site-pick],[data-site-mv],[data-site-off],[data-site-todo],[data-site-cell]'); if (!c) return false;
+    const d = c.dataset; const text = () => `${nameOf()}\n${link()}`;
+    const row = c.closest('[data-id]'); const id = row && row.dataset.id;
+    if (d.siteTab) { W.tab = d.siteTab; h.render(); }
+    else if (d.sitePick) pick(d.sitePick);
+    else if (d.siteMv) { const l = ST.shown(S.db, ST.parseId(id).kind); const i = l.findIndex((x) => x.id === id); const ch = ST.reorder(l, i, i + +d.siteMv); if (ch.length) put('siteItems', ch); }
+    else if ('siteOff' in d) setShown([], [id]);
+    else if ('siteTodo' in d) { W.todo = c.checked; h.render(); }
+    else if (d.siteCell) cellBox(d.n, +d.siteCell);
+    else if (d.site === 'open') h.open();
+    else if (d.site === 'update') update();
+    else if (d.site === 'menu') menu(c);
+    else if (d.site === 'copy') h.copy(link());
+    else if (d.site === 'line') api.openExternal(h.lineUrl(text()));
+    else if (d.site === 'roster') editRoster();
+    else if (d.site === 'reload') h.loadViews(true);
+    return true;
+  }
+  const wantsViews = () => W.tab === 'views' && !!h.trackCfg() && SH.cleanRoster(site().roster).length > 0;
+  return { navHtml, html, click, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
+}
+
+/* kfr-build:2.11.0-web-20261227-192424 */

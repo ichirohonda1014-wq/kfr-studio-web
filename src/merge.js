@@ -15,7 +15,7 @@
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
  *   - 試合映像の「トリミング」（games の cuts）は管理者の記録だけ
  *   - クリップの「止める印」（clips の marks）はコーチ・管理者の記録だけ
- *   - 選手ページ・まとめ（sharePages / shares）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
+ *   - 選手ページ・まとめ・選手サイト（sharePages / shares / playerSite / siteItems）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
  *   - ファイル名（<メール>__<PC>.json）と中のメールアドレスが食い違うファイルは、まるごと無視する
  *   - 無視した変更は rejected に入れて返す（管理者の「変更の記録」に出す）
@@ -23,9 +23,10 @@
  */
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
-    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig', 'panels'];
+    'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig', 'panels',
+    'playerSite', 'siteItems'];
   const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config',
-    'sharePages', 'shares', 'panels']);
+    'sharePages', 'shares', 'panels', 'playerSite', 'siteItems']);
   /** 管理者だけが書けるコレクション（members は権限の計算で別に扱う） */
   const ADMIN_COLLS = new Set(['shareConfig']);
   const coachRole = (r) => r === 'coach' || r === 'admin';
@@ -36,6 +37,12 @@
   const ADMIN_FIELDS = { games: new Set(['cuts']) };
   /** コーチ・管理者だけが決められる項目（クリップの「止める印」） */
   const COACH_FIELDS = { clips: new Set(['marks']) };
+  /**
+   * 記録の形の版（チーム.json と記録ファイルの v）。項目を足すだけなら上げない。上げるときの手順はデータ仕様書 第8節。
+   * これより新しい版の記録は、この版のアプリでは正しく読めないので、開かず・書き換えない
+   */
+  const DATA_VERSION = 1;
+  const tooNew = (d) => Number(d && d.v) > DATA_VERSION;
   /** ファイル名に使うメールアドレスの形（lib/team.js・webapp/host.js の safe と同じ） */
   const safeName = (s) => lc(s).replace(/[^\w@.+-]/g, '_');
   const MAX_REJECTED = 500;
@@ -53,6 +60,19 @@
       out[name] = d;
     }
     return out;
+  }
+
+  /**
+   * 試合の映像が、メンバーのだれに届いているか。users はアプリを開いたことのある人（mergeTeam の users）で、全員を返す。
+   * 各自のアプリがまだ状態を書いていない人は s: ''（未確認）。同じ人の端末がいくつもあれば、一番新しいものを使う
+   */
+  function syncOf(files, users, gameId) {
+    const best = {};
+    for (const d of Object.values(trustedFiles(files))) {
+      const s = d.sync && d.sync[gameId], e = lc(d.email);
+      if (s && (!best[e] || (s.t || 0) > (best[e].t || 0))) best[e] = s;
+    }
+    return Object.entries(users || {}).map(([email, name]) => ({ email, name: name || email.split('@')[0], s: '', ...best[email] }));
   }
 
   /** 管理者（フォルダを作った人と、その人が管理者にした人）が決めた権限 */
@@ -200,10 +220,10 @@
     return o;
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam,
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam, syncOf, DATA_VERSION, tooNew,
     UNKNOWN_OWNER, timelineOwner, timelineClips, timelineOwners, copyForTimeline };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

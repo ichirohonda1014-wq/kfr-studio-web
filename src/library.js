@@ -403,7 +403,7 @@ S.views.library = (() => {
     ].join('');
     const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
     return `<div class="gcard" data-gid="${g.id}">
-      <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}<span class="dur">${fmtTime(g.duration)}</span></div>
+      <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}<span class="dur">${fmtTime(g.duration)}</span></div>
       <div class="gbody">
         <div class="gtitle">${esc(g.title)}</div>
         <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''} ${g.width ? ` ・ ${g.width}×${g.height}` : ''} ・ ${fmtSize(KFRGameSearch.sizeOf(g))}${v.size && v.transcoded && !(v.removed || []).length ? `（共有 ${fmtSize(v.size)}・${v.height || ''}p）` : ''}</div>
@@ -439,7 +439,7 @@ S.views.library = (() => {
           L.fileOk ? '<span class="bdg">元ファイル</span>' : '',
         ].join('');
         return `<div class="gtr" data-gid="${g.id}">
-          <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" onerror="this.remove()">` : ''}</div>
+          <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}</div>
           <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) + (g.width ? ' ・ ' : '') : ''}${g.width ? `${g.width}×${g.height}` : ''}</small></div>
           <span>${esc(g.date || '')}</span>
           <span class="small">${esc(modeText(g))}</span>
@@ -513,6 +513,7 @@ S.views.library = (() => {
       if (L.savedFrom && L.fileOk) items.push({ label: `${HERE}から消す（保存した映像）…`, value: 'unsave' });
       else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `${HERE}に保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
     }
+    if (isCoach()) items.push(S.views.share.site.menuItem('game', g.id));
     items.push({ sep: true });
     if (v.state === 'ready' && v.rel) items.push({ label: window.KFR_WEB ? 'Google ドライブで表示' : 'チームのフォルダで表示', value: 'revealTeam' });
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
@@ -523,6 +524,7 @@ S.views.library = (() => {
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
     if (a === 'edit') return editGame(g);
+    if (a === 'site') return S.views.share.site.toggle('game', g.id);
     if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
     if (a === 'trim') { await openTrimEditor(g.id); render(); return; }
     if (a === 'save') return saveLocal(g);
@@ -533,7 +535,7 @@ S.views.library = (() => {
       const ms = memberSync(g);
       const r = await modal(`同期状態: ${g.title}`, `
         <p><b>${HERE}:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
-        <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(m.email)}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : 'warn'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
+        <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(emailText(m.email))}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : m.s ? 'warn' : 'sub'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
         <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
       [['close', '閉じる', 'sec'], ['reveal', window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示', '']], { width: 560 });
       if (r.act === 'reveal') api.reveal(teamPath(v.rel));
@@ -620,4 +622,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

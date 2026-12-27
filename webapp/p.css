@@ -89,4 +89,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-stage:fullscreen video { height: 100%; max-height: 100%; }
 .p-stage:-webkit-full-screen video { height: 100%; max-height: 100%; }
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* 選手サイト（プレイリスト・試合映像の見出し、行の名前、まだ見ていない印） */
+.p-sec { font-size: 13px; font-weight: 700; color: #A9B2C7; letter-spacing: .06em; margin: 18px 4px 0; }
+.p-bundle .tt { min-width: 0; overflow-wrap: anywhere; }
+.p-bundle .t .p-new { flex: none; }
+.p-bundle .s b { color: #F5B84A; font-weight: 600; }
+.p-row { font-size: 13px; font-weight: 700; color: #C9D0DE; margin: 14px 2px 4px; overflow-wrap: anywhere; }
+.p-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #E5322D; }
+.p-name { overflow-wrap: anywhere; }
+
+/* kfr-build:2.11.0-web-20261227-192424 */

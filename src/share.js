@@ -193,7 +193,8 @@
     }
     const row = (name) => {
       const o = by.get(name) || { opens: 0, clips: new Set(), last: 0 };
-      return { name, opens: o.opens, seen: o.clips.size, total: keys.size, last: o.last, done: keys.size > 0 && o.clips.size >= keys.size };
+      return { name, opens: o.opens, seen: o.clips.size, total: keys.size, last: o.last, done: keys.size > 0 && o.clips.size >= keys.size,
+        unseen: [...keys].filter((k) => !o.clips.has(k)) };
     };
     const names = cleanRoster(roster);
     const rows = names.map(row);
@@ -232,6 +233,15 @@
     }
     if (dropMissing) out.bundles = out.bundles.filter((b) => b.items.length);
     return { payload: out, missing: [...new Set(missing)], waiting: p.bundles.reduce((n, b) => n + b.items.filter((i) => !ids[i.src]).length, 0) };
+  }
+
+  /** list を、同時に n 個までずつ fn にかける（1つでも失敗したら、残りは始めずに失敗にする） */
+  async function pooled(list, n, fn) {
+    const rest = [...list]; let bad = null;
+    await Promise.all(Array.from({ length: Math.min(n, rest.length) }, async () => {
+      while (rest.length && !bad) { try { await fn(rest.shift()); } catch (e) { bad = bad || e; } }
+    }));
+    if (bad) throw bad;
   }
 
   /** 公開用のファイルの名前（URL を作り直すたびに変える） */
@@ -282,10 +292,10 @@
     let json;
     try { json = await page.r.json(); } catch (_) { return { ok: false, reason: 'other', bad: 1 }; }
     let bad = 0; let reason = '';
-    for (const id of payloadRels(json)) {
+    await pooled(payloadRels(json), 6, async (id) => {
       const m = await get(id, true);
       if (m.reason) { bad++; reason = reason || m.reason; }
-    }
+    });
     return { ok: !bad, reason, bad };
   }
   /** Google の答え → 理由（download: 共有ドライブのダウンロード禁止／private: 公開されていない・まだ届いていない／key: 鍵／net／other） */
@@ -316,9 +326,9 @@
     return t;
   }
 
-  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel };
+  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel, skipOf, pooled };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

@@ -1229,6 +1229,7 @@ S.views.analyze = (() => {
       p: () => { if (A.selId) select(A.selId, { play: true }); },
     };
     if (fixed[k] && !(hotkeyOwner(k))) { e.preventDefault(); fixed[k](); return; }
+    if (e.repeat) return; // コード・チーム・ラベルのキーは、押し続けても1回だけ（記録の開始と終了・ラベルの付け外しを繰り返さない）
     if (mode() === 'study' && (k === '1' || k === '2') && !activeLabels().some((l) => (l.key || '').toLowerCase() === k)) { e.preventDefault(); pressTeam(k === '1' ? 'A' : 'B'); return; }
     const cd = activeCodes().find((x) => x.key && x.key.toLowerCase() === k);
     if (cd) { e.preventDefault(); pressCode(cd.id); return; }
@@ -1281,4 +1282,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */

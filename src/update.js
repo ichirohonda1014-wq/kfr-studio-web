@@ -217,6 +217,8 @@ function onUpdateEvent(p) {
 
 /** 起動時に呼ぶ: 更新イベントを受け取り、前回の確認結果があれば表示する */
 function initUpdateUI() {
+  if (S.update.ready) return; // 最初の画面（team.js の needNewer）で先に始めていることがある
+  S.update.ready = true;
   api.on('update', onUpdateEvent);
   // 起動時の確認は main 側でも行う。ここではその結果（前回の結果を含む）をもらって表示する
   api.checkUpdate(false).then(applyUpdateCheck).catch((e) => {
@@ -243,4 +245,4 @@ function initUpdateUI() {
   setInterval(recheck, 60 * 60 * 1000);
 }
 
-/* kfr-build:2.10.0-web-20261227-011232 */
+/* kfr-build:2.11.0-web-20261227-192424 */
