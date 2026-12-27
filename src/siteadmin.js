@@ -257,22 +257,37 @@ function createSiteAdmin(h) {
     const t = tableNow();
     if (!t.cols.length) return '<div class="empty sm">見せるプレーブック・プレイリストがまだありません。</div>';
     const rows = t.names.filter((n) => !W.todo || !n.done);
-    const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
+    const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
       <div class="sp-bar site-vbar"><label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
         <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button></div>
-      ${!v.recs ? '' : rows.length ? `<div class="site-tblw"><table class="site-tbl"><thead><tr><th>名前</th>${t.cols.map((c) => `<th title="${esc(c.title)}"><span>${esc(c.title || '（名前なし）')}</span><small>${t.names.filter((n) => n.cells[t.cols.indexOf(c)].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
+      ${!v.recs ? '' : rows.length ? `<div class="site-tblw"><table class="site-tbl"><thead><tr><th>名前</th>${t.cols.map((c) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${t.cols.indexOf(c)}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[t.cols.indexOf(c)].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${n.cells.map((c, i) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(c)}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
     : '<div class="empty sm">全員が全部見ました。</div>'}
-      <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは、開いたことと、中のクリップを見たことを数えます（読んだかどうかは分かりません）。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
+      <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
   }
+  const secName = (s) => s.title || (s.i < 0 ? '（はじめの部分）' : '（名前のない見出し）');
+  /** マスを押したとき: その人がまだ見ていないもの（プレーブックは見出し、プレイリストはクリップ） */
   async function cellBox(name, i) {
     const t = tableNow(); const col = t.cols[i]; const c = col && (t.names.find((n) => n.name === name) || { cells: [] }).cells[i]; if (!c) return;
-    const un = new Set(c.unseen); const left = col.items.filter((x) => un.has(x.key));
+    const un = new Set(c.unseen); const book = !!col.secs; const what = book ? '見出し' : 'クリップ';
+    const all = book ? col.secs.map((s) => ({ t: secName(s), left: !s.keys.every((k) => !un.has(k)), some: s.video ? `映像 ${s.keys.filter((k) => !un.has(k)).length}/${s.keys.length}` : '文章' })) : col.items.map((x) => ({ t: x.title, left: un.has(x.key) }));
+    const left = all.filter((x) => x.left);
     await modal(`${name} ・ ${col.title || '（名前なし）'}`, `
       <p>${c.opens ? `最後に開いた日時: <b>${esc(h.ago(c.last) || '不明')}</b>（${c.opens}回）` : 'まだ開いていません。'}</p>
-      ${left.length ? `<p class="small muted">まだ見ていないクリップ（${left.length}本）</p><div class="sp-items">${left.map((x) => `<div class="sp-it"><span class="n">${col.items.indexOf(x) + 1}</span><span class="t">${esc(x.title)}</span></div>`).join('')}</div>` : col.items.length ? '<p>全部のクリップを見ました。</p>' : ''}`,
+      ${left.length ? `<p class="small muted">まだ見ていない${what}（${left.length}${book ? '個' : '本'}）</p><div class="sp-items">${left.map((x) => `<div class="sp-it"><span class="n">${all.indexOf(x) + 1}</span><span class="t">${esc(x.t)}</span>${x.some ? `<span class="muted small">${x.some}</span>` : ''}</div>`).join('')}</div>` : all.length ? `<p>全部の${what}を見ました。</p>` : ''}`,
     [['ok', '閉じる', '']], { width: 460 });
+  }
+  /** 冊の名前を押したとき: 見出し × 名前。名前を押すと、その人のまだの見出し */
+  async function bookBox(i) {
+    const t = tableNow(); const col = t.cols[i]; if (!col || !col.secs) return;
+    let who = null;
+    await modal(`${col.title || '（名前なし）'} ・ 見出しごと`, !col.secs.length ? '<p>数える見出しがありません。</p>' : `
+      <div class="site-tblw site-secs"><table class="site-tbl"><thead><tr><th>見出し</th><th>見た人</th>${t.names.map((n, k) => `<th><button data-who="${k}" title="まだの見出しを見る">${esc(n.name)}</button></th>`).join('')}</tr></thead>
+        <tbody>${col.secs.map((s, k) => `<tr><th title="${esc(secName(s))}">${s.video ? '▶ ' : ''}${esc(secName(s))}</th><td>${col.rows.filter((r) => r.secs[k]).length}/${col.rows.length}</td>${t.names.map((n) => `<td>${n.cells[i].secs[k] ? '<b class="ok">✓</b>' : '<b class="no">・</b>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="muted small">▶ は映像のある見出し（映像を全部見たら ✓）。ほかは文章だけの見出し（3秒表示したら ✓）。名前を押すと、まだの見出しが出ます。</p>`,
+    [['ok', '閉じる', '']], { width: 900, onOpen: (ov) => ov.addEventListener('click', (e) => { const b = e.target.closest('[data-who]'); if (b) { who = t.names[+b.dataset.who].name; ov.querySelector('[data-act]').click(); } }) });
+    if (who != null) cellBox(who, i);
   }
 
   // ------------------------------------------------------------ 名前の一覧・サイトの名前・URL
@@ -309,7 +324,7 @@ function createSiteAdmin(h) {
 
   /** 押された所が選手サイトのものなら true */
   function click(t) {
-    const c = t.closest('[data-site],[data-site-tab],[data-site-pick],[data-site-mv],[data-site-off],[data-site-todo],[data-site-cell]'); if (!c) return false;
+    const c = t.closest('[data-site],[data-site-tab],[data-site-pick],[data-site-mv],[data-site-off],[data-site-todo],[data-site-cell],[data-site-book]'); if (!c) return false;
     const d = c.dataset; const text = () => `${nameOf()}\n${link()}`;
     const row = c.closest('[data-id]'); const id = row && row.dataset.id;
     if (d.siteTab) { W.tab = d.siteTab; h.render(); }
@@ -318,6 +333,7 @@ function createSiteAdmin(h) {
     else if ('siteOff' in d) setShown([], [id]);
     else if ('siteTodo' in d) { W.todo = c.checked; h.render(); }
     else if (d.siteCell) cellBox(d.n, +d.siteCell);
+    else if (d.siteBook) bookBox(+d.siteBook);
     else if (d.site === 'open') h.open();
     else if (d.site === 'update') update();
     else if (d.site === 'menu') menu(c);
@@ -331,4 +347,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.15.0-web-20261228-001552 */
+/* kfr-build:2.16.0-web-20261228-003427 */

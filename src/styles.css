@@ -1152,6 +1152,12 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .site-tbl th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .site-tbl thead th span { display: block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
 .site-tbl thead th small { color: var(--muted); font-weight: 400; }
+.site-tbl thead th button { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; padding: 0; cursor: pointer; color: var(--accent); font: inherit; }
+.site-secs { max-height: 60vh; overflow: auto; }
+.site-secs thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.site-secs thead th:first-child { z-index: 2; }
+.site-secs .site-tbl th:first-child { max-width: 260px; }
+.site-secs b.no { color: var(--muted); }
 .site-tbl td button { background: none; border: 0; padding: 3px 4px; cursor: pointer; color: inherit; font: inherit; }
 .site-tbl b.ok { color: #4cc38a; } .site-tbl b.mid { color: #f5b84a; } .site-tbl b.no { color: #ff6b6b; }
 .site-vbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -1275,4 +1281,4 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-pr.pb-i1 > span { padding-left: 80px; }
 .pb-pr.pb-i2 > span { padding-left: 96px; }
 
-/* kfr-build:2.15.0-web-20261228-001552 */
+/* kfr-build:2.16.0-web-20261228-003427 */

@@ -101,12 +101,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* プレーブック（文書） */
 .p-stick { position: -webkit-sticky; position: sticky; top: 0; z-index: 5; }
 .p-toc { background: #121A2B; border-bottom: 1px solid #222A3D; padding: 6px 12px 10px; }
-.p-toc button { display: block; width: 100%; text-align: left; padding: 9px 4px; font-size: 15px; overflow-wrap: anywhere; border-bottom: 1px solid #1D2639; }
+.p-toc button { display: flex; align-items: baseline; width: 100%; text-align: left; padding: 9px 4px; font-size: 15px; overflow-wrap: anywhere; border-bottom: 1px solid #1D2639; }
 .p-toc .t1 { font-weight: 700; }
 .p-toc .t2 { padding-left: 20px; color: #C9D0DE; }
+.p-toc span { flex: 1; min-width: 0; }
+.p-toc em, .p-dh em { flex: none; margin-left: 8px; font-style: normal; font-size: 12px; font-weight: 400; color: #8C96AD; }
+.p-toc em.ok, .p-dh em.ok { font-size: 15px; color: #3DD68C; }
 .p-doc { padding: 6px 14px 80px; max-width: 760px; margin: 0 auto; font-size: 16px; line-height: 1.75; overflow-wrap: anywhere; }
-.p-dall { text-align: right; }
-.p-dall button { padding: 8px 4px; font-size: 13px; color: #8FB4FF; }
+.p-dall { display: flex; margin: 6px 0; border: 1px solid #222A3D; border-radius: 10px; overflow: hidden; }
+.p-dall button { flex: 1 1 auto; min-height: 40px; padding: 8px 2px; font-size: 13px; color: #A9B2C7; white-space: nowrap; }
+.p-dall button + button { border-left: 1px solid #222A3D; }
+.p-dall button.on { background: #1D2A4A; color: #fff; font-weight: 700; }
 .p-dh { display: flex; align-items: flex-start; font-weight: 700; cursor: pointer; padding: 7px 0; }
 .p-dh i { flex: none; width: 22px; font-style: normal; color: #8C96AD; }
 .p-dh span { flex: 1; min-width: 0; white-space: pre-wrap; }
@@ -131,4 +136,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-dbox { margin: 6px 0 16px; border: 1px solid #222A3D; border-radius: 12px; overflow: hidden; background: #0A0E19; font-size: 14px; line-height: normal; }
 .p-dbox .p-items { padding-bottom: 12px; }
 
-/* kfr-build:2.15.0-web-20261228-001552 */
+/* kfr-build:2.16.0-web-20261228-003427 */

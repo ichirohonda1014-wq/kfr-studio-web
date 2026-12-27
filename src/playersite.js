@@ -59,19 +59,21 @@
   }
 
   // ------------------------------------------------------------ プレーブック
+  const TOP = 'top'; // 最初の見出しより前の行
   const UNDECIDED = /[（(]未定[）)]/g;
   /** 選手に出す行が指している映像（行と、文字に付けたもの） */
   const mediaIn = (rows) => rows.flatMap((b) => (PB.isMedia(b) ? [PB.mediaOf(b)] : PB.linksOf(b)));
   const bookRows = (db, id) => PB.blocksOf(db.pbBlocks, id);
   /**
-   * 冊を、選手に出す形にする → { doc, items, out }。itemOf(クリップID): 選手に出せるなら items の1件（なければ null）
-   *   doc:   [{ t: 'h', lv, text } | { t: 'p', text, li?, i? } | { t: 'v', k, title, m }]。文字の映像は links: [{ s, e, title, m }]、付いていた文字がないものは more
+   * 冊を、選手に出す形にする → { doc, items, out }。itemOf(クリップID, 見出しのID): 選手に出せるなら items の1件（なければ null）
+   *   doc:   [{ t: 'h', id, lv, text } | { t: 'p', text, li?, i? } | { t: 'v', k, title, m }]。文字の映像は links: [{ s, e, title, m }]、付いていた文字がないものは more
    *   m:     items の key の並び（まだ準備中の映像は items にないので、画面で外す）。n: プレイリストの行の名前（2行以上のとき）
+   *   key:   book:<冊>:<見出し>:<クリップ>。見出しごとに「見た」を数えるので、同じクリップでも見出しが違えば別の1件（映像のファイルは1つ）。最初の見出しより前は top
    *   out:   出せない映像の数（消えた・「自分だけ」・映像がない）
    */
   function bookDoc(db, id, itemOf) {
-    const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0;
-    const add = (cid) => { const it = itemOf(cid); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
+    const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0, head = TOP;
+    const add = (cid) => { const it = itemOf(cid, head); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
     const ref = (m) => {
       if (m.k === 'clip') { const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null; }
       const pl = pls.get(m.id); if (!pl || isPrivate(pl)) { out++; return null; }
@@ -81,12 +83,35 @@
     };
     const doc = [];
     for (const b of PB.forPlayers(bookRows(db, id))) {
+      if (PB.isHead(b)) head = b.id;
       if (PB.isMedia(b)) { const r = ref(PB.mediaOf(b)); if (r) doc.push({ t: 'v', ...r }); continue; }
       const text = b.text || '', at = PB.locate(text, PB.linksOf(b));
       const links = at.on.map(({ l, s, e }) => { const r = ref(l); return r && { s, e, ...r }; }).filter(Boolean), more = at.lost.map(ref).filter(Boolean);
-      doc.push({ ...(PB.isHead(b) ? { t: 'h', lv: PB.lvOf(b) } : { t: 'p', ...(b.list ? { li: 1 } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
+      doc.push({ ...(PB.isHead(b) ? { t: 'h', id: b.id, lv: PB.lvOf(b) } : { t: 'p', ...(b.list ? { li: 1 } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
     }
     return { doc, items: [...items.values()], out };
+  }
+  /**
+   * 冊の中の、「見た」を数える見出し → [{ id, i, title, keys, video }]。webapp/p.js の sections と同じ決まり（直すときは両方。test で同じ結果か確かめる）
+   *   - 見出しのすぐ下（次の見出しまで）に映像があれば、keys はその映像の全部。なければ「表示した」の印 book:<冊>:<見出し>:read
+   *   - 中に見出しがあるだけの見出し（本文も映像もない）と、何も書いていない見出しは数えない
+   *   - 見出しに番号がない形（v2.15.0 で公開したもの）は数えられないので []
+   */
+  function sections(bid, doc) {
+    const out = [], uniq = (l) => l.filter((x, n) => l.indexOf(x) === n);
+    let cur = { id: TOP, i: -1, lv: 0, title: '', m: [], body: false, sub: true };
+    const push = () => { if (cur.m.length || cur.body || (!cur.sub && cur.title)) { const m = uniq(cur.m); out.push({ id: cur.id, i: cur.i, title: cur.title, video: m.length > 0, keys: m.length ? m : [`${bid}:${cur.id}:read`] }); } };
+    for (let i = 0; i < doc.length; i++) {
+      const r = doc[i];
+      if (r.t === 'h') {
+        if (!r.id) return [];
+        if (r.lv > cur.lv) cur.sub = true;
+        push(); cur = { id: r.id, i, lv: r.lv, title: (r.text || '').trim(), m: [], body: false, sub: false };
+      } else if (r.t === 'p' && (r.text || '').trim()) cur.body = true;
+      cur.m.push(...(r.m || []), ...(r.links || []).flatMap((l) => l.m), ...(r.more || []).flatMap((l) => l.m));
+    }
+    push();
+    return out;
   }
   /** コーチの画面に出す数: 選手に出す行・「コーチだけ」の行・「（未定）」の所 */
   function bookInfo(db, id) {
@@ -114,7 +139,7 @@
     const usable = (c) => c && !isPrivate(c) && videoOf(games.get(c.gameId));
     const outs = {};
     for (const { id, obj: bk } of only ? [{ id: itemId('book', only.id), obj: only }] : shown(db, 'book')) {
-      const { doc, items, out } = bookDoc(db, bk.id, (cid) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${cid}`) : null; });
+      const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; });
       outs[id] = out;
       if (doc.length) bundles.push({ id, kind: 'book', title: bk.name || '', items, doc });
     }
@@ -150,15 +175,22 @@
     return { playlists: pls.filter(isPrivate), clips: [...new Set([...pls.flatMap((p) => p.items || []), ...refs.filter((m) => m.k === 'clip').map((m) => m.id)])].map((id) => clips.get(id)).filter(isPrivate) };
   }
 
-  /** 視聴状況の表: 名前 × プレーブック・プレイリスト。記録の page は 'site'、bundle は playlist:<ID> など、clip は playlist:<ID>:<クリップID> など。映像のないプレーブックは、開いたら「見た」 */
+  /** 視聴状況の表: 名前 × プレーブック・プレイリスト。記録の page は 'site'、bundle は playlist:<ID> など、clip は playlist:<ID>:<クリップID> など。
+   *  プレーブックは見出しで数える: 列に secs（sections）、マスに secs（見出しごとに見たか）が付き、seen・total は見出しの数。数える見出しがない冊は、開いたら「見た」 */
   function table(records, payload, roster) {
-    const cols = payload.bundles.filter((b) => b.kind === 'playlist' || b.kind === 'book').map((b) => ({ id: b.id, kind: b.kind, title: b.title, items: b.items,
-      rows: SH.viewStats(records, { pageId: PAGE, bundleId: b.id, clipKeys: b.items.map((x) => x.key), roster }).rows.map((r) => (b.items.length ? r : { ...r, done: r.opens > 0 })) }));
+    const cols = payload.bundles.filter((b) => b.kind === 'playlist' || b.kind === 'book').map((b) => {
+      const secs = b.kind === 'book' ? sections(b.id, b.doc) : null;
+      const rows = SH.viewStats(records, { pageId: PAGE, bundleId: b.id, clipKeys: secs ? secs.flatMap((s) => s.keys) : b.items.map((x) => x.key), roster }).rows;
+      return { id: b.id, kind: b.kind, title: b.title, items: b.items, secs, rows: !secs ? rows : rows.map((r) => {
+        const un = new Set(r.unseen), got = secs.map((s) => s.keys.every((k) => !un.has(k)));
+        return { ...r, clips: r.seen, secs: got, seen: got.filter(Boolean).length, total: secs.length, done: secs.length ? got.every(Boolean) : r.opens > 0 };
+      }) };
+    });
     return { cols, names: SH.cleanRoster(roster).map((name, i) => ({ name, cells: cols.map((c) => c.rows[i]), done: cols.every((c) => c.rows[i].done) })) };
   }
 
-  const KFRSite = { PAGE, KINDS, itemId, parseId, siteOf, fileRel, rowsOf, shown, reorder, build, bookInfo, privates, table };
+  const KFRSite = { PAGE, KINDS, itemId, parseId, siteOf, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table };
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.15.0-web-20261228-001552 */
+/* kfr-build:2.16.0-web-20261228-003427 */
