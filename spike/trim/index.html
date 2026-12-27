@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>映像の削除の確認（試作）</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 720px; background: #0E1320; color: #E8ECF4; font: 16px/1.7 -apple-system, "Hiragino Sans", sans-serif; padding: 20px 16px 60px; }
+  h1 { font-size: 20px; margin: 0 0 6px; } h2 { font-size: 16px; margin: 0 0 8px; }
+  p { margin: 6px 0; } .muted { color: #9AA4BC; font-size: 14px; } .ok { color: #7FD69E; } .ng { color: #FF8A9A; }
+  section { background: #161D30; border: 1px solid #273049; border-radius: 12px; padding: 14px 16px; margin: 14px 0; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 16px; min-height: 46px; background: #1F5FB0; color: #fff; }
+  button.sub { background: #1C2540; border: 1px solid #38435F; } button:disabled { opacity: .4; }
+  label { display: block; padding: 10px 12px; margin: 6px 0; background: #1C2540; border-radius: 10px; overflow-wrap: anywhere; }
+  progress { width: 100%; height: 14px; } video { width: 100%; max-height: 40vh; background: #000; border-radius: 10px; }
+  ul { list-style: none; margin: 0; padding: 0; } li { padding: 5px 0; border-top: 1px solid #273049; overflow-wrap: anywhere; } li:first-child { border: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>映像の削除の確認（試作）</h1>
+<p class="muted">マイドライブの「映像の削除の確認用」フォルダの映像だけを使います。元の映像は書きかえません。</p>
+<section id="last" hidden></section>
+<section id="sign" hidden><h2 id="signT">Google でサインイン</h2><p class="muted" id="signM"></p><button id="signB">Google でサインイン</button></section>
+<section id="pick" hidden></section>
+<section id="work" hidden><h2 id="step"></h2><progress id="bar" max="1" value="0"></progress><p class="muted">終わるまで、この画面を開いたままにしてください（充電しながらがおすすめです）。</p></section>
+<video id="v" muted playsinline hidden></video>
+<section id="result" hidden></section>
+<script src="trimplan.js"></script>
+<script src="upload.js"></script>
+<script src="trim.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
