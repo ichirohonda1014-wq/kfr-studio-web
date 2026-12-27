@@ -104,4 +104,4 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = KFRPadCore; else root.KFRPadCore = KFRPadCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.17.0-web-20261228-020606 */
+/* kfr-build:2.17.1-web-20261228-022723 */

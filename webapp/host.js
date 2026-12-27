@@ -284,33 +284,7 @@
    *  - 自分の記録は、変えるたびにすぐ、この端末（ブラウザの保存場所 IndexedDB）に控えを書く。他の人の記録の写しもここに置く
    *  - 使い方の決まりは webapp/records.js
    */
-  const BK = (() => {
-    let dbp = null;
-    const open = () => dbp || (dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('kfr-backup', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('files');
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    }));
-    const run = async (mode, fn) => {
-      const db = await open();
-      return new Promise((res, rej) => {
-        const t = db.transaction('files', mode); const q = fn(t.objectStore('files'));
-        t.oncomplete = () => res(q ? q.result : undefined); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('控えを書けませんでした'));
-      });
-    };
-    return {
-      get: (k) => run('readonly', (st) => st.get(k)).catch(() => null),
-      put: (k, v) => run('readwrite', (st) => st.put(JSON.parse(JSON.stringify(v)), k)).catch((e) => console.warn('backup', e)),
-      putBlob: (k, v) => run('readwrite', (st) => st.put(v, k)).catch(() => {}),
-      count: (prefix) => run('readonly', (st) => st.count(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => 0),
-      del: (k) => run('readwrite', (st) => st.delete(k)).catch(() => {}),
-      /** 読んで書き換える（1つの取引の中で行うので、別のタブの書き込みと混ざらない）。書けなければエラー */
-      update: (k, fn) => run('readwrite', (st) => { const q = st.get(k); q.onsuccess = () => st.put(JSON.parse(JSON.stringify(fn(q.result))), k); }),
-      range: (prefix) => run('readonly', (st) => st.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => []),
-      drop: (prefix) => run('readwrite', (st) => st.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => {}),
-    };
-  })();
+  const BK = KFRRecords.createBox({ onLate: () => { if (H.rec) H.rec.regained(); } });
 
   /*
    * 読み込みを速くするための取り置き（v2.1）。記録の決まり・合成は変えない
@@ -1405,4 +1379,4 @@
   };
 })();
 
-/* kfr-build:2.17.0-web-20261228-020606 */
+/* kfr-build:2.17.1-web-20261228-022723 */

@@ -126,10 +126,31 @@ class Player {
     v.addEventListener('seeking', () => { if (v.readyState < 3) busy(); });
     v.addEventListener('stalled', () => { if (v.readyState < 3) busy(); });
     for (const ev of ['canplay', 'canplaythrough', 'playing', 'seeked', 'loadeddata']) v.addEventListener(ev, done);
+    v.addEventListener('loadeddata', () => { if (this._rested) { this._rested = false; this._hidePlay(); } }); // 休んでいただけで、中身が出た
+    v.addEventListener('suspend', () => { if (this._resting()) this._rest(); });
     v.addEventListener('emptied', () => { if (!v.getAttribute('src')) this._loadDone(); });
     v.addEventListener('ended', () => { this.wantPlay = false; });
     v.addEventListener('pause', () => { if (v.readyState >= 3 && !this._ld.since) this.wantPlay = false; }); // 読み込み以外で止まった
   }
+  /** iPhone の Safari は、再生を押すまで映像の中身を読まない。待っても終わらないので「読み込み中」とは見なさない */
+  _asleep() { const v = this.v; return v.paused && !v.error && v.readyState === 1 && v.networkState === 1 && !!v.getAttribute('src'); } // 1 = 長さだけ分かっている・1 = 読むのを休んでいる
+  _resting() { return this._asleep() && !this.wantPlay && !this._soon; }
+  /**
+   * 休んでいる間に位置を動かすと、iPhone の Safari は「移動中」のまま、再生を押しても始まらない。
+   * 読み直して、長さが分かったその場で、位置を動かしてすぐ再生する（この順番だと始まる）
+   */
+  _wake() {
+    const v = this.v, src = v.getAttribute('src'), t = v.currentTime, req = this._req, stops = this._stops;
+    v.removeAttribute('src'); v.load();
+    v.addEventListener('loadedmetadata', () => {
+      if (req !== this._req || stops !== this._stops || v.getAttribute('src') !== src) return;
+      try { v.currentTime = t; } catch (_) {}
+      this._start(true);
+    }, { once: true });
+    v.src = src;
+  }
+  /** 「読み込み中」をやめて、押せば始まる ▶ を出す */
+  _rest() { this._loadDone(); this.offerPlay(); this._rested = true; }
   _loadBox() {
     if (this._box && this._box.isConnected) return this._box;
     const parent = this.v.parentElement; if (!parent) return null;
@@ -149,6 +170,7 @@ class Player {
     ld.showT = setTimeout(() => { if (ld.since) { this._loadRender(); ld.tickT = setInterval(() => this._loadRender(), 1000); } }, 600);
   }
   _loadRender() {
+    if (this._ld.since && this._resting()) return this._rest();
     const b = this._loadBox(); if (!b || !this._ld.since) return;
     const sec = Math.floor((Date.now() - this._ld.since) / 1000);
     if (sec >= 180) {
@@ -187,7 +209,8 @@ class Player {
     if (!g) return false;
     const req = ++this._req, stops = this._stops;
     this.v.muted = Player.muted();
-    this._hidePlay();
+    this._hidePlay(); this._rested = false;
+    this._soon = !!autoplay; // この後すぐ再生する（▶ を出さない）
     const url = gameUrl(g);
     if (this.gameId !== gameId || this.v.getAttribute('src') !== url) {
       this.gameId = gameId;
@@ -213,20 +236,24 @@ class Player {
       const target = clamp(t, 0, this.duration || t);
       const there = Math.abs(this.v.currentTime - target) < 0.001;
       if (there && !this.v.seeking) return res();
-      const done = () => { this.v.removeEventListener('seeked', done); clearTimeout(to); res(); };
+      const done = () => { this.v.removeEventListener('seeked', done); this.v.removeEventListener('suspend', rest); clearTimeout(to); res(); };
+      const rest = () => { if (this._asleep()) done(); }; // 再生するまで着かない（iPhone）。待たずに進む
       const to = setTimeout(done, 4000);
       this.v.addEventListener('seeked', done);
+      this.v.addEventListener('suspend', rest);
       if (!there) this.v.currentTime = target; // もう向かっているなら、着くのを待つだけ
+      rest();
     });
   }
 
-  play() { this.wantPlay = true; this._start(); }
-  pause() { this._stops++; this.wantPlay = false; this.v.pause(); }
+  play() { this._soon = false; this.wantPlay = true; this._start(); }
+  pause() { this._stops++; this._soon = false; this.wantPlay = false; this.v.pause(); }
   /** 実際に再生を始める。断られたら、黙らずに映像の上に再生ボタンを出す */
-  _start() {
+  _start(woke) {
     document.dispatchEvent(new CustomEvent('kfr:solo', { detail: this }));
     this._hidePlay();
     const v = this.v, req = this._req, stops = this._stops;
+    if (!woke && v.seeking && this._asleep()) return this._wake();
     const p = v.play();
     if (!p) return;
     p.catch((e) => {
@@ -296,6 +323,7 @@ class Player {
     this.range = null;
     const stops = this._stops;
     const loading = this.load(gameId, start, false);
+    this._soon = autoplay;
     const req = this._req;
     const ok = await loading;
     if (!ok || req !== this._req) return false;
@@ -426,4 +454,4 @@ function playErrorHtml(g) {
   return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
 }
 
-/* kfr-build:2.17.0-web-20261228-020606 */
+/* kfr-build:2.17.1-web-20261228-022723 */

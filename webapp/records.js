@@ -34,6 +34,49 @@ const KFRRecords = (() => {
   const isNetwork = (e) => !!e && (e.auth || e.network || e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500);
 
   /**
+   * この端末の控えの置き場所（IndexedDB の kfr-backup）。
+   * ブラウザ（とくに iPhone の Safari）は、エラーも返さず黙ったままになることがある。待ち続けると画面が開かず、送ることもできないので、
+   * openMs・runMs で見切ってエラーにする（読むものは「ない」扱い = Google ドライブから読む）。黙っている間は、次からは待たずにエラーにする。
+   * 後から返事が来たら onLate で知らせ、控えに残っていた変更を合わせて送る（R.regained）
+   */
+  function createBox({ idb, openMs = 5000, runMs = 15000, onLate = () => {} } = {}) {
+    let dbp = null, silent = 0;
+    const silentError = () => new Error('この端末の控えの置き場所が返事をしません');
+    const within = (p, ms) => new Promise((res, rej) => {
+      let late = false;
+      const t = setTimeout(() => { late = true; silent++; console.warn('backup', 'no answer'); rej(silentError()); }, ms);
+      const end = (f) => (v) => { clearTimeout(t); if (!late) f(v); else if (!--silent) onLate(); };
+      p.then(end(res), end(rej));
+    });
+    const open = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = (idb || indexedDB).open('kfr-backup', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('files');
+      r.onsuccess = () => { r.result.onclose = () => { dbp = null; }; res(r.result); }; // ブラウザに閉じられたら、次に開き直す
+      r.onerror = () => { dbp = null; rej(r.error); };
+    }));
+    const run = async (mode, fn) => {
+      if (silent) throw silentError();
+      const db = await within(open(), openMs);
+      return within(new Promise((res, rej) => {
+        const t = db.transaction('files', mode); const q = fn(t.objectStore('files'));
+        t.oncomplete = () => res(q ? q.result : undefined); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('控えを書けませんでした'));
+      }), runMs);
+    };
+    const all = (prefix) => IDBKeyRange.bound(prefix, prefix + '\uffff');
+    return {
+      get: (k) => run('readonly', (st) => st.get(k)).catch(() => null),
+      put: (k, v) => run('readwrite', (st) => st.put(JSON.parse(JSON.stringify(v)), k)).catch((e) => console.warn('backup', e)),
+      putBlob: (k, v) => run('readwrite', (st) => st.put(v, k)).catch(() => {}),
+      count: (prefix) => run('readonly', (st) => st.count(all(prefix))).catch(() => 0),
+      del: (k) => run('readwrite', (st) => st.delete(k)).catch(() => {}),
+      /** 読んで書き換える（1つの取引の中で行うので、別のタブの書き込みと混ざらない）。書けなければエラー */
+      update: (k, fn) => run('readwrite', (st) => { const q = st.get(k); q.onsuccess = () => st.put(JSON.parse(JSON.stringify(fn(q.result))), k); }),
+      range: (prefix) => run('readonly', (st) => st.getAll(all(prefix))).catch(() => []),
+      drop: (prefix) => run('readwrite', (st) => st.delete(all(prefix))).catch(() => {}),
+    };
+  }
+
+  /**
    * d: {
    *   drive: { list(), readText(f), create(name, data) → 番号, createRaw(name, text), update(id, data), shortcutTarget(f) }  … メンバーのフォルダ
    *   bk: { get(k), put(k, v), update(k, fn), del(k), range(prefix) }   … この端末の控え
@@ -116,6 +159,8 @@ const KFRRecords = (() => {
       R.saveTimer = setTimeout(flush, wait);
       d.emit('saving', { pending: true });
     }
+    /** 黙っていた控えの置き場所が、後から返事をした: 控えに残っていた変更を合わせて送る */
+    function regained() { if (R.mine && !R.closed) touched(); }
     function setName(name) { if (R.mine) { R.mine.name = name; R.me = { ...R.me, name }; if (d.post) d.post({ n: R.mineName, name }); touched(); } }
     function setMeta(key, value) {
       if (!R.mine || key !== 'sync' || JSON.stringify(R.mine.sync) === JSON.stringify(value)) return;
@@ -416,14 +461,14 @@ const KFRRecords = (() => {
       return ok;
     }
 
-    return { open, openKept, rejoin, setOffline, write, setName, setMeta, flush, keep, poll, onPost, restoreMember, forgetMember, dismissNote, health, close,
+    return { open, openKept, rejoin, setOffline, write, setName, setMeta, flush, keep, regained, poll, onPost, restoreMember, forgetMember, dismissNote, health, close,
       /** 今ある変更を必ず送る（帯の「もう一度保存」） */
       get standin() { return R.standin; }, get offline() { return R.offline; },
       sendNow: () => { R.dirty = true; return flush(); },
       get dirty() { return R.dirty || !!R.sending; }, get unread() { return [...R.unread]; }, get mineId() { return R.mineId; }, get mineName() { return R.mineName; } };
   }
-  return { createRecords, newerError, mergeRec, validRec, nameMatches, safe };
+  return { createRecords, createBox, newerError, mergeRec, validRec, nameMatches, safe };
 })();
 if (typeof module !== 'undefined') module.exports = KFRRecords; else window.KFRRecords = KFRRecords;
 
-/* kfr-build:2.17.0-web-20261228-020606 */
+/* kfr-build:2.17.1-web-20261228-022723 */
