@@ -17,6 +17,7 @@
  *   - クリップの「止める印」（clips の marks）はコーチ・管理者の記録だけ
  *   - 選手ページ・まとめ・選手サイト（sharePages / shares / playerSite / siteItems）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
+ *   - 権限を下げる・管理者を引き継ぐときは、無効になる記録を先に管理者の記録へ写す（carry。書いた人の「今の」権限で決めるため）
  *   - ファイル名（<メール>__<PC>.json）と中のメールアドレスが食い違うファイルは、まるごと無視する
  *   - 無視した変更は rejected に入れて返す（管理者の「変更の記録」に出す）
  *   - 分析タブのタイムラインの印は各自のもの（作った人のタイムラインにだけ出す。timelineClips。合成の結果は変えない）
@@ -75,10 +76,24 @@
     return Object.entries(users || {}).map(([email, name]) => ({ email, name: name || email.split('@')[0], s: '', ...best[email] }));
   }
 
+  /**
+   * 今の「一番の管理者」（最初はフォルダを作った人。引き継ぐと変わる）。
+   * 引き継いだ直後、新しい管理者の記録（権限の写し）がまだこの端末に届いていなければ、届くまでは前の人のままにする
+   * （全員の権限が一時的に消えて見えないように）
+   */
+  function ownerOf(team, files) {
+    const owner = lc(team && team.owner), prev = lc(team && team.prevOwner);
+    if (!prev || prev === owner) return owner;
+    const here = Object.values(trustedFiles(files)).some((d) => lc(d.email) === owner && d.rec[`members/${prev}`]);
+    return here ? owner : prev;
+  }
+  /** 引き継いだ後の チーム.json。founder は控えの置き場所の名前に使う（引き継いでも変えない） */
+  const nextTeam = (team, to, at) => ({ ...team, owner: lc(to.email), ownerName: to.name || '', founder: team.founder || team.owner, prevOwner: lc(team.owner), handedAt: at });
+
   /** 管理者（フォルダを作った人と、その人が管理者にした人）が決めた権限 */
   function computeRoles(team, files) {
     files = trustedFiles(files);
-    const owner = lc(team && team.owner);
+    const owner = ownerOf(team, files);
     const pick = (allowed) => {
       const best = {};
       for (const d of Object.values(files || {})) {
@@ -103,11 +118,8 @@
     return { roles, admins, owner };
   }
 
-  /**
-   * 全員の記録を合成する。me = 画面を見ている人のメールアドレス（「自分だけ」の判定に使う）
-   * withPrivate: 他の人の「自分だけ」も含める（トリミングした部分を映像から消すとき、そこにクリップがないかを確かめるためだけ。画面には出さない）
-   */
-  function mergeTeam(team, files, me, { withPrivate = false } = {}) {
+  /** 有効な記録だけを項目ごとに選ぶ（公開範囲と「作った人」の扱いは mergeTeam）。acc["<coll>/<id>"][項目] = [値, 時刻, 書いた人] */
+  function resolve(team, files) {
     const rejected = [];
     const reject = (file, a, key, field, reason, t) => { if (rejected.length < MAX_REJECTED) rejected.push({ file, email: a, key, field, reason, t }); };
     files = trustedFiles(files, rejected);
@@ -159,18 +171,30 @@
       }
       return false;
     };
-    const db = Object.fromEntries(TEAM_COLLS.map((c) => [c, []]));
     for (const [k, r] of Object.entries(acc)) {
-      const i = k.indexOf('/');
-      const coll = k.slice(0, i);
+      const coll = k.slice(0, k.indexOf('/'));
       if (r.__dels) { // 消してよい人の削除（取り消し）のうち、一番新しいものを使う
         let best = null;
         for (const [by, e] of Object.entries(r.__dels)) {
           if (!canDelete(coll, r, by)) { reject('', by, k, '_del', 'delete', e[1]); continue; }
           if (!best || e[1] > best[1] || (e[1] === best[1] && by > best[2])) best = [e[0], e[1], by];
         }
-        r._del = best;
+        if (best) r._del = best;
       }
+    }
+    return { acc, roles, admins, owner, rejected, files };
+  }
+
+  /**
+   * 全員の記録を合成する。me = 画面を見ている人のメールアドレス（「自分だけ」の判定に使う）
+   * withPrivate: 他の人の「自分だけ」も含める（トリミングした部分を映像から消すとき、そこにクリップがないかを確かめるためだけ。画面には出さない）
+   */
+  function mergeTeam(team, all, me, { withPrivate = false } = {}) {
+    const { acc, roles, owner, rejected, files } = resolve(team, all);
+    const db = Object.fromEntries(TEAM_COLLS.map((c) => [c, []]));
+    for (const [k, r] of Object.entries(acc)) {
+      const i = k.indexOf('/');
+      const coll = k.slice(0, i);
       if (r._del && r._del[0]) continue;
       const o = { id: k.slice(i + 1) };
       for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis' && fld !== '__dels') o[fld] = e[0];
@@ -189,6 +213,39 @@
       if (!users[e] || (d.updatedAt || 0) > users[e].t) users[e] = { name: d.name || '', t: d.updatedAt || 0 };
     }
     return { db, roles, owner, rejected, users: Object.fromEntries(Object.entries(users).map(([e, x]) => [e, x.name])) };
+  }
+
+  /**
+   * 権限や一番の管理者を変える前に: 変えると無効になる記録（その人が書いたコード・ラベル・トリミング・削除など）を、
+   * 変える人（管理者）の記録へ写す分を求める。時刻は元のまま写すので、ほかの人の新しい変更は消えない。
+   *   mine … 変える人の記録ファイルの名前と email / extra … 一緒に書く変更 [{ k, f, t }] / after … 変えた後の チーム.json（引き継ぎのとき）
+   * 返すもの: patches（extra の後に書く写し）、lost（写しても守れない記録。1つでもあれば変えない）、roles（変えた後の権限）
+   */
+  function carry(team, all, { mine, email, extra = [], after = team }) {
+    const before = resolve(team, all).acc;
+    const old = (all || {})[mine] || { email, rec: {} };
+    const my = { ...old, rec: { ...old.rec } };
+    const files = { ...all, [mine]: my };
+    const own = new Set(); // extra で変える項目は、写しで元に戻さない
+    const add = (p) => { my.rec[p.k] = { ...my.rec[p.k], ...Object.fromEntries(Object.entries(p.f).map(([f, v]) => [f, [v, p.t]])) }; };
+    for (const p of extra) { add(p); for (const f of Object.keys(p.f)) own.add(`${p.k} ${f}`); }
+    const patches = [];
+    let now = resolve(after, files), lost = [];
+    for (let i = 0; i < 3; i++) {
+      lost = [];
+      for (const [k, r] of Object.entries(before)) {
+        for (const [f, e] of Object.entries(r)) {
+          if (f === 'createdBy' || f.startsWith('__') || own.has(`${k} ${f}`)) continue; // 作った人・公開範囲は権限で変わらない
+          const a = (now.acc[k] || {})[f];
+          if (!a || a[1] < e[1]) lost.push({ k, f: { [f]: e[0] }, t: e[1] });
+          else if (JSON.stringify(a[0]) !== JSON.stringify(e[0])) lost.push({ k, f: { [f]: e[0] }, t: a[1] + 1 }); // 前は無効だった新しい値が効いてしまう
+        }
+      }
+      if (!lost.length || i === 2) break;
+      for (const p of lost) { add(p); patches.push(p); }
+      now = resolve(after, files);
+    }
+    return { patches, lost, roles: now.roles, owner: now.owner };
   }
 
   /*
@@ -220,10 +277,10 @@
     return o;
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam, syncOf, DATA_VERSION, tooNew,
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam, carry, nextTeam, syncOf, DATA_VERSION, tooNew,
     UNKNOWN_OWNER, timelineOwner, timelineClips, timelineOwners, copyForTimeline };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

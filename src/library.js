@@ -195,7 +195,7 @@ S.views.library = (() => {
     const jobId = startJob('チームのフォルダへ');
     try {
       const r = await api.addGame({ gameId: id, title: g.title, file, info, playable, folder, jobId });
-      put('games', { id, video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
+      put('games', { id, ...(r.duration && (g.parts || []).length ? { duration: r.duration } : {}), video: { state: 'ready', rel: r.rel, size: r.size, height: r.height, transcoded: r.transcoded, readyAt: Date.now() } });
       S.present[r.rel] = true;
       delete live[id];
       toast(`「${g.title}」をチームのフォルダに置きました。${window.KFR_WEB ? '' : 'Google ドライブの同期が終わると'}全員が見られます。`, '', 6000);
@@ -213,12 +213,19 @@ S.views.library = (() => {
   /** ウェブ版: 送っている途中で閉じた試合を確かめる。もう届いていれば使えるようにし、この端末で止まったものだけを「失敗」にする */
   async function webStuck(g) {
     const v = g.video || {};
+    if (v.state === 'ready') return KFR_WEB.forgetUpload(g.id); // 送り終えているのに残っていた「続きから」の印
     if (g.uploadedBy !== S.me || !['copying', 'failed'].includes(v.state) || live[g.id]) return;
     const hit = KFR_WEB.uploaded(g.id);
     if (hit) return void put('games', { id: g.id, video: { state: 'ready', rel: hit.rel, size: hit.size, height: g.height, transcoded: !!v.transcoded, readyAt: Date.now() } });
     // 別の端末（Mac 版など）で追加している最中のものには触らない
-    if (v.state !== 'copying' || v.dev !== KFR_WEB.machine() || Date.now() - (v.startedAt || 0) < 60e3 || await KFR_WEB.sending(g.id) || live[g.id]) return;
-    put('games', { id: g.id, video: { ...v, state: 'failed', error: 'アップロードが途中で止まりました（ページを閉じたためなど）。' + ((g.parts || []).length ? '消して、もう一度追加してください' : '「編集 ▾」の「追加をやり直す」から続けられます') } });
+    if (v.state !== 'copying' || v.dev !== KFR_WEB.machine()) return;
+    const left = 60e3 - (Date.now() - (v.startedAt || 0));
+    if (left > 0) return void setTimeout(() => { const n = game(g.id); if (n) webStuck(n); }, left + 1000); // 閉じてすぐ開き直したときも、1分たったら確かめる
+    if (await KFR_WEB.sending(g.id) || live[g.id]) return;
+    const c = KFR_WEB.resumable(g.id), sent = c && c.ratio ? `（${Math.floor(c.ratio * 100)}%まで送れています）` : '';
+    const how = c && c.made ? '「編集 ▾」の「続きから送る」で続けられます' : (g.parts || []).length ? '消して、もう一度追加してください' : '「編集 ▾」から同じファイルを選ぶと、続けられます';
+    put('games', { id: g.id, video: { ...v, state: 'failed', error: `途中で止まりました${sent}。${how}` } });
+    toast(`「${g.title}」の追加が途中で止まっています${sent}。${how}`, 'err', 10000);
   }
   /** 前回途中で止まった自分のコピーをやり直す */
   function resumeUploads() {
@@ -519,8 +526,9 @@ S.views.library = (() => {
     if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
     if (L.fileOk && !window.KFR_WEB) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
     if (!window.KFR_PHONE) items.push({ label: window.KFR_WEB ? 'この端末にある元ファイルで再生…' : L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
-    if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
-    else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) items.push({ label: '同じファイルを選んで、追加をやり直す…', value: 'reselect' });
+    if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && (KFR_WEB.resumable(g.id) || {}).made) items.push({ label: '続きから送る', value: 'resume' });
+    else if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
+    else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) items.push({ label: '同じファイルを選んで、続きから送る…', value: 'reselect' });
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
     if (a === 'edit') return editGame(g);
@@ -554,6 +562,11 @@ S.views.library = (() => {
         startCopy(g.id, nv.file, info, nv.playable, isSingle(g) ? 'single' : undefined);
       } catch (e) { toast(e.message, 'err', 7000); }
       return;
+    }
+    if (a === 'resume') { // ウェブ版: 変換は終わっているので、元のファイルを選び直さずに送る
+      if (offlineStop('映像を置くことは')) return;
+      put('games', { id: g.id, video: { ...v, state: 'copying', error: '', startedAt: Date.now(), ...upDev() } });
+      startCopy(g.id, '', infoOf(g), true, isSingle(g) ? 'single' : undefined);
     }
     if (a === 'retry') {
       if (offlineStop('映像を置くことは')) return;
@@ -622,4 +635,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

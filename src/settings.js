@@ -597,17 +597,20 @@ S.views.settings = (() => {
     for (const m of S.db.members) if (!people.has(m.id)) people.set(m.id, { email: m.id, name: m.name || '', joined: false });
     const roleOf = (e) => (e === S.owner ? 'admin' : (get('members', e) || {}).role || 'player');
     const order = { admin: 0, coach: 1, player: 2 };
-    const list = [...people.values()].sort((a, b) => order[roleOf(a.email)] - order[roleOf(b.email)] || a.email.localeCompare(b.email));
+    const list = [...people.values()].filter((p) => !isOut(p.email)).sort((a, b) => order[roleOf(a.email)] - order[roleOf(b.email)] || a.email.localeCompare(b.email));
     const admin = isAdmin();
     return `<div class="mlist">${list.map((p) => `<div class="mrow" data-member="${esc(p.email)}">
-        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc([emailText(p.email), p.email === S.owner && 'フォルダを作った人', !p.joined && 'まだアプリで開いていません'].filter(Boolean).join(' ・ '))}</small></div>
+        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc([emailText(p.email), p.email === S.owner && '一番の管理者', !p.joined && 'まだアプリで開いていません'].filter(Boolean).join(' ・ '))}</small></div>
         ${admin && p.email !== S.owner && p.email !== S.me
           ? `<select class="sel sm" data-mrole>${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
           : `<span class="bdg sub">${ROLE[roleOf(p.email)]}</span>`}
+        ${admin && p.email !== S.owner && p.email !== S.me ? '<button class="btn sm sec" data-mact="out">外す</button>' : ''}
       </div>`).join('')}</div>
+      ${admin ? outHTML([...people.values()].filter((p) => isOut(p.email))) : ''}
+      ${handoverHTML()}
       ${admin ? `<div class="addrow"><button class="btn sm sec" data-acct="audit" title="誰が・いつ・何を変えたか（権限がなくて無視した変更も）">変更の記録を見る</button></div>` : ''}
       ${admin ? `<div class="addrow"><input type="text" class="inp" id="mEmail" placeholder="メールアドレス（先に権限を決めておく）"><select class="sel sm" id="mRole"><option value="coach">コーチ</option><option value="player">選手</option><option value="admin">管理者</option></select><button class="btn sm sec" data-acct="addMember">追加</button></div>` : ''}
-      <p class="muted small">メンバーになるには、Google ドライブでチームのフォルダを共有（編集者）してもらい、このアプリでそのフォルダを選びます。権限を決めていない人は「選手」です。外すときは Google ドライブで共有を解除してください。</p>`;
+      <p class="muted small">メンバーになるには、Google ドライブでチームのフォルダを共有（編集者）してもらい、このアプリでそのフォルダを選びます。権限を決めていない人は「選手」です。「外す」は一覧から除くだけなので、Google ドライブの共有も解除してください。</p>`;
   }
 
   const picked = (kind, id) => LS.kind === kind && LS.ids.has(id);
@@ -718,11 +721,12 @@ S.views.settings = (() => {
       const em = t.closest('[data-member]').dataset.member;
       const before = (get('members', em) || {}).role || 'player';
       const role = t.value;
-      const what = { admin: 'メンバーの権限・トリミングの設定など、すべての操作ができるようになります', coach: 'コード・ラベルを編集でき、他の人のクリップも削除できるようになります', player: 'コード・ラベルの編集や、他の人のクリップの削除ができなくなります' }[role];
+      const what = { admin: 'メンバーの権限・トリミングの設定など、すべての操作ができるようになります', coach: 'コード・ラベルを編集でき、他の人のクリップも削除できるようになります', player: 'コード・ラベルの編集や、他の人のクリップの削除ができなくなります。この人が作ったコードなどは残ります' }[role];
       confirmBox(`${userName(em) || em} さんを「${ROLE[role]}」にしますか？`, `${what}。すぐにチーム全員の画面に反映されます（変更の記録に残ります）。`, `${ROLE[role]}にする`, role === 'admin' ? 'danger' : '').then((ok) => {
         if (!ok) { t.value = before; return; }
-        put('members', { id: em, role });
-        toast(`${userName(em) || em} さんを${ROLE[role]}にしました`);
+        changeMember(em, { role }).then((done) => {
+          if (done) toast(`${userName(em) || em} さんを${ROLE[role]}にしました`); else t.value = before;
+        });
       });
       return;
     }
@@ -773,11 +777,14 @@ S.views.settings = (() => {
       if (a === 'addMember') {
         const em = $('#mEmail').value.trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('メールアドレスを確認してください');
-        put('members', { id: em, role: $('#mRole').value });
-        toast(`${em} を${ROLE[$('#mRole').value]}にしました。Google ドライブでフォルダの共有も忘れずに。`, '', 6000);
-        return render();
+        const role = $('#mRole').value;
+        if (em === S.owner || em === S.me) return toast('一番の管理者と自分の権限は、ここでは変えられません');
+        return changeMember(em, { role, out: false }).then((done) => {
+          if (done) { toast(`${em} を${ROLE[role]}にしました。Google ドライブでフォルダの共有も忘れずに。`, '', 6000); render(); }
+        });
       }
     }
+    const ma = t.closest('[data-mact]'); if (ma) return memberAction(ma.dataset.mact, (ma.closest('[data-member]') || { dataset: {} }).dataset.member);
     const lc = t.closest('[data-list]'); if (lc) { ST.list = lc.dataset.list; return render(); }
     const la = t.closest('[data-lact]'); if (la) return listAction(la.dataset.lact);
     const ta = t.closest('[data-tact]'); if (ta) return teamAction(ta.dataset.tact, t.closest('[data-team-id]'));
@@ -806,4 +813,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

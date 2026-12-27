@@ -477,6 +477,29 @@
     if (KFRMerge.tooNew(H.team)) throw KFRRecords.newerError(); // 何も書かないうちに確かめる
     return { list, mediaP };
   }
+  /** 今の チーム.json（ファイルと中身） */
+  async function readTeam() {
+    const f = newest((await children(H.dirIds.data, { noWait: true })).filter((x) => x.name === 'チーム.json'));
+    if (!f) throw new Error('「データ/チーム.json」がありません');
+    return { f, team: JSON.parse(await readText(f.id, { noWait: true })) };
+  }
+  function noteTeam(team) {
+    if (!team || !team.owner || KFRMerge.tooNew(team)) return;
+    const was = H.team; H.team = team; saveSnap();
+    if (was && was.owner !== team.owner) emit('team:changed', { team });
+  }
+  /** 一番の管理者を引き継ぐ（今の一番の管理者だけ。Mac 版の lib/team.js setOwner と同じ） */
+  async function setOwner(to) {
+    if (!H.linked || !H.rec || H.rec.offline) throw new Error('オフラインの間は引き継げません');
+    const { f, team } = await readTeam();
+    if (KFRMerge.tooNew(team)) throw KFRRecords.newerError();
+    if (KFRMerge.lc(team.owner) !== KFRMerge.lc(H.email)) throw new Error('引き継げるのは、今の一番の管理者だけです');
+    if (!to || !/^[^@\s]+@[^@\s]+$/.test(to.email || '') || KFRMerge.lc(to.email) === KFRMerge.lc(team.owner)) throw new Error('引き継ぐ相手を確かめてください');
+    const next = KFRMerge.nextTeam(team, to, Date.now());
+    await updateJson(f.id, next);
+    noteTeam(next);
+    return next;
+  }
   async function openTeam(me) {
     const folderId = cfg('folderId');
     if (!folderId) throw Object.assign(new Error('チームのフォルダがまだ決まっていません'), { noFolder: true });
@@ -545,8 +568,10 @@
       if (!H.linked) {
         const me = H.email, who = await window.KFR_WEB.whoAmI();
         if (who.email !== me) { H.email = me; localStorage.removeItem('kfr.token'); return await openFully(); } // 別の人の合言葉では書かない
+        const was = H.team;
         const { list, mediaP } = await findFolder(H.folderId, () => {});
         await rec.rejoin({ list });
+        if (was && was.owner !== H.team.owner) emit('team:changed', { team: H.team }); // 控えで開いている間に引き継がれていた
         await mediaP;
         PRE.clear(); H.linked = true; saveSnap(); H.lastSync = Date.now();
       } else {
@@ -613,7 +638,7 @@
     polling = true;
     try {
       await H.rec.poll();
-      if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia((id) => children(id, { noWait: true })); emit('present'); saveSnap(); }
+      if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia((id) => children(id, { noWait: true })); noteTeam((await readTeam()).team); emit('present'); saveSnap(); }
       H.lastSync = Date.now();
     } catch (e) { console.warn('poll', e); if (e.network) netDown(); } finally { polling = false; }
   }
@@ -642,6 +667,27 @@
     return out.filter(Boolean).sort((a, b) => (b.shared - a.shared) || a.name.localeCompare(b.name));
   }
 
+  /** 新しいチームのフォルダを置ける共有ドライブ（書き込めるものだけ） */
+  async function sharedDrives() {
+    const out = []; let pageToken = '';
+    do {
+      const r = await req('GET', '/drive/v3/drives', { params: { pageSize: '100', fields: 'nextPageToken, drives(id, name, capabilities(canAddChildren))', ...(pageToken ? { pageToken } : {}) } });
+      out.push(...(r.drives || [])); pageToken = r.nextPageToken || '';
+    } while (pageToken);
+    return out.filter((d) => (d.capabilities || {}).canAddChildren).map((d) => ({ id: d.id, name: d.name }));
+  }
+  /** 新しいチームのフォルダを作る（決まりは webapp/teammake.js）。2つのタブで同時に押しても、1つずつ進める */
+  function makeTeam({ parentId, name, me }) {
+    const io = {
+      children, createFolder, createJson, readJson: async (id) => (await req('GET', `/drive/v3/files/${id}`, { params: { ...common, alt: 'media' } })),
+      making, wait: (ms) => new Promise((r) => setTimeout(r, ms)), version: KFRMerge.DATA_VERSION,
+    };
+    const go = () => KFRTeamMake.make(io, { parentId, name, me });
+    return navigator.locks ? navigator.locks.request('kfr-make-team', go) : go();
+  }
+  /** 作っている途中の印（この端末）。値を渡すと書き、null で消す */
+  function making(v) { if (v === undefined) return LS.get('kfr.making', null); if (v) LS.set('kfr.making', v); else localStorage.removeItem('kfr.making'); return v; }
+
   const relOf = (p) => (p && p.startsWith(TEAM_DIR + '/') ? p.slice(TEAM_DIR.length + 1) : '');
 
   // ---------------------------------------------------------------- 画面に渡す（Mac 版の window.api と同じ名前）
@@ -669,12 +715,16 @@
       return { email: H.email, name: r.user.displayName || '' };
     },
     savedMe: () => LS.get('kfr.me', null),
-    emit, canPick: () => canPick(), findTeams, openKept, reachable, keepPage,
+    emit, canPick: () => canPick(), findTeams, sharedDrives, makeTeam, making, openKept, reachable, keepPage,
     /** 控えで開いた画面が出そろった後に、裏でつなぎ始める（先に始めると、届いた変更を画面が受け取れない） */
     link: () => { watch(); comeBack(); },
     /** 開くチームのフォルダを変える（この端末に覚える） */
     setFolder: (id) => { localStorage.setItem('kfr.folderId', id); H.folderId = ''; },
     folderId: () => cfg('folderId'),
+    /** 違うアカウントでサインインしたとき: その合言葉だけを忘れる */
+    forgetToken: () => { H.token = ''; H.exp = 0; H.email = ''; localStorage.removeItem('kfr.token'); sessionStorage.removeItem('kfr.token'); },
+    /** 選手サイトの住所（前にこの端末で開いたもの） */
+    playerUrl: (s) => `p.html${MOCK ? '?mock=' + encodeURIComponent(MOCK) : ''}#k=${encodeURIComponent(s.k)}&p=${encodeURIComponent(s.p)}`,
     machine: () => H.machine || '',
     leaving: () => { H.leaving = true; },
     /** この試合の映像が、もう Google ドライブに届いているか（名前に [試合の番号] を付けている。届き終わったものだけが一覧に出る） */
@@ -682,6 +732,9 @@
       const hit = Object.keys(H.rel2id).filter((r) => (r.startsWith(DIRS.games + '/') || r.startsWith(DIRS.singles + '/')) && r.includes(`[${gameId}].`)).map((rel) => ({ rel, size: ((H.meta || {})[H.rel2id[rel]] || {}).size || 0 })).filter((x) => x.size > 0);
       return hit[0] || null;
     },
+    /** 途中で止まった追加の続き: null か { made（選び直さずに送れる）, ratio（どこまで送ったか） } */
+    resumable(gameId) { const r = upGet(gameId); if (!r) return null; return { made: !!r.made, ratio: r.to && r.to.size ? r.to.off / r.to.size : 0 }; },
+    forgetUpload: (gameId) => { if (localStorage.getItem(UP + gameId)) upDrop(gameId); },
     /** 別のタブでこの試合を送っている途中か */
     async sending(gameId) { if (!navigator.locks || !navigator.locks.query) return false; const q = await navigator.locks.query(); return q.held.some((l) => l.name === 'kfr-up-' + gameId); },
     signOut() {
@@ -692,7 +745,7 @@
       // 取り置き（ほかの人の記録・サムネイル）は、この端末に残さない。自分の記録の控えは残す
       const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
       if (sw) sw.postMessage({ type: 'forget' });
-      return Promise.all([BK.drop(CACHE), BK.drop(CTHUMB), BK.drop(SNAP), dropSaved()]);
+      return Promise.all([BK.drop(CACHE), BK.drop(CTHUMB), BK.drop(SNAP), dropSaved(), ...upIds().map(upDrop)]);
     },
   };
 
@@ -719,6 +772,9 @@
   let savedP = null;
   /** 前に保存した映像を使えるようにする（開いたときに1回。ブラウザが消していたものは、なかったことにする） */
   const loadSaved = () => savedP || (savedP = (async () => {
+    // 途中で閉じたときの書きかけを消す（保存の途中・変換の途中）
+    KFR_WRITE.sweep('kfr-saved', (n) => Object.values(savedInfo()).some((x) => x.name === n));
+    if (window.KFR_CONV) KFR_CONV.clean();
     const all = savedInfo(); if (!Object.keys(all).length) return;
     const dir = await savedDir();
     for (const [id, x] of Object.entries(all)) {
@@ -738,10 +794,8 @@
       if (navigator.storage.persist) await navigator.storage.persist().catch(() => {});
       const est = await navigator.storage.estimate().catch(() => null);
       if (est && est.quota && est.quota - est.usage < src.size * 1.02) throw new Error(`この端末の空き容量が足りません（${(src.size / 1e9).toFixed(1)}GB 必要です）`);
-      const dir = await savedDir(), name = `${id}-${Date.now()}.mp4`;
-      const fh = await dir.getFileHandle(name, { create: true });
-      if (!fh.createWritable) { await dir.removeEntry(name); throw new Error('このブラウザでは保存できません。ブラウザ（iPad は iPadOS）を新しくしてください'); }
-      const w = await fh.createWritable();
+      const name = KFR_WRITE.nameOf(`${id}-${Date.now()}`), w = await KFR_WRITE.open('kfr-saved', name);
+      if (!w) throw new Error('このブラウザでは保存できません。ブラウザ（iPad は iPadOS）を新しくしてください');
       try {
         // 8MB ずつ、3つ先まで同時に受け取り、順番に書く
         const STEP = 8 * 1024 * 1024, wait = [];
@@ -750,15 +804,16 @@
         next(); next(); next();
         while (wait.length) {
           const b = await wait.shift(); stopIf(cancelled); next();
-          await w.write(b); got += b.length;
+          await w.write(b, got); got += b.length;
           job(jobId, { ratio: got / src.size, message: `${Math.round(got / 1e6)} / ${Math.round(src.size / 1e6)} MB（${KEEP}）` });
         }
         await w.close();
-      } catch (e) { await w.abort().catch(() => {}); await dir.removeEntry(name).catch(() => {}); throw e; }
-      const old = savedInfo()[id], x = { rel, name, size: src.size, title: title || '' };
-      LS.set('kfr.saved', { ...savedInfo(), [id]: x });
-      if (old) dir.removeEntry(old.name).catch(() => {});
-      return useSaved(id, x, await fh.getFile());
+        const old = savedInfo()[id], x = { rel, name, size: src.size, title: title || '' }, f = await w.file();
+        LS.set('kfr.saved', { ...savedInfo(), [id]: x });
+        w.release();
+        if (old) (await savedDir()).removeEntry(old.name).catch(() => {});
+        return useSaved(id, x, f);
+      } catch (e) { await w.drop(); throw e; }
     }));
   }
   async function removeGameLocal(id) {
@@ -921,70 +976,32 @@
     }
     return H.dirIds[key];
   }
-  /**
-   * 大きなファイルを、少しずつ（8MB ごと）Google ドライブへ送る（途切れても続きから送り直す）
-   * https://developers.google.com/drive/api/guides/manage-uploads#resumable
-   */
-  async function uploadBlob(parentId, name, blob, onProgress = () => {}, cancelled = () => false, replaceId = '') {
-    const work = () => sendBlob(parentId, name, blob, onProgress, cancelled, replaceId);
+  /** 大きなファイルを少しずつ送る（webapp/upload.js）。keepId: 試合の番号。渡すと、閉じても続きから送れるよう端末に覚える */
+  async function uploadBlob(parentId, name, blob, onProgress, cancelled, replaceId = '', keepId = '') {
+    const work = () => KFRUpload.send({
+      drive: DRIVE, blob, name, parentId, replaceId, onProgress, cancelled,
+      token: async () => { await needToken(); return H.token; }, expired: () => { H.exp = 0; },
+      keep: keepId ? { get: () => (upGet(keepId) || {}).to, set: (to) => upSet(keepId, { to }), clear: () => upSet(keepId, { to: null }) } : null,
+    });
     return window.KFR_CONV ? KFR_CONV.hold(work) : work(); // 送り終わるまで画面を暗くせず、閉じようとしたら知らせる
   }
-  /** replaceId: 同じ名前のファイルがもうあるとき、新しく作らずに中身を差し替える（番号が変わらないので、公開中の選手ページもそのまま使える） */
-  async function sendBlob(parentId, name, blob, onProgress, cancelled, replaceId) {
-    const start = async () => {
-      await needToken();
-      return fetch(`${DRIVE}/upload/drive/v3/files${replaceId ? '/' + replaceId : ''}?uploadType=resumable&supportsAllDrives=true&fields=id`, {
-      method: replaceId ? 'PATCH' : 'POST',
-      headers: { Authorization: 'Bearer ' + H.token, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'application/octet-stream', 'X-Upload-Content-Length': String(blob.size) },
-      body: JSON.stringify(replaceId ? {} : { name, parents: [parentId] }),
-      });
-    };
-    let init = null;
-    for (let tries = 0; ; tries++) {
-      try { init = await start(); } catch (_) { init = null; }
-      if (init && init.status === 401 && tries < 2) { H.exp = 0; continue; }
-      if (init && init.status < 500 && init.status !== 429) break;
-      if (tries >= 3) { if (!init) throw new Error('インターネットにつながらないため、アップロードを始められませんでした'); break; }
-      if (cancelled()) throw Object.assign(new Error('中止しました'), { cancelled: true });
-      await new Promise((res) => setTimeout(res, 1500 * (tries + 1)));
-    }
-    if (!init.ok) throw new Error(init.status === 403 ? 'Google ドライブで許可されていません（フォルダが「編集者」で共有されているか確かめてください）' : `アップロードを始められませんでした（${init.status}）`);
-    const loc = init.headers.get('Location') || init.headers.get('location');
-    if (!loc) throw new Error('アップロードを始められませんでした（Google ドライブから送り先が返ってきませんでした）');
-    const CH = 8 * 1024 * 1024; // 256KB の倍数
-    let off = 0;
-    while (off < blob.size || blob.size === 0) {
-      if (cancelled()) { fetch(loc, { method: 'DELETE' }).catch(() => {}); throw Object.assign(new Error('中止しました'), { cancelled: true }); }
-      const end = Math.min(off + CH, blob.size);
-      let r = null;
-      for (let tries = 0; ; tries++) {
-        try {
-          r = await fetch(loc, { method: 'PUT', headers: { 'Content-Range': blob.size ? `bytes ${off}-${end - 1}/${blob.size}` : 'bytes */0' }, body: blob.slice(off, end) });
-          if (r.status >= 500) throw new Error(String(r.status));
-          break;
-        } catch (e) {
-          if (tries >= 6) throw new Error('通信が切れて、アップロードを続けられませんでした。もう一度追加してください');
-          await new Promise((res) => setTimeout(res, 1500 * (tries + 1)));
-          // どこまで届いたかを聞いてから続ける
-          try {
-            const q = await fetch(loc, { method: 'PUT', headers: { 'Content-Range': `bytes */${blob.size}` } });
-            if (q.status === 200 || q.status === 201) { onProgress(1); return (await q.json()).id; }
-            const rg = q.headers.get('Range'); if (rg) off = +rg.split('-')[1] + 1;
-          } catch (_) {}
-        }
-      }
-      if (r.status === 200 || r.status === 201) { onProgress(1); return (await r.json()).id; }
-      if (r.status !== 308) throw new Error(`アップロードに失敗しました（${r.status}）`);
-      const rg = r.headers.get('Range');
-      off = rg ? +rg.split('-')[1] + 1 : end;
-      onProgress(blob.size ? off / blob.size : 1);
-    }
-    throw new Error('アップロードが終わりませんでした');
+  /*
+   * 途中で止まった追加の続き（段階2。データ仕様書 9.5）: localStorage の kfr.up.<試合の番号> に
+   *   { email, folderId, at, src: 選んだファイルの印, made: 変換が終わって端末に残してある動画, to: 送り先と、どこまで送ったか }
+   * 送り終えた・中止した・試合を消した・サインアウトしたときに消す。約6日で使わなくなる
+   */
+  const UP = 'kfr.up.';
+  function upGet(id) { const r = LS.get(UP + id, null); return KFRUpload.fresh(r, { email: H.email, folderId: H.folderId }) ? r : null; }
+  function upSet(id, patch) { LS.set(UP + id, { ...(upGet(id) || { email: H.email, folderId: H.folderId, at: Date.now() }), ...patch }); }
+  async function upDrop(id) {
+    const r = LS.get(UP + id, null); localStorage.removeItem(UP + id);
+    if (r && r.made && window.KFR_CONV) await KFR_CONV.dropKept(r.made.tmp);
   }
+  const upIds = () => Object.keys(localStorage).filter((k) => k.startsWith(UP)).map((k) => k.slice(UP.length));
   function job(id, patch) { if (id) emit('job', { id, ...patch }); }
 
   // ---------------------------------------------------------------- 変換・つなげる・送る用の切り出し（webapp/convert.js。v2.2）
-  const KEEP = 'この画面を開いたままにしてください';
+  const KEEP = '画面を閉じると止まります';
   const pct = (r) => Math.round(r * 100) + '%';
   /** Google ドライブの映像を、必要な所だけ読む（convert.js の読み込み元） */
   async function driveSrc(rel) {
@@ -1033,13 +1050,25 @@
     const k = `webthumb:${++localSeq}`; THUMBS[k] = blob; return k;
   }
   /** できた動画を送り、端末の中の一時的なファイルを消す */
-  async function sendMade(made, key, name, onProgress, cancelled) {
+  async function sendMade(made, key, name, onProgress, cancelled, keepId = '') {
+    let kept = false;
     try {
       const rel = `${DIRS[key]}/${name}`;
-      const id = await uploadBlob(await ensureDir(key), name, made.blob, onProgress, cancelled, H.rel2id[rel]);
+      if (keepId && made.tmp) upSet(keepId, { made: { tmp: made.tmp, key, name, size: made.blob.size, height: made.height, duration: made.duration, transcoded: made.transcoded } });
+      const id = await uploadBlob(await ensureDir(key), name, made.blob, onProgress, cancelled, H.rel2id[rel], keepId);
       addFile(rel, id, made.blob.size, 'video/mp4');
       return { rel, size: made.blob.size };
-    } finally { await made.drop(); }
+    } catch (e) { kept = !!keepId && !!made.tmp && !e.cancelled; throw e; } finally { if (!kept) { await made.drop(); if (keepId) await upDrop(keepId); } } // 通信などで止まったら、続きから送れるように残す
+  }
+  /** 変換が終わっていた動画を、続きから送る（元のファイルを選び直さなくてよい） */
+  async function sendKept({ gameId, title, jobId }) {
+    return runJob(jobId, `続きを送る: ${title}`, async (cancelled) => {
+      const m = (upGet(gameId) || {}).made, k = m && await KFR_CONV.kept(m.tmp, m.size);
+      if (!k) { await upDrop(gameId); throw new Error('変換した動画がこの端末に残っていませんでした。「編集 ▾」から、もう一度やり直してください'); }
+      const show = (r) => { job(jobId, { ratio: r, message: `アップロード中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); };
+      const up = await sendMade({ ...m, blob: k.blob, drop: k.drop }, m.key, m.name, show, cancelled, gameId);
+      return { ...up, transcoded: m.transcoded, height: m.height, duration: m.duration, copied: true };
+    });
   }
   /** 選手に送る映像を、送る前に確かめる（映像が入っていて、長さが合うか）。だめなら送らない */
   async function checkMade(made, sec) {
@@ -1062,7 +1091,7 @@
     return runJob(jobId, `${items.length}本をつなげる: ${title}`, async (cancelled) => {
       const show = (r, m, phase) => { job(jobId, { ratio: r, message: m }); emit('gameadd', { gameId, phase, ratio: r }); };
       const made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.join(srcs, items.map((it) => it.info), { cancelled, onProgress: (r) => show(r * 0.7, `つなげています ${pct(r)}（${KEEP}）`, 'join') }); });
-      const up = await sendMade(made, 'games', `${sanitize(title)} [${gameId}].mp4`, (r) => show(0.7 + r * 0.3, `アップロード中 ${pct(r)}`, 'join'), cancelled);
+      const up = await sendMade(made, 'games', `${sanitize(title)} [${gameId}].mp4`, (r) => show(0.7 + r * 0.3, `アップロード中 ${pct(r)}（${KEEP}）`, 'join'), cancelled, gameId);
       return { ...up, transcoded: made.transcoded, height: made.height, duration: made.duration };
     });
   }
@@ -1178,7 +1207,13 @@
   /** 送っている試合の印（別のタブが「途中で止まった」と間違えないように） */
   const upLock = (gameId, fn) => (navigator.locks ? navigator.locks.request('kfr-up-' + gameId, fn) : fn());
   async function addGameNow({ gameId, title, file, info, playable, jobId, folder }) {
+    const had = upGet(gameId);
+    if (had && had.made && !file) return sendKept({ gameId, title, jobId });
     const L = LOCAL[file]; if (!L) throw new Error('元のファイルが見つかりません。もう一度選んでください');
+    const sig = await KFRUpload.sigOf(L.file);
+    if (had && had.src !== sig) await upDrop(gameId); // 別のファイルに替えたときは、最初から
+    else if (had && had.made && await KFR_CONV.kept(had.made.tmp, had.made.size)) return sendKept({ gameId, title, jobId });
+    upSet(gameId, { src: sig });
     const key = folder === 'single' ? 'singles' : 'games';
     if ((!info.asIs || playable === false) && window.KFR_CONV && await KFR_CONV.supported()) {
       return runJob(jobId, `チームのフォルダへ: ${title}`, async (cancelled) => {
@@ -1190,23 +1225,26 @@
           if (!r.transcoded && !(await canPlay(r.blob))) { await r.drop(); r = await KFR_CONV.convert(L.file, { force: true, cancelled, onProgress: show }); }
           return r;
         });
-        const up = await sendMade(made, key, `${sanitize(title)} [${gameId}].mp4`, (r) => { job(jobId, { ratio: 0.6 + r * 0.4, message: `アップロード中 ${pct(r)}` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); }, cancelled);
+        const up = await sendMade(made, key, `${sanitize(title)} [${gameId}].mp4`, (r) => { job(jobId, { ratio: 0.6 + r * 0.4, message: `アップロード中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); }, cancelled, gameId);
         return { ...up, transcoded: true, height: made.height, copied: true };
       });
     }
     const ext = ((L.file.name.match(/\.[^.]+$/) || ['.mp4'])[0]).toLowerCase();
-    const name = `${sanitize(title)} [${gameId}]${ext}`;
+    const cont = (upGet(gameId) || {}).to; // 続きから送るときは、始めたときの名前のまま（途中で試合の名前を変えていても）
+    const name = (cont && cont.name) || `${sanitize(title)} [${gameId}]${ext}`;
     const label = `Google ドライブへ: ${title}`;
     job(jobId, { state: 'running', ratio: 0, message: 'アップロード中 0%', label });
     try {
       const id = await uploadBlob(await ensureDir(key), name, L.file, (r) => {
         job(jobId, { ratio: r, message: `アップロード中 ${Math.round(r * 100)}%（${KEEP}・${(r * L.file.size / 1e9).toFixed(2)} / ${(L.file.size / 1e9).toFixed(2)}GB）` });
         emit('gameadd', { gameId, phase: 'copy', ratio: r });
-      }, () => !!JOBC[jobId]);
+      }, () => !!JOBC[jobId], '', gameId);
+      await upDrop(gameId);
       const rel = `${DIRS[key]}/${name}`; addFile(rel, id, L.file.size, L.file.type || 'video/mp4');
       job(jobId, { state: 'done', ratio: 1, message: 'アップロードしました' });
       return { rel, size: L.file.size, transcoded: false, height: info.height, copied: true };
     } catch (e) {
+      if (e.cancelled) await upDrop(gameId);
       job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message });
       throw e;
     }
@@ -1225,6 +1263,7 @@
 
     teamOpen: async ({ me }) => openTeam(me),
     teamWrite: async (patches) => H.rec.write(patches),
+    teamSetOwner: setOwner,
     // 画面の上の帯（記録の状態）から呼ばれるもの（records.js）
     teamHealth: async () => (H.rec ? H.rec.health() : null),
     teamFlush: async () => (H.rec ? H.rec.sendNow() : true),
@@ -1285,7 +1324,8 @@
     async relinkGame(id, title, duration, size) {
       const [k] = await pickFiles(false); if (!k) return null;
       const it = await probeLocal(k);
-      if (size && LOCAL[k].file.size !== size) throw new Error('追加しようとしたときと違うファイルです。同じファイルを選んでください');
+      const had = size ? upGet(id) : null;
+      if (size && (LOCAL[k].file.size !== size || (had && had.src && had.src !== await KFRUpload.sigOf(LOCAL[k].file)))) throw new Error(`追加しようとしたときと違うファイルです。同じファイルを選んでください${title ? `（「${title}」の映像）` : ''}`);
       if (duration && Math.abs(it.info.duration - duration) > 5 && !(await confirmBox('長さが共有されている映像と違います', 'クリップの時間位置がずれる可能性があります。このファイルを使いますか？', 'このファイルを使う', ''))) return null;
       const v = await window.api.linkGameFile(id, k);
       return { ...v, info: it.info };
@@ -1302,7 +1342,7 @@
     pickDir, pickSave, exportClips, exportPlaylist,
 
     // Mac 版だけの操作（このMacの元ファイル）
-    startDrag: () => {}, dropLocal: async (id) => { if (savedInfo()[id]) await removeGameLocal(id); delete H.localGames[id]; },
+    startDrag: () => {}, dropLocal: async (id) => { if (savedInfo()[id]) await removeGameLocal(id); await upDrop(id); delete H.localGames[id]; },
     // ライブコーディング（この端末だけに保存。webapp/livestore.js）
     liveList: async () => LIVE.list(), liveTrash: async (id) => LIVE.trash(id), liveRestore: async (id) => LIVE.restore(id),
     liveSave: async (s) => { if (navigator.storage && navigator.storage.persist && !H.persisted) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {}); return LIVE.save(s); },
@@ -1312,4 +1352,4 @@
   };
 })();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

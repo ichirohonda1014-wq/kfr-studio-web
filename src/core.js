@@ -68,7 +68,7 @@ const isPrivate = (x) => x && x.visibility === 'private';
 /** 公開範囲ごとの「誰に見えるか」（P4-2） */
 const visHelp = (v) => (v === 'private'
   ? '自分だけ: 他のメンバーの画面には出ません。ただしチームのフォルダの記録には残るので、完全な秘密ではありません。FILM ROOM に送ると全員に見えます。'
-  : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).length)}人）が見られます。`);
+  : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).filter((e) => !isOut(e)).length)}人）が見られます。`);
 /** 公開範囲を変えたときのお知らせ */
 const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません。' : 'チームの全員が見られます。'}`, '', 6000);
 /** 新しく作るものの公開範囲。クリップ（kind = 'clips'）は ver2 から「自分だけ」が既定（設定で「全員に公開」にしたときだけ全員）。プレイリストは今までどおり「全員」が既定 */
@@ -247,6 +247,7 @@ function applyMerge(first) {
   const m = mergeTeam();
   S.rejected = m.rejected || [];
   S.users = m.users;
+  const ownerWas = S.owner;
   S.owner = m.owner;
   const role = m.roles[S.me] || 'player';
   const roleChanged = role !== S.role;
@@ -259,6 +260,7 @@ function applyMerge(first) {
   if (!first) {
     for (const c of changedColls) changed(c);
     if (roleChanged) changed('role');
+    if (ownerWas !== S.owner) { changed('members'); ownerChanged(ownerWas); }
   }
 }
 
@@ -271,6 +273,10 @@ function teamWrite(ops) {
     const k = `${op.coll}/${op.id}`, f = op.del ? { _del: true } : op.data;
     return { k, f, t: Math.max(now, newestTs(k, Object.keys(f)) + 1) };
   });
+  sendPatches(patches);
+}
+/** 時刻の決まった変更 [{ k, f, t }] を、自分の記録に書く（権限を変えるときの写しは、元の時刻のまま書く。src/members.js） */
+function sendPatches(patches) {
   const mine = TEAM.files[TEAM.mine];
   if (mine) {
     for (const p of patches) {
@@ -431,7 +437,8 @@ function startSync(data, onFirstLoad) {
   applyMerge(true);
   setHealth(data.health || null);
   api.on('team:health', setHealth);
-  api.on('team:changed', ({ file, data: d, self }) => {
+  api.on('team:changed', ({ file, data: d, self, team }) => {
+    if (team) { TEAM.team = team; applyMerge(false); return changed('sync'); } // 管理者が引き継がれた（チーム.json が変わった）
     if (file === TEAM.mine && !self) return; // self: 同じブラウザの別のタブでの自分の変更（ウェブ版）
     if (d) TEAM.files[file] = d; else delete TEAM.files[file];
     clearTimeout(TEAM.timer);
@@ -594,7 +601,7 @@ function syncLabel(g) {
   return { cls: '', text: `クラウド（${HERE}に${st.cachedPct}%）` };
 }
 /** メンバーごとの状態（各自のアプリが自分のファイルに書いたもの）。まだ書いていない人も「未確認」として入れる */
-const memberSync = (g) => KFRMerge.syncOf(TEAM.files, S.users, g.id).map((m) => (m.email === S.me ? { ...m, name: '自分' } : m));
+const memberSync = (g) => KFRMerge.syncOf(TEAM.files, Object.fromEntries(Object.entries(S.users).filter(([e]) => !isOut(e))), g.id).map((m) => (m.email === S.me ? { ...m, name: '自分' } : m));
 const SYNC_TEXT = { local: '保存済み', cloud: 'クラウドで再生可', missing: '未着', uploading: 'アップロード中', '': '未確認' };
 function memberSyncText(g) {
   const ms = memberSync(g);
@@ -1030,9 +1037,9 @@ function offlineStop(what) {
 }
 function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || emailText(e) || e.split('@')[0] || '名前の分からない人')}さん`; }
 function healthItems() {
-  const h = S.health; if (!h) return [];
+  const h = S.health; if (!h) return handoverItems();
   const here = HERE;
-  const out = [];
+  const out = handoverItems();
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
   if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>タグ・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
   if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。${h.unkept ? `${here}の控えにも書けていないので、<b>保存できるまでこの画面を閉じないでください</b>。` : `変更は${here}に控えてあり、保存できしだい送ります。`}${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
@@ -1091,7 +1098,7 @@ document.addEventListener('click', async (e) => {
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
   sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの' };
-const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', cuts: 'トリミング', items: '中身',
+const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
   admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
@@ -1120,7 +1127,7 @@ function auditEntries(limit = 300) {
       for (const [t, flds] of Object.entries(byT)) out.push({ who, t: +t, k, flds, bad: bad.has(`${who}|${k}`) });
     }
   }
-  return out.sort((a, b) => b.t - a.t).slice(0, limit);
+  return dropCopies(out).sort((a, b) => b.t - a.t).slice(0, limit);
 }
 
 function auditWhat(x) {
@@ -1135,7 +1142,7 @@ async function openAuditLog() {
   if (!isAdmin()) return toast('変更の記録は管理者だけが見られます', 'err');
   const people = [...new Set(Object.values(TEAM.files).filter((d) => d && d.email).map((d) => lc(d.email)))].sort();
   const body = (who) => {
-    const rj = (S.rejected || []).filter((x) => !who || x.email === who).sort((a, b) => b.t - a.t);
+    const rj = (S.rejected || []).filter((x) => (!who || x.email === who) && !wasCarried(x)).sort((a, b) => b.t - a.t);
     const es = auditEntries().filter((x) => !who || x.who === who);
     return `${rj.length ? `<h4 class="aud-h err">無効にした変更 ${rj.length}件 <small>権限がないため、画面には反映していません</small></h4>
       <div class="aud">${rj.slice(0, 100).map((x) => `<div class="aud-r"><span class="mono">${fmtWhen(x.t)}</span><b>${x.reason === 'name' ? '不明' : esc(userName(x.email) || x.email)}</b><span>${x.reason === 'name'
@@ -1188,4 +1195,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

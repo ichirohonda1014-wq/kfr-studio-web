@@ -5,6 +5,10 @@ html.web .hdr { padding-left: max(16px, env(safe-area-inset-left)); padding-righ
 html.web body { -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
 html.web input, html.web textarea { -webkit-user-select: text; }
 html.web .auth { padding-top: max(20px, env(safe-area-inset-top)); }
+/* 入口（コーチ・選手） */
+html.web .entry { display: flex; flex-direction: column; gap: 10px; }
+html.web .entry h3 { margin: 0; font-size: 15px; }
+html.web .auth .btn small { display: block; font-weight: 400; }
 
 /* Mac 版だけの操作は出さない */
 html.web [data-acct="finder"] { display: none !important; }
@@ -287,4 +291,4 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web .lv-codes .codegrid:not(.flat) { grid-auto-rows: minmax(66px, 92px); }
 }
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

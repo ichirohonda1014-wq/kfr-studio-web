@@ -3,7 +3,7 @@
  * Web 版の動画の変換（v2.2。本多の指定: ウェブ版の「映像の追加」「選手に送る」を Mac 版に近づける）
  *  - ブラウザの中だけで、切り出し・変換・つなげるをする（映像を外のサーバーに送らない）
  *  - 部品は Mediabunny 1.66.8（MPL-2.0。webapp/vendor/mediabunny.js。中身は変えていない）。使うときだけ読み込む
- *  - できた動画は、端末の中の一時的な置き場所（OPFS）に書く。長い試合でもメモリーに全部は載せない。
+ *  - できた動画は、端末の中の一時的な置き場所（OPFS）に書く（書く係は writer.js）。長い試合でもメモリーに全部は載せない。
  *    OPFS に書けない古いブラウザではメモリーに置くので、小さいものだけ
  *  - 画質・大きさの決まりは Mac 版（lib/ffmpeg.js）に合わせる
  */
@@ -45,39 +45,32 @@ window.KFR_CONV = (() => {
 
   // ---------------------------------------------------------------- 書き込み先
   let seq = 0, cleaned = null;
-  /** 前に途中で閉じたときの残りを消す（別のタブで使っているかもしれないので、1日より古いものだけ） */
-  const clean = () => cleaned || (cleaned = (async () => {
-    try {
-      const d = await (await navigator.storage.getDirectory()).getDirectoryHandle(TMP, { create: true });
-      for await (const name of d.keys()) if (Date.now() - (+name.split('-')[0] || 0) > 864e5) await d.removeEntry(name).catch(() => {});
-    } catch (_) {}
-  })());
+  /** 前に途中で閉じたときの残りを消す。続きから送るために残しているもの（host.js の kfr.up.…）は、使える間は残す */
+  const clean = () => cleaned || (cleaned = KFR_WRITE.sweep(TMP, (name) => Date.now() - (+name.split('-')[0] || 0) <= KFRUpload.KEEP_MS
+    && Object.keys(localStorage).some((k) => k.startsWith('kfr.up.') && localStorage.getItem(k).includes(name))));
   async function makeTarget(MB, bytes) {
     await clean();
-    let fh = null, dir = null, w = null, ended = null;
-    const name = `${Date.now()}-${++seq}-${Math.random().toString(36).slice(2, 8)}.mp4`;
-    try {
-      dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(TMP, { create: true });
-      fh = await dir.getFileHandle(name, { create: true });
-      w = await fh.createWritable();
-    } catch (_) { if (dir && fh) dir.removeEntry(name).catch(() => {}); w = null; }
+    const name = KFR_WRITE.nameOf(`${Date.now()}-${++seq}-${Math.random().toString(36).slice(2, 8)}`);
+    const w = await KFR_WRITE.open(TMP, name);
     if (w) {
       const est = await navigator.storage.estimate().catch(() => null);
       if (est && est.quota && est.quota - est.usage < bytes * 1.1) {
-        await w.abort().catch(() => {}); dir.removeEntry(name).catch(() => {});
+        await w.drop();
         throw new Error(`この端末の空きが足りません（あと約 ${(bytes * 1.1 / 1e9).toFixed(1)}GB 必要です）。不要なものを消すか、Mac 版を使ってください`);
       }
-      // 途中でやめたときに確実に消せるよう、書き込みの口は自分で持つ
-      const ws = new WritableStream({ write: (c) => w.write(c), close: () => (ended = w.close()), abort: () => (ended = w.abort()) });
-      return { target: new MB.StreamTarget(ws, { chunked: true, chunkSize: 4 * 1024 * 1024 }), disk: true,
-        blob: async () => fh.getFile(), drop: async () => {
-          await (ended || w.abort()).catch(() => {});
-          for (let i = 0; i < 10; i++) { try { await dir.removeEntry(name); return; } catch (e) { if (e.name === 'NotFoundError') return; await new Promise((r) => setTimeout(r, 200)); } } // 書き込みが片づくまで少し待つ
-        } };
+      // 途中でやめたときの片付けは drop がする
+      const ws = new WritableStream({ write: (c) => w.write(c.data, c.position), close: () => w.close() });
+      return { target: new MB.StreamTarget(ws, { chunked: true, chunkSize: 4 * 1024 * 1024 }), disk: true, tmp: name, blob: w.file, drop: w.drop };
     }
     if (bytes > MEM_MAX) throw new Error('このブラウザでは、長い映像の変換ができません。ブラウザを新しくするか、Mac 版を使ってください');
     const t = new MB.BufferTarget();
     return { target: t, disk: false, blob: async () => new Blob([t.buffer], { type: 'video/mp4' }), drop: async () => {} };
+  }
+  const tmpDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(TMP);
+  const dropKept = async (name) => { try { await (await tmpDir()).removeEntry(name); } catch (_) {} };
+  /** 前に作り終えて残してある動画（続きから送るとき）。なければ・途中までなら null */
+  async function keptMade(name, size) {
+    try { const blob = await (await (await tmpDir()).getFileHandle(name)).getFile(); return blob.size === size && size > 0 ? { blob, drop: () => dropKept(name) } : null; } catch (_) { return null; }
   }
   const makeOutput = (MB, T) => new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: T.disk ? 'reserve' : 'in-memory' }), target: T.target });
 
@@ -140,7 +133,7 @@ window.KFR_CONV = (() => {
       try { await conv.execute(); } catch (e) { throw stop ? stopped() : e; }
       const blob = await T.blob();
       if (!blob.size) throw new Error('変換した動画が空でした。もう一度やり直してください');
-      return { blob, width: copyable ? W : w, height: copyable ? H0 : h, transcoded: !copyable, drop: T.drop };
+      return { blob, width: copyable ? W : w, height: copyable ? H0 : h, transcoded: !copyable, tmp: T.tmp, drop: T.drop };
     } catch (e) { if (T) await T.drop(); throw e; } finally { clearInterval(timer); input.dispose(); }
   }
 
@@ -219,7 +212,7 @@ window.KFR_CONV = (() => {
       const rs = await Promise.allSettled([guard(pump('v', vs)), as ? guard(pump('a', as)) : null]);
       if (rs.some((r) => r.status === 'rejected')) { await out.cancel().catch(() => {}); throw dead; }
       await out.finalize();
-      return { blob: await T.blob(), duration: total, drop: T.drop };
+      return { blob: await T.blob(), duration: total, tmp: T.tmp, drop: T.drop };
     } catch (e) { await T.drop(); throw e; } finally { all.forEach((i) => i.dispose()); }
   }
 
@@ -378,7 +371,7 @@ window.KFR_CONV = (() => {
   }
 
   return {
-    supported, probe, queue, hold, thumb, clipThumb, readable, compose, busy: () => busy > 0,
+    supported, probe, queue, hold, thumb, clipThumb, readable, compose, kept: keptMade, dropKept, clean, busy: () => busy > 0,
     /** 書き出すクリップ1本（元の大きさのまま・高画質） */
     master: (src, start, end, opt = {}) => run(src, { ...opt, force: true, start, end, quality: 1.5 }),
     /** 選手に送るクリップ（720p まで） */
@@ -391,4 +384,4 @@ window.KFR_CONV = (() => {
   };
 })();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

@@ -70,7 +70,7 @@ async function editProfile() {
     <div class="fld"><span>権限</span>${canRole
       ? `<select name="role">${['admin', 'coach', 'player'].map((x) => `<option value="${x}"${S.role === x ? ' selected' : ''}>${ROLE_NAME[x]}</option>`).join('')}</select>
          <p class="muted small">管理者以外にすると、自分では管理者に戻せません（ほかの管理者に頼む必要があります）。</p>`
-      : `<div class="small"><b>${ROLE_NAME[S.role] || ''}</b>${owner ? '（チームのフォルダを作った人なので、いつも管理者です）' : ''}</div>
+      : `<div class="small"><b>${ROLE_NAME[S.role] || ''}</b>${owner ? '（一番の管理者です。ほかの人に引き継ぐときは、設定 → 管理者用 → メンバー から）' : ''}</div>
          ${owner ? '' : '<p class="muted small">権限は管理者だけが変えられます。変えたいときは管理者に頼んでください。</p>'}`}</div>`,
   [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']]);
   if (r.act !== 'ok') return;
@@ -84,8 +84,7 @@ async function editProfile() {
     const role = r.vals.role;
     const ok = await confirmBox(`自分の権限を「${ROLE_NAME[role]}」にしますか？`, '管理者でなくなると、メンバーの権限やトリミングを変えられなくなり、自分では管理者に戻せません。', `${ROLE_NAME[role]}にする`);
     if (!ok) return;
-    put('members', { id: S.me, role });
-    toast(`自分の権限を${ROLE_NAME[role]}にしました`);
+    if (await changeMember(S.me, { role })) toast(`自分の権限を${ROLE_NAME[role]}にしました`);
   }
 }
 
@@ -155,6 +154,7 @@ function boot(data) {
     if (S.role === 'player' && start === 'analyze') start = 'library';
     S.tab = start;
     applyRoleModes();
+    initMembers();
     if (S.views.live) S.views.live.restore(); // 記録中のまま閉じていたら知らせる
     window.S_READY = true;
   });
@@ -162,4 +162,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

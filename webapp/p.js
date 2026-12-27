@@ -122,13 +122,15 @@
       throw Object.assign(new Error('net'), { fail: { status: 'net', reason: '' } });
     }).then(function (j) {
       if (!known(j)) throw Object.assign(new Error('形が違います'), { shape: true });
-      DATA = j; ls(cacheKey, j); loadSeen(); route();
+      DATA = j; ls(cacheKey, j); if (isSite()) ls('kfrp.site', { k: H.k, p: H.p, name: siteName() }); loadSeen(); route(); // kfrp.site: ウェブ版の入口の「選手として開く」（webapp/start.js）
     }).catch(function (e) {
       if (e.shape) { msg('このリンクは選手ページではありません', 'コーチから届いたリンクを、そのまま開いてください。'); return; }
       var x = explain(e.fail || { status: 'net', reason: '' });
       var cached = ls(cacheKey);
       // 届かない・混雑のときだけ、前に読み込んだ一覧を出す（リンクが違う・使えないときは出さない）
       if (known(cached) && (x.kind === 'net' || x.kind === 'busy')) { DATA = cached; DATA._offline = x; loadSeen(); route(); return; }
+      var kept = ls('kfrp.site');
+      if (kept && kept.p === H.p && (x.kind === 'gone' || x.kind === 'link')) ls('kfrp.site', null); // 使えなくなったリンクは、入口に出さない
       msg(x.title, x.body, x.kind === 'net' || x.kind === 'busy', x.code);
     });
   }
@@ -502,4 +504,4 @@
   start();
 })();
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */

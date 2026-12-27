@@ -39,6 +39,8 @@
 
   /**
    * 映像は、キーフレーム（そこだけで絵になるコマ）からしか再生を始められない。消す範囲を、その区切りに合わせて内側に縮める。
+   * キーフレームの中には、前後のコマが境目をまたいで互いを使うものがある。そこで切ると再生が止まるので、
+   * 呼ぶ側（lib/ffmpeg.js の trimFile）が、完全に始められる区切りだけを渡す。
    * keys: [{ pts, dts }]（秒）。返す: [{ from: 消し始めのキーフレーム, to: 再開するキーフレーム }]
    */
   function snap(keys, ranges) {
@@ -56,4 +58,4 @@
   else root.KFRTrim = KFRTrim;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.11.0-web-20261227-192424 */
+/* kfr-build:2.12.0-web-20261227-213625 */
