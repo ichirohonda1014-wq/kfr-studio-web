@@ -122,9 +122,9 @@
       <div class="bo-index" id="boIndex">
         <div class="pagebar">
           <h2>プレーボード</h2>
+          <div class="hspacer"></div>
           <input class="inp" id="boQ" type="search" placeholder="名前・シリーズ・タグで探す" aria-label="プレーを探す">
           <span class="muted small" id="boCount"></span>
-          <div class="hspacer"></div>
           <button class="btn sec" data-bo="import">Play Board から読み込む</button>
           <button class="btn" data-bo="new">＋ 新しいプレー</button>
           <input type="file" id="boFile" accept=".json,application/json" hidden>
@@ -307,8 +307,8 @@
     if (Object.keys(out).length) put('plays', { id, ...out, updatedAt: Date.now() });
   }
   async function itemMenu(anchor, id) {
-    const v = await popMenu(anchor, [...(V.id ? [] : [{ label: '開く', value: 'open' }]), { label: 'プレーの設定…', value: 'set' }, { label: '複製', value: 'copy' }, { sep: true }, { label: '削除', value: 'del' }]);
-    if (v === 'open') open(id); else if (v === 'set') settings(id); else if (v === 'copy') copy(id); else if (v === 'del') remove(id);
+    const v = await popMenu(anchor, [...(V.id ? [] : [{ label: '開く', value: 'open' }]), { label: 'プレーの設定…', value: 'set' }, ...(S.views.playbook && S.views.playbook.canAdd() ? [{ label: 'プレーブックへ', value: 'book' }] : []), { label: '複製', value: 'copy' }, { sep: true }, { label: '削除', value: 'del' }]);
+    if (v === 'open') open(id); else if (v === 'set') settings(id); else if (v === 'book') { flush(); S.views.playbook.addFrom([{ k: 'play', id }]); } else if (v === 'copy') copy(id); else if (v === 'del') remove(id);
   }
 
   /** Play Board 3D の「JSON書出」を読み込む。前に読み込んだプレーは飛ばす */
@@ -851,4 +851,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

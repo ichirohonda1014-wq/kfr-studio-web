@@ -1100,6 +1100,20 @@ async function loadThumb(img) {
 function observeThumbs(root) { root.querySelectorAll('img[data-clipthumb]:not(.ok)').forEach((i) => thumbObserver.observe(i)); }
 
 /** プレイリストに追加するメニュー（クリップ・分析タブ共通） */
+// 選んだクリップの行き先（プレイリスト・プレーブック・選手に送る）。行き先がプレイリストだけの人には「プレイリストへ」のまま
+const clipDests = () => [{ label: 'プレイリストへ…', value: 'pl' },
+  ...(S.views.playbook && S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : []),
+  ...(isCoach() && S.views.share ? [{ label: '選手に送る…', value: 'send' }] : [])];
+const addClipsLabel = () => (clipDests().length > 1 ? '追加する ▾' : 'プレイリストへ');
+async function addClipsMenu(anchor, ids, name = '') {
+  if (!ids.length) return;
+  const dests = clipDests();
+  const v = dests.length > 1 ? await popMenu(anchor, [{ head: `${ids.length}本を追加` }, ...dests]) : 'pl';
+  if (v === 'pl') return addToPlaylistMenu(anchor, ids, name);
+  if (v === 'pb' || v === 'send') document.querySelectorAll('video').forEach((x) => x.pause()); // 次の画面が前に出るので止める
+  if (v === 'pb') return S.views.playbook.addFrom(ids.map((id) => ({ k: 'clip', id })));
+  if (v === 'send') return S.views.share.sendClips(anchor, ids, name);
+}
 async function addToPlaylistMenu(anchor, clipIds, newName = '') { // newName: 新しく作るときの名前の最初の値
   if (!clipIds.length) return toast('クリップを選択してください');
   const pls = [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -1401,4 +1415,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

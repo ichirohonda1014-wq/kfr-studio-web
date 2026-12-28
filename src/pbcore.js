@@ -6,8 +6,8 @@
  *   playbooks/<ID>: { name, order, show }                                … 冊
  *   pbBlocks/<ID>:  { bookId, order, t, lv?, text, list?, indent? }      … 文書の1行。1行を1つの記録にする
  *                                                                          （冊の全文を1つにすると、2人が同時に直したとき片方が消えるため）
- *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle } / { t: 'reel', reelUrl, reelTitle }  … 題名は、元が見られなくなったとき等に出す
- *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist' | 'reel', id, url?, title }]  … at 文字目からの文字 w に付けた映像
+ *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle } / { t: 'reel', reelUrl, reelTitle } / { t: 'play', playId, playTitle }（プレーボードの図）  … 題名は、元が見られなくなったとき等に出す
+ *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist' | 'reel' | 'play', id, url?, title }]  … at 文字目からの文字 w に付けた映像
  *
  *     コーチだけの行: coachOnly: true  … 選手サイトに出さない。見出しに付けると、中身も全部出さない
  *
@@ -41,7 +41,7 @@
     const url = `https://www.instagram.com/${kind}/${code}/`;
     return { kind, code, url, embed: `${url}embed/` };
   }
-  const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId) || (b.t === 'reel' && !!parseReelUrl(b.reelUrl)));
+  const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId) || (b.t === 'play' && !!b.playId) || (b.t === 'reel' && !!parseReelUrl(b.reelUrl)));
   const lvOf = (b) => clamp(Math.round(num(b.lv, 1)), 1, MAX_LV);
   const indentOf = (b) => clamp(Math.round(num(b.indent)), 0, MAX_INDENT);
   /** リストの種類。'ul'（箇条書き）・'ol'（番号付き）・''（なし）。前の版の list: true は 'ul' として読む */
@@ -481,16 +481,18 @@
   }
 
   // ------------------------------------------------------------------ 映像
-  /** 映像の行 ⇔ { k: 'clip' | 'playlist' | 'reel', id, url?, title } */
+  /** 映像・図の行 ⇔ { k: 'clip' | 'playlist' | 'reel' | 'play', id, url?, title } */
   function mediaOf(b) {
     if (b.t === 'clip') return { k: 'clip', id: b.clipId, title: b.clipTitle || '' };
     if (b.t === 'playlist') return { k: 'playlist', id: b.playlistId, title: b.playlistTitle || '' };
+    if (b.t === 'play') return { k: 'play', id: b.playId, title: b.playTitle || '' };
     const p = parseReelUrl(b.reelUrl);
     return { k: 'reel', id: p ? p.code : '', url: p ? p.url : '', title: b.reelTitle || '' };
   }
   function mediaRow(m) {
     if (m.k === 'clip') return { t: 'clip', clipId: m.id, clipTitle: m.title };
     if (m.k === 'playlist') return { t: 'playlist', playlistId: m.id, playlistTitle: m.title };
+    if (m.k === 'play') return { t: 'play', playId: m.id, playTitle: m.title };
     const p = parseReelUrl(m.url);
     return { t: 'reel', reelUrl: p ? p.url : '', reelTitle: m.title || '' };
   }
@@ -499,7 +501,7 @@
    * 文字に付けた映像。場所（at）だけでなく付けた文字（w）も覚える。文字と links は別の項目なので、
    * ほかの人や前の版が文字だけを直すと at がずれることがある。そのときは w を探して、一番近い所に付け直す
    */
-  const linksOf = (b) => (b && Array.isArray(b.links) ? b.links.filter((l) => l && l.w && (l.k === 'reel' ? !!parseReelUrl(l.url) : (!!l.id && (l.k === 'clip' || l.k === 'playlist')))) : []);
+  const linksOf = (b) => (b && Array.isArray(b.links) ? b.links.filter((l) => l && l.w && (l.k === 'reel' ? !!parseReelUrl(l.url) : (!!l.id && (l.k === 'clip' || l.k === 'playlist' || l.k === 'play')))) : []);
   /** links が今の文字のどこにあるか → { on: [{ l, s, e }]（前から順・重ならない）, lost: [見つからない l] } */
   function locate(text, links) {
     const on = [], lost = [];
@@ -560,4 +562,4 @@
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

@@ -58,4 +58,4 @@ function seedDefaultsIfEmpty() {
   changed('codes');
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

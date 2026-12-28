@@ -341,16 +341,16 @@ function webChrome() {
 }
 
 /**
- * Mac 版のメニューのキー（⌘O 映像を追加、⌘1〜⌘6 モード）と、ブラウザの「戻る」で画面から出てしまわないための係。
- * ブラウザによっては ⌘1〜⌘6 をタブの切り替えに使うので、⌥1〜⌥6 でも同じ
+ * Mac 版のメニューのキー（⌘O 映像を追加、⌘1〜⌘8 モード、⌘, 設定）と、ブラウザの「戻る」で画面から出てしまわないための係。
+ * ブラウザによっては ⌘+数字をタブの切り替えに使うので、⌥+数字（⌥,）でも同じ
  */
 function webKeys() {
-  const tabs = ['library', 'analyze', 'clips', 'playlists', 'settings', 'live', 'playbook', 'playboard'];
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || !window.S_READY) return;
     const cmd = e.metaKey || e.ctrlKey, d = /^Digit([1-8])$/.exec(e.code);
     if (cmd && !e.altKey && !e.shiftKey && e.code === 'KeyO') { e.preventDefault(); return KFR_WEB.emit('menu', 'import'); }
-    if (d && !e.shiftKey && (cmd !== e.altKey) && !typing()) { e.preventDefault(); return KFR_WEB.emit('menu', 'tab:' + tabs[d[1] - 1]); }
+    const tab = d ? MODE_KEYS[d[1] - 1] : e.code === 'Comma' ? 'settings' : '';
+    if (tab && !e.shiftKey && (cmd !== e.altKey) && !typing()) { e.preventDefault(); return KFR_WEB.emit('menu', 'tab:' + tab); }
   });
   // 映像がない画面の ⌘←/→（Windows は Alt+←/→）は、ブラウザの「戻る・進む」になってしまう
   window.addEventListener('keydown', (e) => { if ((e.metaKey || e.altKey) && ['ArrowLeft', 'ArrowRight'].includes(e.key) && !typing()) e.preventDefault(); });
@@ -406,4 +406,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

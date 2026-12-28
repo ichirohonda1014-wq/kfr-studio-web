@@ -217,6 +217,12 @@ textarea.inp { resize: vertical; width: 100%; }
 .clist { flex: 1; overflow-y: auto; margin: 0 -6px; position: relative; }
 /* ver2: 右の欄は チーム → ラベル → 選択中 → この試合のクリップ の順。「この試合のクリップ」は中身に合わせて伸び、最大で前の5倍（240px → 1200px）まで。右の欄ごとスクロールする */
 .an-side .panel.grow { flex: none; }
+.phrow { display: flex; align-items: flex-start; gap: 2px; }
+.phrow > .ph { flex: 1; min-width: 0; }
+.foldbtn { border: 0; background: none; color: var(--muted); padding: 2px 6px 2px 0; font-size: 12px; line-height: 1.6; flex: none; }
+.an-side .panel.folded > :not(.phrow) { display: none !important; }
+.an-side .panel.folded .foldbtn { transform: rotate(-90deg); }
+.an-side .panel.folded .ph { margin-bottom: 0; }
 #anList { flex: none; max-height: 1200px; }
 .gear.xs { width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
 /* 他の人のタイムライン（見るだけ） */
@@ -275,6 +281,8 @@ textarea.inp { resize: vertical; width: 100%; }
 .pctl { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; }
 .pctl button { border: 0; background: var(--soft2); border-radius: 7px; padding: 6px 10px; font-weight: 700; font-size: 12px; }
 .pctl button.on { background: var(--pon-bg); color: var(--pon-fg); }
+.cl-prev .pctl { gap: 3px; }
+.cl-prev .pctl button { padding: 6px 7px; white-space: nowrap; }
 .pinfo h3 { margin: 2px 0 4px; font-size: 16px; }
 .pinfo .tags { margin: 6px 0; }
 .coach { background: var(--soft); border-radius: 10px; padding: 10px 12px; margin: 8px 0; white-space: pre-wrap; line-height: 1.7; user-select: text; }
@@ -433,7 +441,8 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 #anSel input[data-f="team"] { margin-bottom: 6px; }
 /* リスト表示: 試合映像 */
 .gtable { padding: 8px 20px 30px; display: flex; flex-direction: column; gap: 4px; }
-.gtr { display: grid; grid-template-columns: 96px minmax(180px, 2fr) 92px minmax(120px, 1.5fr) 64px 76px 86px 64px minmax(150px, 1.5fr) 170px; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.gtr { display: grid; grid-template-columns: 96px minmax(180px, 2fr) 92px 92px 64px minmax(190px, 1.5fr) 170px; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+@media (max-width: 1100px) { #libCount { display: none; } }
 .gtr.head { background: none; border: 1px solid transparent; padding: 0 10px; font-size: 11px; font-weight: 700; color: var(--muted); }
 .gtr .gthumb.sm { width: 96px; border-radius: 6px; overflow: hidden; }
 .gtr .gt { display: flex; flex-direction: column; min-width: 0; }
@@ -442,6 +451,9 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 .gtr .gst { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .gtr .gst .bdg { align-self: flex-start; }
 .gtr .gacts { margin: 0; }
+.gdetail { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.gdetail dt { color: var(--muted); }
+.gdetail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* リスト表示: クリップ */
 .cgrid.list { display: flex; flex-direction: column; gap: 3px; }
 .cgrid.list .lhead { display: grid; grid-template-columns: 88px 10px minmax(160px, 2fr) minmax(70px, 1fr) 36px 58px 58px minmax(120px, 2fr) 110px; gap: 10px; padding: 0 10px; font-size: 11px; font-weight: 700; color: var(--muted); }
@@ -901,6 +913,9 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .tabs button.minor { font-size: 12px; font-weight: 600; opacity: .75; padding-left: 12px; padding-right: 12px; }
 .tabs button.minor.on { opacity: 1; }
 .tabs button[hidden] { display: none; }
+/* 上の並びの区切り: 映像（試合映像〜プレイリスト）｜作戦（プレーブック・プレーボード）｜選手に送る */
+.tabs button[data-tab="playbook"], .tabs button[data-tab="share"] { position: relative; margin-left: 9px; }
+.tabs button[data-tab="playbook"]::before, .tabs button[data-tab="share"]::before { content: ""; position: absolute; left: -7px; top: 8px; bottom: 8px; width: 1px; background: var(--muted); opacity: .45; pointer-events: none; }
 
 /* クリップ一覧の列は、中身のある列だけ（clips.js が --clcols を決める） */
 #clGrid.list .lhead, #clGrid .ccard.lrow { grid-template-columns: var(--clcols, 14px minmax(160px, 3fr) 58px); }
@@ -936,8 +951,8 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .sp-warn { color: var(--goldt); }
 .sp-note { background: rgba(242,200,17,.12); border: 1px solid rgba(242,200,17,.35); border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 12.5px; }
 .sp-link { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; margin-bottom: 12px; }
-.sp-linkrow { display: flex; gap: 6px; margin-top: 6px; }
-.sp-linkrow .inp { flex: 1; font-size: 12px; }
+.sp-linkrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sp-linkrow .inp { flex: 1; min-width: 200px; font-size: 12px; }
 .sp-bar { margin: 6px 0 12px; }
 .sp-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; margin-bottom: 10px; }
 .sp-card-h { display: flex; align-items: center; gap: 6px; }
@@ -1451,9 +1466,9 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 /* ===== 段階C: プレイリストのブロックの名前・止める印の画面・狭い幅の試合一覧 ===== */
 .blk .bn { display: none; }
 /* Mac 版だけ。ウェブ版は web.css が #libBody を横にスクロールする（重ねると右のボタンが画面の外に出る） */
-@media (max-width: 1300px) {
+@media (max-width: 990px) {
   html:not(.web) .gtable { overflow-x: auto; }
-  html:not(.web) .gtr { min-width: 1220px; }
+  html:not(.web) .gtr { min-width: 940px; }
   html:not(.web) .gtr .gacts { position: sticky; right: 0; z-index: 1; align-self: stretch; align-items: center; padding-left: 8px; background: var(--panel); box-shadow: -8px 0 8px -6px rgba(0, 0, 0, .25); }
   html:not(.web) .gtr.head .gacts, html:not(.web) .gtr.head span:last-child { box-shadow: none; }
 }
@@ -1546,5 +1561,17 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .bo-f i { position: absolute; left: 3px; top: 3px; min-width: 16px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .65); color: #fff; font-style: normal; font-weight: 700; font-size: 10.5px; line-height: 16px; text-align: center; }
 .bo-f.on { box-shadow: 0 0 0 3px var(--link); }
 .bo-n { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sp-pages .plrow.site small { display: block; }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* プレーブックに置いたプレーの図 */
+.pb-media .pb-play.pb-courtic { width: 64px; height: 44px; margin: 0; }
+.pb-courtic img { max-width: 64px; max-height: 44px; border-radius: 4px; }
+.pv-cv { display: block; width: 100%; height: auto; max-height: 52vh; object-fit: contain; cursor: pointer; }
+.pv-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.pv-ctl button, .pv-ctl select { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.pv-ctl button:disabled { opacity: .4; cursor: default; }
+.pv-n { margin-left: auto; font-size: 12px; color: var(--muted); }
+.pv-memo { margin: 6px 0 0; white-space: pre-wrap; }
+.pv-memo:empty { display: none; }
+
+/* kfr-build:2.24.0-web-20261229-003206 */

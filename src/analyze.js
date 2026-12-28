@@ -40,6 +40,17 @@ S.views.analyze = (() => {
   // ---------------------------------------------------------------- 骨組み
   /** 映像なしで記録する画面（ライブコーディング。src/live.js）への切り替え */
   const liveSwitch = () => (S.views.live && !window.KFR_PHONE ? '<button class="btn sm sec" data-goto="live" title="映像なしで、タイマーに合わせて記録します">ライブコーディング</button>' : '');
+  // 右の欄のチーム・ラベルはたためる（高さが低い画面で「この試合のクリップ」を出すため。このMacに覚える）
+  const foldState = () => { try { return JSON.parse(localStorage.getItem('kfr.anFold') || '{}'); } catch (_) { return {}; } };
+  const folded = (k) => (foldState()[k] ? ' folded' : '');
+  const foldBtn = (k, name) => `<button type="button" class="foldbtn" data-fold="${k}" aria-expanded="${!foldState()[k]}" title="${name}の欄をたたむ・開く">▾</button>`;
+  function toggleFold(btn) {
+    const k = btn.dataset.fold, st = foldState();
+    st[k] = !st[k];
+    try { localStorage.setItem('kfr.anFold', JSON.stringify(st)); } catch (_) {}
+    btn.closest('[data-foldp]').classList.toggle('folded', st[k]);
+    btn.setAttribute('aria-expanded', String(!st[k]));
+  }
   function build() {
     el.innerHTML = `
       <div class="an">
@@ -82,13 +93,13 @@ S.views.analyze = (() => {
         <aside class="an-side">
           <!-- 分析のモードとトリミングは、試合映像タブの各試合の「…」から変える（src/gamesettings.js）。ここには出さない -->
           <!-- 右の欄の順番（ver2）: チーム（コード） → ラベル → 選択中のクリップ → この試合のクリップ -->
-          <div class="panel">
-            <div class="ph" id="anCodesH"></div>
+          <div class="panel${folded('codes')}" data-foldp="codes">
+            <div class="phrow">${foldBtn('codes', 'チーム')}<div class="ph" id="anCodesH"></div></div>
             <div class="padbar" id="anPadBar"></div>
             <div class="codegrid" id="anCodes"></div>
           </div>
-          <div class="panel">
-            <div class="ph">ラベル <small id="anLabelsH"></small><button class="gear xs hidden" id="anLabelGear" data-lsedit title="ラベルを編集（設定に行かずに、名前・キーの変更・追加・削除）">⚙</button><div class="hspacer"></div><label class="ck sm" title="ラベルを付けたら次のクリップへ自動で進みます"><input type="checkbox" id="anCont"> 続けて登録</label></div>
+          <div class="panel${folded('labels')}" data-foldp="labels">
+            <div class="phrow">${foldBtn('labels', 'ラベル')}<div class="ph">ラベル <small id="anLabelsH"></small><button class="gear xs hidden" id="anLabelGear" data-lsedit title="ラベルを編集（設定に行かずに、名前・キーの変更・追加・削除）">⚙</button><div class="hspacer"></div><label class="ck sm" title="ラベルを付けたら次のクリップへ自動で進みます"><input type="checkbox" id="anCont"> 続けて登録</label></div></div>
             <div class="contbar hidden" id="anContBar"></div>
             <div id="anLabels"></div>
           </div>
@@ -493,7 +504,8 @@ S.views.analyze = (() => {
     const hasPad = !!KFRPads.current(curGame());
     if (A.ui.anLabels.parentElement) A.ui.anLabels.parentElement.classList.toggle('hidden', hasPad);
     if (hasPad) { A.ui.anLabels.innerHTML = ''; return renderCodes(); } // ラベルのボタンも配置の中にある
-    A.ui.anLabels.innerHTML = (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
+    const hint = !rec && !c && blocks.some(([, ls]) => ls.length) ? '<p class="muted small">クリップを選ぶと使えます。</p>' : ''; // ボタンが薄い理由
+    A.ui.anLabels.innerHTML = hint + (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
       <div class="lgrp"><div class="lgh">${esc(g.name)}${g.exclusive ? '<small>どれか1つ</small>' : ''}</div>
         <div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-label="${l.id}" style="--c:${esc(g.color || '#6E7891')}" ${can ? '' : 'disabled'}>${esc(l.name)}${l.key ? (playerKeyUse(l.key) ? `<kbd class="clash" title="このキー（${esc(l.key.toUpperCase())}）は映像の操作「${esc(playerKeyUse(l.key))}」に使われているので、キーでは付けられません。「設定」タブでラベルのキーを変えてください">${esc(l.key.toUpperCase())}!</kbd>` : `<kbd>${esc(l.key.toUpperCase())}</kbd>`) : ''}</button>`).join('')}</div>
       </div>`).join('') || (isCoach() ? '<p class="muted small">このラベルセットにはラベルがありません。⚙ で追加できます。</p>' : '<p class="muted small">このラベルセットにはラベルがありません。</p>'));
@@ -530,14 +542,14 @@ S.views.analyze = (() => {
         box.innerHTML = `<div class="ph">${ids.length}本を選択中<small>${esc(whoName(A.who))}のタイムライン ・ 合計 ${fmtTime(dur)}</small><div class="hspacer"></div><button class="link" data-s="none">選択解除 (Esc)</button></div>
           <div class="selacts wrap">
             <button class="btn sm" data-s="copymany" title="選んだクリップを自分のタイムラインに複製します">自分のタイムラインに複製</button>
-            <button class="btn sm sec" data-s="plmany" title="⌘⌥V">プレイリストへ</button>
+            <button class="btn sm sec" data-s="addmany" title="⌘⌥V でプレイリストへ">${addClipsLabel()}</button>
           </div>
           <p class="muted small">他の人のタイムラインは見るだけです。⌘A で全部を選んでまとめて複製できます。</p>`;
         return;
       }
       box.innerHTML = `<div class="ph">${ids.length}本を選択中<small>合計 ${fmtTime(dur)}</small><div class="hspacer"></div><button class="link" data-s="none">選択解除 (Esc)</button></div>
         <div class="selacts wrap">
-          <button class="btn sm" data-s="plmany" title="⌘⌥V">プレイリストへ</button>
+          <button class="btn sm" data-s="addmany" title="⌘⌥V でプレイリストへ">${addClipsLabel()}</button>
           <button class="btn sm sec" data-s="labelsmany" title="⌘E">ラベルをまとめて編集</button>
           <div class="hspacer"></div>
           <button class="btn sm danger" data-s="delmany" title="Delete キーでも削除できます">削除</button>
@@ -558,9 +570,8 @@ S.views.analyze = (() => {
         ${ls0.length ? `<div class="chips">${ls0.map((l) => `<span class="chip ro">${esc(l.name)}</span>`).join('')}</div>` : ''}
         <div class="selacts">
           <button class="btn sm" data-s="copy" title="このクリップを自分のタイムラインに複製します（自分のものとして編集できます）"${done ? ' disabled' : ''}>${done ? '✓ 複製済み' : '自分のタイムラインに複製'}</button>
-          <button class="btn sm sec" data-s="pl" title="⌘⌥V">プレイリストへ</button>
+          <button class="btn sm sec" data-s="add" title="⌘⌥V でプレイリストへ">${addClipsLabel()}</button>
         </div>
-        ${S.views.playbook.canAdd() ? '<div class="selacts"><button class="btn sm sec" data-s="pb">プレーブックへ</button></div>' : ''}
         <p class="muted small">他の人のタイムラインは見るだけです（ラベル・名前・削除は変えられません）。</p>`;
       return;
     }
@@ -568,8 +579,7 @@ S.views.analyze = (() => {
     const off = c ? '' : 'disabled';
     const ls = c ? (c.labels || []).map(label).filter(Boolean) : [];
     const nMarks = c ? KFRMarks.marksIn(c).length : 0;
-    const more = [isCoach() ? `<button class="btn sm sec" data-s="marks" ${off} title="映像を止める場面に、コメントや矢印を置きます">止める印・描画${nMarks ? `<small class="an-nmark" title="印の数">${nMarks}</small>` : ''}</button>` : '',
-      S.views.playbook.canAdd() ? `<button class="btn sm sec" data-s="pb" ${off}>プレーブックへ</button>` : ''].join('');
+    const more = [isCoach() ? `<button class="btn sm sec" data-s="marks" ${off} title="映像を止める場面に、コメントや矢印を置きます">止める印・描画${nMarks ? `<small class="an-nmark" title="印の数">${nMarks}</small>` : ''}</button>` : ''].join('');
     box.innerHTML = `
       <div class="ph">選択中のクリップ<small>${c ? esc(fmtDur(c.end - c.start)) : 'クリップを選ぶと編集できます'}</small><div class="hspacer"></div>${c ? '<button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button>' : ''}</div>
       <input type="text" class="inp" data-f="title" value="${esc(c ? c.title || '' : '')}" placeholder="${esc(c ? clipTitle({ ...c, title: '' }) : 'クリップの名前')}" ${off}>
@@ -582,9 +592,9 @@ S.views.analyze = (() => {
       <div class="rng"><span>終了</span><button type="button" data-s="e-" title="終了を0.5秒前へ">−0.5</button><b>${fmtTime(c.end, true)}</b><button type="button" data-s="e+" title="終了を0.5秒後ろへ">+0.5</button><button type="button" class="link" data-s="eNow" title="今の再生位置を終了にする（⇧O）">今の位置</button></div>` : ''}
       <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。プレイリストで再生すると映像に小さい文字で出ます）" ${off}>${esc(c ? c.note || '' : '')}</textarea>
       <div class="chips">${ls.map((l) => `<span class="chip">${esc(l.name)}<button data-unlabel="${l.id}">×</button></span>`).join('')}<button class="link" data-s="labels" ${off} title="⌘E">＋ ラベルを編集</button></div>
-      ${more ? `<div class="selacts wrap">${more}</div>` : ''}
-      <div class="selacts">
-        <button class="btn sm sec" data-s="pl" ${off} title="⌘⌥V">プレイリストへ</button>
+      <div class="selacts wrap">
+        ${more}
+        <button class="btn sm sec" data-s="add" ${off} title="⌘⌥V でプレイリストへ">${addClipsLabel()}</button>
         <div class="hspacer"></div>
         <button class="btn sm danger" data-s="del" ${off} title="Delete キーでも削除できます（⌘Z で元に戻せます）">削除</button>
       </div>`;
@@ -1004,6 +1014,7 @@ S.views.analyze = (() => {
   }
 
   function onClick(e) {
+      const fb = e.target.closest('[data-fold]'); if (fb) return toggleFold(fb);
       if (e.target.closest('#anPub')) return publishMine();
       if (e.target.closest('[data-backmine]')) return setWho(null);
       const rc = e.target.closest('[data-reccancel]'); if (rc) { e.stopPropagation(); return cancelRec(rc.dataset.reccancel); }
@@ -1037,11 +1048,11 @@ S.views.analyze = (() => {
       const row = e.target.closest('[data-cid]');
       if (row) return (e.shiftKey || cmdKey(e)) ? select(row.dataset.cid, { add: true, scroll: false }) : select(row.dataset.cid, { play: true, scroll: false });
       const s = e.target.closest('[data-s]');
-      if (s && ['none', 'plmany', 'labelsmany', 'delmany', 'copymany'].includes(s.dataset.s)) {
+      if (s && ['none', 'addmany', 'labelsmany', 'delmany', 'copymany'].includes(s.dataset.s)) {
         const ids = [...A.sel];
         if (s.dataset.s === 'none') return select(null);
         if (s.dataset.s === 'copymany') return copyToMine(ids);
-        if (s.dataset.s === 'plmany') return addToPlaylistMenu(s, ids);
+        if (s.dataset.s === 'addmany') return addClipsMenu(s, ids);
         if (s.dataset.s === 'labelsmany') return labelPicker(s, ids);
         if (s.dataset.s === 'delmany') return deleteSel();
       }
@@ -1053,8 +1064,7 @@ S.views.analyze = (() => {
           's-': () => updateSel({ start: Math.max(0, c.start - step) }), 's+': () => updateSel({ start: c.start + step }),
           'e-': () => updateSel({ end: c.end - step }), 'e+': () => updateSel({ end: Math.min(dur, c.end + step) }),
           sNow: () => updateSel({ start: A.player.time }), eNow: () => updateSel({ end: A.player.time }),
-          pl: () => addToPlaylistMenu(s, [c.id]),
-          pb: () => { A.player.pause(); return S.views.playbook.addFrom([{ k: 'clip', id: c.id }]); },
+          add: () => addClipsMenu(s, [c.id]),
           marks: () => { if (!isMine(c)) return readOnlyToast(); A.player.pause(); return openMarkEditor(c.id); }, // 保存すると onChange で数も描き直す
           copy: () => { copyToMine([c.id]); renderSel(); },
           labels: () => (isMine(c) ? labelPicker(s, [c.id]) : readOnlyToast()),
@@ -1340,4 +1350,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

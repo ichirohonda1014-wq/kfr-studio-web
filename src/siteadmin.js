@@ -1,11 +1,11 @@
 'use strict';
 /*
  * 「選手に送る」の中の「選手サイト」（コーチ・管理者だけ）。sharepages.js が作って、左の欄の一番上に出す。
- * 選手に見せるプレーブック・プレイリスト・試合を決め、「選手サイトを更新」で公開用のファイルを書き出す。視聴状況の表もここ。
+ * 選手に見せるプレーブック・プレイリスト・試合を決め、「公開する」（2回目からは「選手に反映する」）で公開用のファイルを書き出す。視聴状況の表もここ。
  * 公開用のファイルの中身は src/playersite.js。決まりは docs/データ仕様書.md 11.5
  *
  * 更新の決まり
- *   - 選手の画面が変わるのは「選手サイトを更新」を押したときだけ。押した時点の中身（run.payload）を覚え、
+ *   - 選手の画面が変わるのは「公開する」「選手に反映する」を押したときだけ。押した時点の中身（run.payload）を覚え、
  *     映像がまだのものは外して公開し、できたものから同じ中身のまま足していく（途中で変えた設定は混ぜない）
  *   - 足している間に、ほかの人が更新したら、そこでやめる（新しい方を前の中身で上書きしない）
  */
@@ -15,8 +15,9 @@ function createSiteAdmin(h) {
   window.addEventListener('beforeunload', (e) => { if (W.starting || W.run) { e.preventDefault(); e.returnValue = ''; } });
   const KIND = { book: 'プレーブック', playlist: 'プレイリスト', game: '試合映像' };
   const nameIn = (kind, x) => (kind === 'game' ? x.title : x.name) || '（名前なし）';
-  const UPDATE = '選手サイトを更新';
   const site = () => ST.siteOf(S.db);
+  /** 主なボタンの名前（はじめは「公開する」、その後は「選手に反映する」） */
+  const upLabel = () => (site().fileId ? '選手に反映する' : '公開する');
   const build = () => ST.build(S.db, { clipTitle, track: h.trackCfg() });
   const isOn = (id) => !!(get('siteItems', id) || {}).on;
   const link = () => (site().fileId ? SH.viewerLink(h.cfg(), site().fileId) : '');
@@ -66,7 +67,7 @@ function createSiteAdmin(h) {
     const k = ST.itemId(kind, id); const on = !isOn(k);
     if (on && kind === 'book' && !await confirmBox('この冊を選手に見せますか？', `「コーチだけ」を付けた行のほかは、全部の行が選手サイトに出ます。選手サイトのリンクを知っている人は、だれでも読めます。\n先に「選手の見え方」で確かめてください。`, '見せる', '')) return;
     if (!(on ? await setShown([k]) : await setShown([], [k]))) return;
-    toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${UPDATE}」を押すと、選手の画面に反映されます`, '', 8000, ['選手サイトへ', () => { h.open(); setTab('share'); }]);
+    toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${upLabel()}」を押すと、選手の画面に反映されます`, '', 8000, ['選手サイトへ', () => { h.open(); setTab('share'); }]);
   }
   /** 冊の説明: 出る行・出ない行・（未定）の数 */
   function bookSub(b) {
@@ -135,7 +136,7 @@ function createSiteAdmin(h) {
       run.at = Date.now();
       put('playerSite', { id: 'main', gen: run.gen, fileId: r.fileId, publishedAt: run.at, pubHash: run.hash, pubWait: r.waiting || 0 });
       if (old && old !== r.fileId) toast('選手サイトのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
-      if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトを更新しました', '', 8000);
+      if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトに反映しました', '', 8000);
       else if (!r.waiting) toast('選手サイトに全部そろいました');
       if (first || !r.waiting) h.verify(ST.PAGE);
     }
@@ -149,7 +150,7 @@ function createSiteAdmin(h) {
   function retry(run) { clearTimeout(run.timer); run.timer = setTimeout(() => push(run, false), Date.now() - run.t0 < 10 * 60000 ? 15000 : 60000); }
   function stopped(run) {
     W.run = null;
-    toast(`${run.failed.size}本は映像を準備できませんでした。もう一度「${UPDATE}」を押すと、やり直します`, 'err', 12000);
+    toast(`${run.failed.size}本は映像を準備できませんでした。もう一度「${upLabel()}」を押すと、やり直します`, 'err', 12000);
   }
   /** まだない映像を作る（クリップは送る分だけの切り出し、試合は軽い版）。できたものから公開し直す */
   async function prepare(run) {
@@ -159,7 +160,7 @@ function createSiteAdmin(h) {
     run.busy = true;
     try {
       if (!(await h.canCut())) {
-        toast('このブラウザでは、選手に見せる映像を準備できません。新しい Chrome か Safari、または Mac 版で「' + UPDATE + '」を押してください', 'err', 12000);
+        toast('このブラウザでは、選手に見せる映像を準備できません。新しい Chrome か Safari、または Mac 版で「' + upLabel() + '」を押してください', 'err', 12000);
         run.left.forEach((x) => { run.tried.add(x); run.failed.add(x); });
         return;
       }
@@ -199,13 +200,13 @@ function createSiteAdmin(h) {
     const s = site();
     if (W.starting) return { t: '更新しています…', k: 'warn' };
     const changed = changedSince();
-    const more = changed ? `。まだ選手に出していない変更があります（「${UPDATE}」を押すと反映されます）` : '';
+    const more = changed ? `。まだ選手に出していない変更があります（「${upLabel()}」を押すと反映されます）` : '';
     if (W.run) return { t: `${s.fileId ? '公開中・' : ''}${W.run.left.length ? `${W.run.left.length}本を準備中` : 'Google ドライブに届くのを待っています'}（できたら自動で足します。この画面を開いたままにしてください）${more}`, k: 'warn', changed };
     if (!s.fileId) return { t: 'まだ公開していません', k: 'warn' };
     const acc = h.accessState({ id: ST.PAGE, fileId: s.fileId });
     if (acc && acc.k) return acc;
-    if (changed) return { t: `まだ選手に出していない変更があります（「${UPDATE}」を押すと選手の画面に反映されます）`, k: 'warn', changed };
-    if (s.pubWait) return { t: `公開中・あと ${s.pubWait}本は準備中です。準備していた画面を閉じたときは、もう一度「${UPDATE}」を押すと続きます`, k: 'warn' };
+    if (changed) return { t: `まだ選手に出していない変更があります（「${upLabel()}」を押すと選手の画面に反映されます）`, k: 'warn', changed };
+    if (s.pubWait) return { t: `公開中・あと ${s.pubWait}本は準備中です。準備していた画面を閉じたときは、もう一度「${upLabel()}」を押すと続きます`, k: 'warn' };
     return { t: `公開中（${h.when(s.publishedAt)}）${acc ? ' ・ ' + acc.t : ''}`, k: '' };
   }
 
@@ -213,23 +214,16 @@ function createSiteAdmin(h) {
   function navHtml(on) {
     const n = ST.KINDS.reduce((a, k) => a + ST.shown(S.db, k).length, 0);
     const sub = !site().fileId ? '未公開' : changedSince() ? '<span class="sp-warn">未公開の変更あり</span>' : '公開中';
-    return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>${n}件を見せる設定 ・ ${sub}</small></button>`;
+    return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>全員に1つのリンク</small><small>${n}件 ・ ${sub}</small></button>`;
   }
   function html() {
-    const s = site(); const st = state(); const url = link();
-    return `
-      <div class="sp-head">
-        <div><h2>${esc(nameOf())}</h2><div class="small ${st.k ? 'sp-warn' : 'muted'}">${esc(st.t)}</div></div>
-        <div class="hspacer"></div>
-        <button class="btn${st.changed || !s.fileId ? '' : ' sec'} sm" data-site="update"${W.starting || W.run ? ' disabled' : ''}>${W.starting ? '更新中…' : W.run ? '準備中…' : UPDATE}</button>
-        <button class="btn sec sm" data-site="menu">…</button>
-      </div>
-      <p class="muted small" style="margin-top:0">選手全員に送るリンクは1つだけです。選手はサインインなしで開き、名前を選んで、ここで見せると決めたものだけを見られます。</p>
-      ${!h.cfg().apiKey ? '<div class="sp-note">公開するには、管理者が「⚙ 選手への共有の設定」で Google の鍵を入れる必要があります。見せるものは先に決めておけます。</div>' : ''}
-      ${url ? `<div class="sp-link"><span class="small muted">選手サイトのリンク（中身を更新しても、リンクは変わりません）</span>
-        <div class="sp-linkrow"><input class="inp" readonly value="${esc(url)}"><button class="btn sec sm" data-site="copy">コピー</button><button class="btn sec sm" data-site="openurl" title="実際の選手画面を新しいタブで開いて確かめます">選手画面を開く ↗</button><button class="btn sm" data-site="line">LINEで送る</button></div></div>` : ''}
-      <div class="sp-bar"><div class="seg">${[['items', '見せるもの'], ['views', '視聴状況']].map(([k, l]) => `<button data-site-tab="${k}" class="${W.tab === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      ${W.tab === 'views' ? viewsHtml() : ST.KINDS.map(listHtml).join('')}`;
+    const st = state();
+    const body = () => (W.tab === 'views' ? viewsHtml() : W.tab === 'names' ? h.ui.names('site', site().roster) : ST.KINDS.map(listHtml).join(''));
+    return `${h.ui.head({ act: 'site', name: nameOf(), status: st.t, warn: st.k, main: 'update', label: W.starting ? '更新中…' : W.run ? '準備中…' : upLabel(), strong: st.changed || !site().fileId, disabled: W.starting || W.run })}
+      ${h.ui.keyNote()}
+      ${h.ui.link({ act: 'site', url: link(), note: '選手サイトのリンク（中身を反映しても、リンクは変わりません）' })}
+      ${h.ui.tabs('site', W.tab)}
+      ${body()}`;
   }
   function itemWaiting(x) {
     if (!W.run || !W.run.left.length) return 0;
@@ -252,7 +246,7 @@ function createSiteAdmin(h) {
       const cs = (x.obj.items || []).map((id) => get('clips', id)).filter(Boolean); const mine = cs.filter(isPrivate).length; const hid = hiddenIn(x.obj);
       return [wBdg, `${cs.length}本`, SH.fmtLen(cs.reduce((a, c) => a + c.end - c.start, 0)), mine ? `<span class="sp-warn">「自分だけ」${mine}本は、更新のときに公開するか聞きます</span>` : '', hid ? `<span class="sp-warn">ほかの人の「自分だけ」${hid}本は出ません</span>` : ''];
     };
-    return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ 見せるものを選ぶ</button></div>
+    return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ 追加</button></div>
       ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc(nameIn(kind, x.obj))}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
         <button class="x" data-site-mv="-1" title="上へ"${i ? '' : ' disabled'}>↑</button><button class="x" data-site-mv="1" title="下へ"${i < list.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sec sm" data-site-off>見せない</button></div>`).join('') || '<div class="empty sm">まだ選んでいません。</div>'}</div>`;
   }
@@ -276,7 +270,7 @@ function createSiteAdmin(h) {
     const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
     const anyLeft = v.recs && t.names.some((n) => !doneInView(n, ci));
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
-      ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ「選手サイトを更新」していない変更があります（未公開の変更は更新するまで選手の画面に出ません）。</p>' : ''}
+      ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ選手に出していない変更があります（「選手に反映する」を押すまで、選手の画面には出ません）。</p>' : ''}
       <div class="sp-bar site-vbar">
         <select class="sel sm" data-site-col aria-label="対象で絞り込む">
           <option value="">すべて（${t.cols.length}件）</option>
@@ -333,12 +327,12 @@ function createSiteAdmin(h) {
     [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
     if (r.act !== 'ok') return;
     put('playerSite', { id: 'main', roster: SH.cleanRoster(r.vals.roster) });
-    toast(`名前の一覧を保存しました。「${UPDATE}」を押すと選手の画面に反映されます`, '', 7000);
+    toast(`名前の一覧を保存しました。「${upLabel()}」を押すと選手の画面に反映されます`, '', 7000);
   }
   async function menu(anchor) {
     const s = site();
     const v = await popMenu(anchor, [
-      { label: 'サイトの名前を変更', value: 'rename' },
+      { label: '名前を変更', value: 'rename' },
       { label: `選手の名前の一覧（${SH.cleanRoster(s.roster).length}人）`, value: 'roster' },
       ...(s.fileId ? [{ label: '選手が開けるか確かめる', value: 'check' }, { sep: true }, { label: 'URL を作り直す（前のリンクを使えなくする）', value: 'reissue' }] : []),
     ]);
@@ -388,4 +382,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

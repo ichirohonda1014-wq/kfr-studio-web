@@ -472,8 +472,18 @@
   }
   // ------------------------------------------------------------ プレーブック（文書。見出しを押すと開く・畳む。映像はその行の下で再生する）
   // 行の形は src/playersite.js bookDoc。「コーチだけ」の行は、公開用のファイルに最初から入っていない
+  /** プレーの図を動かす部品は、図を開くときだけ読む（このページはふだん、ほかのファイルを読まない） */
+  function loadPlay(cb) {
+    var list = ['src/playcore.js', 'src/playdraw.js', 'src/playview.js'], i = 0;
+    var ready = function () { return !!(window.KFRPlayCore && window.KFRPlayDraw && window.KFRPlayView); };
+    (function next() {
+      if (ready() || i >= list.length) return cb(ready());
+      var s = document.createElement('script'); s.src = list[i++]; s.onload = next; s.onerror = function () { cb(false); };
+      document.head.appendChild(s);
+    })();
+  }
   function openBook(b) {
-    var doc = b.doc || [], by = {}, shut = {}, box = null, now = '';
+    var doc = b.doc || [], by = {}, shut = {}, box = null, now = '', playing = null;
     b.items.forEach(function (x) { by[x.key] = x; });
     /** 映像1つ → 再生できるクリップの並び（準備中のものは外す） */
     var clipsOf = function (r) {
@@ -501,6 +511,7 @@
     };
     var hitsIn = function (text) { return find.w.length ? findIn(text, find.w).hits : []; };
     var strip = function (r, id) {
+      if (r.k === 'play') return '<button class="p-dv" data-v="' + id + '"><i>▶</i><span><b>' + esc(r.title || 'プレーの図') + '</b><small>プレーの図</small></span><em>' + (SEEN[r.m[0]] ? '✓' : '') + '</em></button>';
       if (r.k === 'reel') {
         if (!safeReel(r)) return '';
         return '<button class="p-dv p-dv-reel" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || 'Instagram リール') + '</b><small>Instagram リール</small></span><em></em></button>';
@@ -512,7 +523,7 @@
     var body = function (r, i) {
       var at = 0, h = '', hits = hitsIn(r.text);
       (r.links || []).forEach(function (l, n) {
-        var ok = safeReel(l) || clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
+        var ok = l.k === 'play' || safeReel(l) || clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
         h += piece(r.text, at, l.s, hits) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
       });
       return h + piece(r.text, at, r.text.length, hits);
@@ -557,7 +568,7 @@
         return '<div class="p-dr" id="dr' + i + '">' + c + (r.more || []).map(function (m, n) { return strip(Object.assign({}, m, { _u: u }), i + '.m.' + n); }).join('') + '</div>';
       }).join('') + '</div><button class="p-unread" id="dUn" style="display:none"></button>';
     var $ = function (id) { return document.getElementById(id); };
-    var closeVideo = function () { if (!box) return; stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; unread(); };
+    var closeVideo = function () { if (!box) return; if (playing) { playing.stop(); playing = null; } stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; unread(); };
     var ends = doc.map(function (r, i) { return foldEndOf(i); });
     var filtering = function () { return find.w.length > 0 && find.only; };
     /** i 行目が見えるように、上の見出しと親の行を開く。self: i 行目の中身も開く */
@@ -719,6 +730,26 @@
         var ar = box.getBoundingClientRect(); if (ar.top + 300 > window.innerHeight || ar.top < 60) goTo(el);
         return;
       }
+      if (r && r.k === 'play') {
+        box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
+        box.innerHTML = '<div class="p-top"><button class="back" id="pClose">× 閉じる</button><div class="ttl">' + esc(r.title || 'プレーの図') + '</div></div><div class="p-play"><p class="p-play-msg">図を読み込んでいます…</p></div><button class="p-dbox-close" id="pCloseBot">× 閉じる</button>';
+        $('pClose').onclick = $('pCloseBot').onclick = closeVideo;
+        var mine = box;
+        loadPlay(function (ok) {
+          if (box !== mine) return; // 読み込んでいる間に閉じた
+          var host = mine.querySelector('.p-play');
+          if (!ok) { host.firstChild.textContent = '図を開けませんでした。通信を確かめるか、スマホのブラウザを新しくしてください'; return; }
+          playing = window.KFRPlayView.make(window.KFRPlayCore, window.KFRPlayDraw, r.board, { onEnd: function () {
+            markRead(b.id, r.m[0]);
+            Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) { var rf = refOf(x.getAttribute('data-v')); if (rf && rf.k === 'play' && SEEN[rf.m[0]]) x.lastChild.textContent = '✓'; });
+            marks();
+          } });
+          host.innerHTML = ''; host.appendChild(playing.el); playing.play();
+        });
+        unread();
+        var pr = box.getBoundingClientRect(); if (pr.top + 300 > window.innerHeight || pr.top < 60) goTo(el);
+        return;
+      }
       var l = clipsOf(r), rows = []; if (!l.length) return;
       var items = l.map(function (x, i) {
         if (r.n && (!i || l[i - 1].n !== x.n)) rows.push({ name: x.n });
@@ -727,7 +758,7 @@
       box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
       startPlayer({ title: r.title || '映像', message: '', items: items, back: false, bid: b.id, rows: rows, kind: r.k, close: closeVideo, seen: function () {
         Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) {
-          var rf = refOf(x.getAttribute('data-v')); if (!rf || rf.k === 'reel') return;
+          var rf = refOf(x.getAttribute('data-v')); if (!rf || rf.k === 'reel' || rf.k === 'play') return;
           var c = clipsOf(rf); x.lastChild.textContent = c.length && c.every(function (y) { return SEEN[y.it.key]; }) ? '✓' : '';
         });
         marks();
@@ -1094,4 +1125,4 @@
   start();
 })();
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

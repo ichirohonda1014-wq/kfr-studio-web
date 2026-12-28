@@ -393,7 +393,7 @@ S.views.library = (() => {
     $('#libQ').hidden = !all.length;
     const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length ? viewToggle('library') : ''}`;
     if (tools !== toolsHtml) { $('#libTools').innerHTML = tools; toolsHtml = tools; }
-    $('#libBody').innerHTML = games.length ? (viewMode('library') === 'list' ? table(games, counts) : `<div class="ggrid">${games.map((g) => card(g, counts[g.id] || 0)).join('')}</div>`)
+    $('#libBody').innerHTML = games.length ? (viewMode('library') === 'list' ? table(games) : `<div class="ggrid">${games.map(card).join('')}</div>`)
       : filtered ? `<div class="empty"><h3>「${esc(query.trim())}」に合う試合映像がありません</h3><p>言葉を減らすか、別の言葉で試してください。</p><button class="btn sec" id="libClear">検索をやめる</button></div>` : `
         <div class="empty big" id="libDrop">
           ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov・mkv・ts など）を選ぶと、必要なら再生できる形に変換して、Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、終わるまでこの画面を開いたままにしてください。<br>前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。AVI・WMV などの古い形式は Mac 版で追加してください。</p>
@@ -442,28 +442,35 @@ S.views.library = (() => {
     }, 2500);
   }
 
-  function card(g, n) {
-    const v = g.video || {};
+  /** 追加した日（記録を作った日）。古い記録で分からないときは「—」 */
+  const addedDay = (g) => { if (!g.createdAt) return '—'; const d = new Date(g.createdAt); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const uploaderText = (g) => (g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '');
+  /** 一覧に出すのは気づいてほしい状態だけ（問題なく使える状態は「詳細」で見る） */
+  function noticeBadges(g) {
     const L = S.local.games[g.id] || {};
+    const s = syncLabel(g);
+    return [
+      brokenBadge(g),
+      s.cls === 'warn' || s.cls === 'err' || S.offline ? `<span class="bdg ${s.cls}">${esc(s.text)}</span>` : '',
+      L.file && !L.fileOk ? '<span class="bdg warn">元ファイルが見つかりません</span>' : '',
+      !gameSource(g).url && (g.video || {}).state !== 'ready' ? '<span class="bdg warn">まだ再生できません</span>' : '',
+    ].join('');
+  }
+
+  function card(g) {
+    const v = g.video || {};
     const src = gameSource(g);
     const st = statusText(g);
     const busy = !!live[g.id] || v.state === 'copying';
-    const badges = [
-      brokenBadge(g),
-      `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
-      memberSyncText(g).short ? `<span class="bdg ${memberSyncText(g).all ? 'ok' : 'sub'}" title="${esc(memberSyncText(g).title)}">${esc(memberSyncText(g).short)}</span>` : '',
-      L.fileOk ? `<span class="bdg">${HERE}に元ファイル</span>` : '',
-      L.file && !L.fileOk ? '<span class="bdg warn">元ファイルが見つかりません</span>' : '',
-      !src.url && v.state !== 'ready' ? '<span class="bdg warn">まだ再生できません</span>' : '',
-    ].join('');
+    const badges = noticeBadges(g);
     const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
     return `<div class="gcard" data-gid="${g.id}">
       <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}<span class="dur">${fmtTime(g.duration)}</span></div>
       <div class="gbody">
         <div class="gtitle">${esc(g.title)}</div>
-        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''} ${g.width ? ` ・ ${g.width}×${g.height}` : ''} ・ ${fmtSize(KFRGameSearch.sizeOf(g))}${v.size && v.transcoded && !(v.removed || []).length ? `（共有 ${fmtSize(v.size)}・${v.height || ''}p）` : ''}</div>
-        <div class="muted small">${esc(modeText(g))} ・ 追加: ${esc(g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '')}${(g.parts || []).length ? ` ・ ${g.parts.length}本をつなげた映像` : ''}</div>
-        <div class="badges">${badges}<span class="bdg sub">クリップ ${n}本</span></div>
+        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''}</div>
+        <div class="muted small">追加日 ${addedDay(g)}</div>
+        ${badges ? `<div class="badges">${badges}</div>` : ''}
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
           <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
@@ -474,34 +481,24 @@ S.views.library = (() => {
   }
 
   /** リスト表示 */
-  function table(games, counts) {
+  function table(games) {
     const sk = sortKey();
     const head = (col, name) => { const on = KFRGameSearch.HEADS[col].includes(sk); const down = /-desc$/.test(sk); return `<span><button type="button" class="thsort${on ? ' on' : ''}" data-sort="${col}" title="${name}で並べ替え（もう一度押すと逆の順）">${name}${on ? (down ? ' ▼' : ' ▲') : ''}</button></span>`; };
     return `<div class="gtable">
-      <div class="gtr head"><span></span>${head('title', '試合')}${head('date', '日付')}<span>モード</span>${head('dur', '長さ')}${head('size', 'サイズ')}<span>追加</span>${head('clips', 'クリップ')}<span>状態</span><span></span></div>
+      <div class="gtr head"><span></span>${head('title', '試合')}${head('date', '日付')}${head('added', '追加日')}${head('dur', '長さ')}<span>状態</span><span></span></div>
       ${games.map((g) => {
         const v = g.video || {};
-        const L = S.local.games[g.id] || {};
         const src = gameSource(g);
         const st = statusText(g);
         const busy = !!live[g.id] || v.state === 'copying';
         const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
-        const ms = memberSyncText(g);
-        const badges = [
-          brokenBadge(g),
-          `<span class="bdg ${syncLabel(g).cls}">${esc(syncLabel(g).text)}</span>`,
-          ms.short ? `<span class="bdg ${ms.all ? 'ok' : 'sub'}" title="${esc(ms.title)}">${esc(ms.short)}</span>` : '',
-          L.fileOk ? '<span class="bdg">元ファイル</span>' : '',
-        ].join('');
+        const badges = noticeBadges(g);
         return `<div class="gtr" data-gid="${g.id}">
           <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}</div>
-          <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) + (g.width ? ' ・ ' : '') : ''}${g.width ? `${g.width}×${g.height}` : ''}</small></div>
+          <div class="gt"><b>${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) : ''}</small></div>
           <span>${esc(g.date || '')}</span>
-          <span class="small">${esc(modeText(g))}</span>
+          <span>${addedDay(g)}</span>
           <span>${fmtTime(g.duration)}</span>
-          <span>${fmtSize(KFRGameSearch.sizeOf(g))}</span>
-          <span class="small">${esc(g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '')}</span>
-          <span>${counts[g.id] || 0}本</span>
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
             <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
@@ -554,6 +551,36 @@ S.views.library = (() => {
 
   const canRemove = (g) => isCoach() || g.uploadedBy === S.me;
 
+  /** 一覧に出さない項目をまとめて見る（画質・サイズ・モード・追加した人・クリップの数・届いている人） */
+  async function showDetail(g) {
+    const v = g.video || {};
+    const L = S.local.games[g.id] || {};
+    const st = S.sync[v.rel] || {};
+    const ms = memberSync(g);
+    const shared = v.size && v.transcoded && !(v.removed || []).length ? `（共有用 ${fmtSize(v.size)}・${v.height || ''}p）` : '';
+    const rows = [
+      ['日付', g.date || '—'],
+      ['相手', g.opponent || '—'],
+      ['追加日', addedDay(g)],
+      ['追加した人', uploaderText(g) || '—'],
+      ['長さ', fmtTime(g.duration)],
+      ['クリップ', `${S.db.clips.filter((c) => c.gameId === g.id).length}本`],
+      ['モード', modeText(g)],
+      ['画質', g.width ? `${g.width}×${g.height}` : '—'],
+      ['サイズ', fmtSize(KFRGameSearch.sizeOf(g)) + shared],
+    ];
+    if ((g.parts || []).length) rows.push(['つなげた映像', `${g.parts.length}本`]);
+    rows.push([HERE, `${syncLabel(g).text}${L.fileOk ? '・元ファイルあり' : ''}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}`]);
+    const ready = v.state === 'ready' && v.rel;
+    const r = await modal(`詳細: ${g.title}`, `
+      <dl class="gdetail">${rows.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
+      <h4>みんなに届いているか</h4>
+      <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(emailText(m.email))}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : m.s ? 'warn' : 'sub'}">${esc(SYNC_TEXT[m.s] || m.s || '未確認')}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
+      <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
+    ready ? [['close', '閉じる', 'sec'], ['reveal', window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示', '']] : [['close', '閉じる', 'sec']], { width: 560 });
+    if (r.act === 'reveal') api.reveal(teamPath(v.rel));
+  }
+
   async function more(g, anchor) {
     const n = S.db.clips.filter((c) => c.gameId === g.id).length;
     const L = S.local.games[g.id] || {};
@@ -561,6 +588,7 @@ S.views.library = (() => {
     const items = [];
     // ver2: 「編集」と「…」を1つにまとめた。分析のモードとトリミングは、ここからだけ変える（分析タブには出さない）
     const cn = gameCuts(g).length;
+    items.push({ label: '詳細…', value: 'detail' });
     items.push({ label: '試合の情報を編集…', value: 'edit' });
     items.push({ label: `分析の設定（モード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
     if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
@@ -571,7 +599,6 @@ S.views.library = (() => {
     if (isCoach()) items.push(S.views.share.site.menuItem('game', g.id));
     items.push({ sep: true });
     if (v.state === 'ready' && v.rel) items.push({ label: window.KFR_WEB ? 'Google ドライブで表示' : 'チームのフォルダで表示', value: 'revealTeam' });
-    if (v.state === 'ready' && v.rel) items.push({ label: '同期状態の詳しい情報', value: 'syncInfo' });
     if (L.fileOk && !window.KFR_WEB) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
     if (!window.KFR_PHONE) items.push({ label: window.KFR_WEB ? 'この端末にある元ファイルで再生…' : L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
     if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && (KFR_WEB.resumable(g.id) || {}).made) items.push({ label: '続きから送る', value: 'resume' });
@@ -583,6 +610,7 @@ S.views.library = (() => {
     }
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
+    if (a === 'detail') return showDetail(g);
     if (a === 'edit') return editGame(g);
     if (a === 'site') return S.views.share.site.toggle('game', g.id);
     if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
@@ -590,16 +618,6 @@ S.views.library = (() => {
     if (a === 'save') return saveLocal(g);
     if (a === 'unsave') return unsaveLocal(g);
     if (a === 'revealTeam') api.reveal(teamPath(v.rel));
-    if (a === 'syncInfo') {
-      const st = S.sync[v.rel] || {};
-      const ms = memberSync(g);
-      const r = await modal(`同期状態: ${g.title}`, `
-        <p><b>${HERE}:</b> ${esc(syncLabel(g).text)}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}</p>
-        <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(emailText(m.email))}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : m.s ? 'warn' : 'sub'}">${esc(SYNC_TEXT[m.s] || m.s)}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
-        <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
-      [['close', '閉じる', 'sec'], ['reveal', window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示', '']], { width: 560 });
-      if (r.act === 'reveal') api.reveal(teamPath(v.rel));
-    }
     if (a === 'reveal') api.reveal(L.file);
     if (a === 'relink') {
       try { const nv = await api.relinkGame(g.id, g.title, g.duration); if (nv && window.KFR_WEB && !nv.playable) toast('このファイルの形式は、このブラウザではそのまま再生できません。チームのフォルダの映像で再生します', 'err', 7000);
@@ -698,4 +716,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

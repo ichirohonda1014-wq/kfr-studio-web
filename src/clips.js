@@ -162,7 +162,7 @@ S.views.clips = (() => {
     $('#clActs').innerHTML = n ? `
       ${stTag}<b>${n}本を選択中</b>
       <button class="btn sm" data-a="play">▶ 再生</button>
-      <button class="btn sm sec" data-a="pl">プレイリストへ</button>
+      <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
       ${stTag}<span class="muted">${L.length}本のクリップ ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
@@ -329,8 +329,7 @@ S.views.clips = (() => {
     $('#clActs').innerHTML = ids.length ? `
       <b class="cs-name">${esc(cellName())}</b><span class="muted">${ids.length}本</span>
       <button class="btn sm" data-a="play">▶ 再生</button>
-      <button class="btn sm sec" data-a="pl">プレイリストへ</button>
-      <button class="btn sm sec" data-a="send">選手に送る</button>
+      <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="tolist" title="この${ids.length}本を選んだ形で一覧を開く">一覧で見る</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>`
       : `<span class="muted">${list.length}本を集計${list.length ? '。マスを押すと、そのクリップを続けて再生します' : ''}</span>`;
@@ -423,7 +422,7 @@ S.views.clips = (() => {
       if (a === 'labels') { await labelPicker(b, [c.id]); return zoomInfo(); }
       if (a === 'edit') { await clipEditor({ ids: [c.id] }); return zoomInfo(); }
       if (a === 'marks') { Z.P.pause(); await openMarkEditor(c.id); return zoomInfo(); }
-      if (a === 'pl') return addToPlaylistMenu(b, [c.id]);
+      if (a === 'add') return addClipsMenu(b, [c.id]);
     });
   }
   async function zoomPlay() {
@@ -478,7 +477,7 @@ S.views.clips = (() => {
         <button class="btn sm sec" data-zact="labels">ラベルを編集</button>
         <button class="btn sm sec" data-zact="edit">情報を編集</button>
         ${isCoach() ? '<button class="btn sm sec" data-zact="marks">止める印・描画</button>' : ''}
-        <button class="btn sm sec" data-zact="pl">プレイリストへ</button>
+        <button class="btn sm sec" data-zact="add">${addClipsLabel()}</button>
       </div>
       <p class="muted small">Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ 2本指で横に動かすと前後 ／ Esc 閉じる</p>`;
     $$('[data-zrate]', Z.ov).forEach((b) => b.classList.toggle('on', +b.dataset.zrate === Z.rate));
@@ -693,8 +692,7 @@ S.views.clips = (() => {
     if (a === 'all') { C.sel = new Set(C.visible); return render(); }
     if (a === 'none') { C.cell = null; C.sel.clear(); return render(); }
     if (a === 'play') return playQueue(ids, 0);
-    if (a === 'pl') return addToPlaylistMenu(btn, ids, C.view === 'stats' ? cellName() : '');
-    if (a === 'send') { C.player.pause(); return S.views.share.sendClips(btn, ids, cellName()); }
+    if (a === 'add') return addClipsMenu(btn, ids, C.view === 'stats' ? cellName() : '');
     if (a === 'tolist') { C.statIds = { name: cellName(), ids: new Set(ids) }; C.view = 'list'; C.cell = null; C.sel.clear(); render(); if (C.visible.length) playQueue(C.visible, 0); return; }
     if (a === 'clearstat') { C.statIds = null; render(); return; }
     if (a === 'label') return labelMenu(btn);
@@ -719,7 +717,6 @@ S.views.clips = (() => {
         { label: '公開範囲を変える', value: 'vis' },
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
         ...(ids.length === 1 && isCoach() ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
-        ...(S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : []),
         { label: 'mp4で書き出し', value: 'export' },
         ...(ids.length === 1 && !window.KFR_PHONE ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
@@ -728,7 +725,6 @@ S.views.clips = (() => {
       if (v) return act(v, btn);
       return;
     }
-    if (a === 'pb') return S.views.playbook.addFrom(ids.map((id) => ({ k: 'clip', id })));
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
@@ -822,13 +818,13 @@ S.views.clips = (() => {
       if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return step(c === 'Tab' ? 1 : -1); }
       if (c === 'Escape') { C.cell = null; return render(); }
       if (c === 'Enter' && C.cell) { e.preventDefault(); return playQueue(cellIds(), 0); }
-      if (c === 'Meta+Alt+v' && C.cell) { e.preventDefault(); return addToPlaylistMenu($('#clActs [data-a=pl]'), cellIds(), cellName()); }
+      if (c === 'Meta+Alt+v' && C.cell) { e.preventDefault(); return addToPlaylistMenu($('#clActs [data-a=add]'), cellIds(), cellName()); }
       if (c === 'x' && C.queue[C.qi]) { e.preventDefault(); return openZoom(C.queue[C.qi]); }
       return handlePlayerKey(e, C.player, { keepRange: true });
     }
     if (c === 'Meta+a') { e.preventDefault(); C.sel = new Set(C.visible); render(); return; }
     if (c === 'Meta+e') { e.preventDefault(); if (C.sel.size) labelPicker($('[data-a=label]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
-    if (c === 'Meta+Alt+v') { e.preventDefault(); if (C.sel.size) addToPlaylistMenu($('[data-a=pl]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
+    if (c === 'Meta+Alt+v') { e.preventDefault(); if (C.sel.size) addToPlaylistMenu($('[data-a=add]') || $('#clActs'), selIds()); else toast('先にクリップを選択してください'); return; }
     if (c === 'Tab' || c === 'Shift+Tab') { // 次 / 前のクリップへ（まだ再生していなければ、選んでいるクリップか一覧の先頭から）
       e.preventDefault();
       if (C.queue.length) { step(c === 'Tab' ? 1 : -1); return; }
@@ -856,4 +852,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

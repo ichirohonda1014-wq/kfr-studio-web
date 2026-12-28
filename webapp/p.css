@@ -239,4 +239,15 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   .p-stage video { max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); }
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* プレーブックに置いたプレーの図（src/playview.js） */
+.p-play { padding: 8px; color: #E6E9F2; }
+.p-play-msg { margin: 0; padding: 16px 8px; text-align: center; color: #A9B2C7; }
+.pv-cv { display: block; width: 100%; height: auto; max-height: 62vh; object-fit: contain; }
+.pv-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.pv-ctl button, .pv-ctl select { min-height: 40px; padding: 6px 12px; border: 1px solid #2B3550; border-radius: 8px; background: #121A2B; color: #E6E9F2; font: inherit; }
+.pv-ctl button:disabled { opacity: .4; }
+.pv-n { margin-left: auto; font-size: 12px; color: #A9B2C7; }
+.pv-memo { margin: 8px 0 0; white-space: pre-wrap; }
+.pv-memo:empty { display: none; }
+
+/* kfr-build:2.24.0-web-20261229-003206 */

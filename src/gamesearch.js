@@ -44,7 +44,7 @@
     ['dur-desc', '長い順'], ['dur-asc', '短い順'],
     ['size-desc', 'サイズの大きい順'], ['size-asc', 'サイズの小さい順'],
   ];
-  const HEADS = { title: ['title', 'title-desc'], date: ['date-desc', 'date-asc'], dur: ['dur-desc', 'dur-asc'], size: ['size-desc', 'size-asc'], clips: ['clips-desc', 'clips-asc'] };
+  const HEADS = { title: ['title', 'title-desc'], date: ['date-desc', 'date-asc'], dur: ['dur-desc', 'dur-asc'], size: ['size-desc', 'size-asc'], added: ['added-desc', 'added-asc'], clips: ['clips-desc', 'clips-asc'] };
   const nextSort = (col, cur) => (HEADS[col] ? (cur === HEADS[col][0] ? HEADS[col][1] : HEADS[col][0]) : cur);
   function sort(games, key, counts = {}) {
     const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0);
@@ -73,4 +73,4 @@
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

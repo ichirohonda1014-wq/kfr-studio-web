@@ -74,14 +74,14 @@ html.web .vwrap video { pointer-events: auto; }
 
 /* 一覧の列は iPad でも Mac と同じ（2026-12-22 本多の決定）。入りきらない分は横にスクロールし、右端のボタンはいつも見えるようにする */
 html.web:not(.phone) #libBody, html.web:not(.phone) #tab-playlists:has(.pltable) { overflow-x: auto; }
-html.web:not(.phone) .gtable { min-width: 1250px; }
+html.web:not(.phone) .gtable { min-width: 940px; }
 html.web:not(.phone) .pltable { min-width: 900px; }
 html.web:not(.phone) #clGrid.list { overflow-x: auto; }
 html.web:not(.phone) #clGrid.list > .lhead, html.web:not(.phone) #clGrid.list > .ccard { min-width: 640px; }
 html.web:not(.phone) .gtr .gacts { position: sticky; right: 0; align-self: stretch; align-items: center; background: var(--panel); padding-left: 8px; }
 html.web:not(.phone) .pagebar h2, html.web:not(.phone) .pagebar label { white-space: nowrap; }
 @media (pointer: coarse) {
-  html.web:not(.phone) .gtr { grid-template-columns: 96px minmax(180px, 2fr) 92px minmax(120px, 1.5fr) 64px 76px 86px 64px minmax(150px, 1.5fr) 214px; }
+  html.web:not(.phone) .gtr { grid-template-columns: 96px minmax(180px, 2fr) 92px 92px 64px minmax(120px, 1.5fr) 214px; }
 }
 /* 上のモードの字は折り返さない。せまいとき（iPad の縦）は、進み具合の表示の方を縮める */
 @media (max-width: 1000px) {
@@ -350,4 +350,4 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: 16p
   html.web .bo-ctx .seg button { min-width: 38px; min-height: 34px; }
 }
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */

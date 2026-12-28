@@ -17,6 +17,7 @@
   const SH = node ? require('./share.js') : root.KFRShare;
   const KM = node ? require('./marks.js') : root.KFRMarks;
   const PB = node ? require('./pbcore.js') : root.KFRPlaybook;
+  const PC = node ? require('./playcore.js') : root.KFRPlayCore;
   const PAGE = 'site';                                     // 視聴記録の page と、公開用のファイルの名前
   const KINDS = ['book', 'playlist', 'game'];
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
@@ -71,11 +72,17 @@
    *   key:   book:<冊>:<見出し>:<クリップ>。見出しごとに「見た」を数えるので、同じクリップでも見出しが違えば別の1件（映像のファイルは1つ）。最初の見出しより前は top
    *   out:   出せない映像の数（消えた・「自分だけ」・映像がない）
    */
-  function bookDoc(db, id, itemOf) {
+  function bookDoc(db, id, itemOf, prefix) {
+    const plays = new Map((db.plays || []).map((p) => [p.id, p]));
     const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0, head = TOP;
     const add = (cid) => { const it = itemOf(cid, head); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
     const ref = (m) => {
       if (m.k === 'reel') { const p = PB.parseReelUrl(m.url); return p ? { k: 'reel', title: m.title || 'Instagram リール', url: p.url, embed: p.embed } : null; }
+      if (m.k === 'play') { // プレーボードの図。出す冊に置いた分だけ、図の中身を公開用のファイルに入れる。m は「見た」を数える印
+        const rec = plays.get(m.id); if (!rec) { out++; return null; }
+        const board = PC.toBoard(rec);
+        return { k: 'play', title: rec.title || m.title || 'プレーの図', m: [`${prefix}:${head}:play:${m.id}`], board: { settings: board.settings, data: board.data } };
+      }
       if (m.k === 'clip') { const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null; }
       const pl = pls.get(m.id); if (!pl || isPrivate(pl)) { out++; return null; }
       const got = rowsOf(pl).flatMap((r) => r.items.map((cid) => ({ key: add(cid), n: r.name }))).filter((x) => x.key);
@@ -141,7 +148,7 @@
     const usable = (c) => c && !isPrivate(c) && videoOf(games.get(c.gameId));
     const outs = {};
     for (const { id, obj: bk } of only ? [{ id: itemId('book', only.id), obj: only }] : shown(db, 'book')) {
-      const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; });
+      const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; }, id);
       outs[id] = out;
       if (doc.length) bundles.push({ id, kind: 'book', cat: bk.kind === 'stock' ? 'stock' : 'base', title: bk.name || '', items, doc });
     }
@@ -195,4 +202,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.23.0-web-20261228-234444 */
+/* kfr-build:2.24.0-web-20261229-003206 */
