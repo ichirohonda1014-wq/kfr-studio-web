@@ -5,9 +5,10 @@
  * 元映像をシークして範囲だけ再生する（10GBの映像でもファイルを切り出さずに済む）。
  */
 class Player {
-  constructor(video, { onError, getCuts } = {}) {
+  constructor(video, { onError, getCuts, onCutSkip } = {}) {
     this.v = video;
     this.getCuts = getCuts || null; // 試合映像の「トリミング」した部分 [{ s, e }]（分析タブだけ。再生で飛ばす）
+    this.onCutSkip = onCutSkip || null;
     this.gameId = null;
     this.range = null;       // { start, end }
     this.loop = false;
@@ -67,6 +68,13 @@ class Player {
     wrap.appendChild(box);
     this._vctl = box;
     this._viewSync();
+    wrap.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-vretry]'); if (!b) return;
+      e.stopPropagation(); b.blur();
+      const msg = b.closest('.vmsg'); if (msg) msg.classList.add('hidden');
+      if (this.v.getAttribute('src')) this.reload();
+      else if (this.gameId) this.load(this.gameId, this.time, this.wantPlay);
+    });
   }
   _viewSync() {
     const b = this._vctl; if (!b) return;
@@ -197,6 +205,23 @@ class Player {
     v.removeAttribute('src'); v.load();
     v.addEventListener('loadedmetadata', () => { try { v.currentTime = t; } catch (_) {} if (want) this.play(); }, { once: true });
     v.src = src;
+  }
+  /** 映像上に短いお知らせ（早送り倍率・トリミング飛ばし等）を出す。ms=0 で hideHud まで出し続ける */
+  showHud(html, ms = 1400) {
+    const box = this.v.parentElement; if (!box) return;
+    if (!this._hud || !this._hud.isConnected) {
+      this._hud = document.createElement('div');
+      this._hud.className = 'scrubhud';
+      box.appendChild(this._hud);
+    }
+    this._hud.innerHTML = html;
+    this._hud.classList.add('on');
+    clearTimeout(this._hudT);
+    if (ms > 0) this._hudT = setTimeout(() => this.hideHud(), ms);
+  }
+  hideHud() {
+    clearTimeout(this._hudT);
+    if (this._hud) this._hud.classList.remove('on');
   }
 
   get time() { return this.v.currentTime || 0; }
@@ -438,20 +463,21 @@ function attachScrub(target, opts) {
 
 /** 再生エラー時の案内文 */
 function playErrorHtml(g) {
-  if (!g) return '映像を読み込めません。';
+  if (!g) return '<div><b>映像を読み込めません</b></div>';
   const v = g.video || {};
   const src = gameSource(g);
-  if (!src.url && S.offline) return `<b>オフラインでは、この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}に保存していない試合です。インターネットにつながっているときに、「試合映像」の「編集 ▾」→「${HERE}に保存」をしておくと、オフラインでも使えます。</small>`;
+  const block = (head, body, retry = false) => `<div><b>${head}</b></div><div>${esc(g.title)}</div><small>${body}</small>${retry ? '<button type="button" class="btn sm" data-vretry>再読み込み</button>' : ''}`;
+  if (!src.url && S.offline) return block('オフラインでは、この映像を再生できません', `${HERE}に保存していない試合です。インターネットにつながっているときに、「試合映像」の「編集 ▾」→「${HERE}に保存」をしておくと、オフラインでも使えます。`);
   if (!src.url) {
-    if (v.state === 'copying') return `<b>まだ再生できません</b><br>${esc(g.title)}<br><small>追加した人のPCで、チームのフォルダに準備しています（「試合映像」タブで確認できます）。</small>`;
-    if (v.state === 'ready') return window.KFR_WEB ? `<b>映像がまだ Google ドライブに届いていません</b><br>${esc(g.title)}<br><small>届くと再生できます（1分ごとに確かめます）。</small>` : `<b>まだこのPCに届いていません</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。</small>`;
-    return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}にもチームのフォルダにも映像が見つかりません。</small>`;
+    if (v.state === 'copying') return block('まだ再生できません', '追加した人のPCで、チームのフォルダに準備しています（「試合映像」タブで確認できます）。');
+    if (v.state === 'ready') return window.KFR_WEB ? block('映像がまだ Google ドライブに届いていません', '届くと再生できます（1分ごとに確かめます）。', true) : block('まだこのPCに届いていません', 'Google ドライブ（パソコン版）の同期が終わると再生できます。Google ドライブにログインしているか確認してください。', true);
+    return block('この映像を再生できません', `${HERE}にもチームのフォルダにも映像が見つかりません。`);
   }
-  if (window.KFR_WEB && src.where === 'team' && !KFR_WEB.tokenOk()) return `<b>続けるには確認が必要です</b><br>${esc(g.title)}<br><small>しばらく時間がたったので、映像を読めません。画面の上の「続ける」を押すと、続きから見られます。</small>`;
+  if (window.KFR_WEB && src.where === 'team' && !KFR_WEB.tokenOk()) return block('続けるには確認が必要です', 'しばらく時間がたったので、映像を読めません。画面の上の「続ける」を押すと、続きから見られます。', true);
   // ウェブ版・Mac 版の Google でサインイン（ver2）は Google ドライブから直接読むので、パソコン版・Finder の案内は出さない
-  if (src.where === 'team' && (window.KFR_WEB || (S.team && S.team.cloud))) return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>インターネットにつながっているか確認して、もう一度開いてください。よく使う試合は「編集 ▾」→「${HERE}に保存」にすると、速く再生できます。</small>`;
-  if (src.where === 'team') return `<b>チームのフォルダの映像を読み込めませんでした</b><br>${esc(g.title)}<br><small>Google ドライブ（パソコン版）が動いているか、ネット接続を確認してください。よく使う試合は Finder でファイルを右クリック →「オフラインで使用可能にする」にすると、速く再生できます。</small>`;
-  return `<b>この映像を再生できません</b><br>${esc(g.title)}<br><small>${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「…」から元ファイルを選び直してください。</small>`;
+  if (src.where === 'team' && (window.KFR_WEB || (S.team && S.team.cloud))) return block('チームのフォルダの映像を読み込めませんでした', `インターネットにつながっているか確認して、もう一度お試しください。よく使う試合は「編集 ▾」→「${HERE}に保存」にすると、速く再生できます。`, true);
+  if (src.where === 'team') return block('チームのフォルダの映像を読み込めませんでした', 'Google ドライブ（パソコン版）が動いているか、ネット接続を確認してください。よく使う試合は Finder でファイルを右クリック →「オフラインで使用可能にする」にすると、速く再生できます。', true);
+  return block('この映像を再生できません', `${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「編集 ▾」から元ファイルを選び直してください。`, true);
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

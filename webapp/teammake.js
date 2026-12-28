@@ -61,4 +61,4 @@ const KFRTeamMake = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFRTeamMake;
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

@@ -163,4 +163,32 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
   .lv-rec4 .lv-cov small { display: none; }
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* ===== 段階C: 記録の開始前はコードを控えめに・小さな取消ボタンの間隔・指で押しやすく・iPad 縦向き ===== */
+.lv-rec4.idle .lv-codes .code { opacity: .5; }
+.lv-acts { gap: 8px; }
+.lv-acts .btn.xs { min-height: 28px; padding: 4px 12px; }
+@media (pointer: coarse) {
+  .lv-rec4 .code { min-height: 44px; }
+  .lv-rec4 .codegrid.flat { grid-auto-rows: minmax(44px, auto); }
+  .lv-rec4 .lv-tagrow .lbl, .lv-rec4 .lbl { padding: 8px 12px; }
+  .lv-acts .btn.xs { min-height: 40px; padding: 6px 14px; }
+  .lv-h { width: 14px; }
+}
+@media (max-width: 900px) {
+  .lv-rec4 { height: auto; min-height: 100%; }
+  .lv-rec4 .lv-zones { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto; grid-template-areas: "a" "b" "c" "d"; }
+  .lv-rec4 .lv-zc { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; }
+  .lv-rec4 .lv-zc > :nth-child(2) { grid-row: 1 / span 2; grid-column: 2; min-height: 220px; }
+  .lv-rec4 .lv-zd { min-height: 150px; }
+  .lv-rec4 .lv-codes { min-height: 160px; }
+}
+
+/* 映像に割り当て: 進み具合 */
+.lv-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
+.lv-steps li { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--sub); font-size: 12px; }
+.lv-steps li.now { border-color: var(--accent); color: var(--text); font-weight: 700; }
+.lv-steps li.done { color: var(--okfg); }
+.lv-assign .transport { flex-wrap: wrap; }
+.lv-clash { margin: 0 0 6px; }
+
+/* kfr-build:2.21.0-web-20261228-205941 */

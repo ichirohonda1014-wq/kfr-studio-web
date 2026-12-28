@@ -53,7 +53,7 @@ const KFRPads = (() => {
   }
 
   // ---------------------------------------------------------------- 描く
-  const boxStyle = (it, n) => `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;--c:${esc(it.color || n.color)};--fs:${it.fs || (it.t === 'text' ? 11 : 12)}px;${it.fg ? `color:${esc(it.fg)};` : ''}`;
+  const boxStyle = (it, n) => `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;--c:${esc(it.color || n.color)};--fs:${it.fs || (it.t === 'text' ? 11 : 12)}px;${it.fg ? `color:${esc(it.fg)};` : it.fill ? `color:${textOn(it.color || n.color) || '#fff'};` : ''}`;
   const face = (n, tail = '') => `<span class="pn">${esc(n.name)}</span>${n.key || tail ? `<span class="pm">${n.key ? `<kbd>${esc(n.key.toUpperCase())}</kbd>` : ''}${tail}</span>` : ''}`;
   /** st: { rec: 記録中の ref の Set, on: 付いているラベルの Set, counts, can: ラベルを付けられるか } */
   function gridHTML(g, p, st) {
@@ -94,7 +94,7 @@ const KFRPads = (() => {
   function barHTML(g) {
     const cur = current(g);
     const canOut = !window.KFR_PHONE && (!window.KFR_WEB || matchMedia('(pointer: fine)').matches); // iPad では別ウィンドウが別のタブになり、映像が止まるので出さない
-    const out = !canOut ? '' : OUT.win ? '<button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>'
+    const out = !canOut ? '' : OUT.win ? '<button class="btn xs sec" data-padfront title="別ウィンドウをいちばん手前に出す">前面に出す</button><button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>'
       : '<button class="btn xs sec" data-padout title="コードとラベルのボタンだけを別のウィンドウに出す（別のディスプレイにも置けます）">⧉ 別ウィンドウ</button>';
     return `<select class="sel sm" data-padpick title="ボタンの配置（どれを使うかは、${HERE}に覚えます）">
         <option value="">標準の並び</option>${listFor(g).map((p) => `<option value="${esc(p.id)}"${cur && cur.id === p.id ? ' selected' : ''}>${esc(p.name || '（名前なし）')}</option>`).join('')}
@@ -129,6 +129,7 @@ const KFRPads = (() => {
     OUT.obs.observe(document.documentElement, { attributes: true });
     d.body.className = 'padwin';
     const box = d.createElement('div'); box.className = 'padwin-in'; d.body.appendChild(box);
+    const head = OUT.head = d.createElement('div'); head.className = 'padwin-head'; box.appendChild(head);
     const cover = d.createElement('div'); cover.className = 'padwin-off'; cover.textContent = '「分析」で試合を開くと使えます'; d.body.appendChild(cover);
     OUT.marks = cards.map((c) => { const m = document.createComment('pad'); c.replaceWith(m); box.appendChild(c); return [m, c]; });
     OUT.win = w; OUT.onDock = onDock;
@@ -163,7 +164,7 @@ const KFRPads = (() => {
   /** ボタンの欄を元の画面に戻す（ウィンドウを閉じたときも） */
   function dock() {
     const w = OUT.win; if (!w) return;
-    OUT.win = null;
+    OUT.win = null; OUT.head = null;
     try { if (w.innerWidth > 100) write(GEO, { w: w.innerWidth, h: w.innerHeight, x: w.screenX, y: w.screenY }); } catch (_) {}
     if (OUT.obs) OUT.obs.disconnect();
     for (const [m, c] of OUT.marks) m.replaceWith(c);
@@ -221,6 +222,14 @@ const KFRPads = (() => {
           return `<div class="pb ${it.t === 'code' ? 'pcode' : it.t}${it.fill ? ' fill' : ''}${E.sel.has(it.id) ? ' sel' : ''}${bad.has(it.id) ? ' bad' : ''}" data-it="${esc(it.id)}" style="${boxStyle(it, n)}">${face(n, it.stop ? '<b title="押すと、記録中のほかのボタンが終わります">⏹</b>' : '')}<i class="rz"></i></div>`;
         }).join('');
       }
+      /** 動かしている間: 全部は作り直さず、選んだボタンの位置と大きさ、重なりの印だけを直す */
+      function moveEls(base) {
+        const els = new Map($$('[data-it]', G).map((x) => [x.dataset.it, x]));
+        for (const { i } of base) { const x = els.get(i.id); if (x) Object.assign(x.style, { left: i.x + 'px', top: i.y + 'px', width: i.w + 'px', height: i.h + 'px' }); }
+        const bad = K.overlaps(E.items);
+        for (const [id, x] of els) x.classList.toggle('bad', bad.has(id));
+        $$('.pe-line', G).forEach((x) => x.remove());
+      }
       function drawLeft() {
         const m = missing(g, E.items);
         const b = (t, r) => { const n = info(g, { t, ref: r }); return `<button class="btn xs sec" data-add="${t}" data-ref="${esc(r)}"><i class="dot" style="background:${esc(n.color)}"></i> ${esc(n.name)}</button>`; };
@@ -253,6 +262,7 @@ const KFRPads = (() => {
             ${stop === 'some' && one ? `<div class="pe-stops">${others.map((r) => `<label class="ck sm"><input type="checkbox" data-stop="${esc(r)}" ${c0.stop.includes(r) ? 'checked' : ''}> ${esc(info(g, { t: 'code', ref: r }).name)}</label>`).join('')}
               <button class="btn xs sec" data-pa="mutual" title="選んだボタンを押したときも、このボタンの記録が終わるようにします">おたがいに終わらせる</button></div>` : ''}
             <p class="muted small">終わらせた記録は、そこまでのクリップになります。</p>` : ''}
+          ${one ? '' : `<div class="fld"><span>そろえる</span><span class="pe-row pe-arr"><button class="btn xs sec" data-pa="ar-left">左端</button><button class="btn xs sec" data-pa="ar-top">上端</button><button class="btn xs sec" data-pa="ar-hgap" ${xs.length > 2 ? '' : 'disabled'}>横の間隔</button><button class="btn xs sec" data-pa="ar-vgap" ${xs.length > 2 ? '' : 'disabled'}>縦の間隔</button><button class="btn xs sec" data-pa="ar-size" title="最初に選んだボタンの大きさにします">大きさ</button></span></div>`}
           <button class="btn sm sec" data-pa="out">配置から外す</button>`;
       }
       const draw = () => { drawGrid(); drawLeft(); drawRight(); };
@@ -291,6 +301,7 @@ const KFRPads = (() => {
         if (a === 'undo') return travel(E.hist, E.fut);
         if (a === 'redo') return travel(E.fut, E.hist);
         if (a === 'auto') { snap(); E.items = std(); E.sel.clear(); return draw(); }
+        if (a.startsWith('ar-')) { snap(); E.items = K.arrange(E.items, [...E.sel], a.slice(3)); return draw(); }
         if (a === 'nocolor') return setAll((i) => { delete i.color; });
         if (a === 'nofg') return setAll((i) => { delete i.fg; });
         if (a === 'out') { if (!E.sel.size) return; snap(); E.items = E.items.filter((i) => !E.sel.has(i.id)); E.sel.clear(); return draw(); }
@@ -391,7 +402,7 @@ const KFRPads = (() => {
             const my = clamp(dy, -Math.min(...base.map((b) => b.y)), Math.min(...base.map((b) => K.MAX_H - b.y - b.h)));
             for (const b of base) { b.i.x = b.x + mx; b.i.y = b.y + my; }
           }
-          drawGrid();
+          moveEls(base);
           // そろった端に線を出す
           for (const [v, k] of [[gx, 'gx'], [gy, 'gy']]) if (v !== null) { const l = document.createElement('div'); l.className = 'pe-line ' + k; l.style[k === 'gx' ? 'left' : 'top'] = v + 'px'; G.appendChild(l); }
         };
@@ -426,7 +437,15 @@ const KFRPads = (() => {
     });
   }
 
-  return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, isOut: () => !!OUT.win };
+  /** 別ウィンドウの上の帯（試合の名前と、記録中の本数） */
+  function status(name, recording) {
+    if (!OUT.head) return;
+    const html = `<b>${esc(name)}</b>${recording ? `<span class="rec">● 記録中 ${recording}本</span>` : ''}`;
+    if (OUT.head.innerHTML !== html) OUT.head.innerHTML = html;
+  }
+  const front = () => { if (OUT.win) OUT.win.focus(); };
+
+  return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

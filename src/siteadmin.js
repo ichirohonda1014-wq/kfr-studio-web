@@ -11,7 +11,8 @@
  */
 function createSiteAdmin(h) {
   const SH = window.KFRShare; const ST = window.KFRSite;
-  const W = { run: null, tab: 'items', todo: false, hidden: null };
+  const W = { run: null, tab: 'items', todo: false, col: '', hidden: null };
+  window.addEventListener('beforeunload', (e) => { if (W.starting || W.run) { e.preventDefault(); e.returnValue = ''; } });
   const KIND = { book: 'プレーブック', playlist: 'プレイリスト', game: '試合映像' };
   const nameIn = (kind, x) => (kind === 'game' ? x.title : x.name) || '（名前なし）';
   const UPDATE = '選手サイトを更新';
@@ -65,7 +66,7 @@ function createSiteAdmin(h) {
     const k = ST.itemId(kind, id); const on = !isOn(k);
     if (on && kind === 'book' && !await confirmBox('この冊を選手に見せますか？', `「コーチだけ」を付けた行のほかは、全部の行が選手サイトに出ます。選手サイトのリンクを知っている人は、だれでも読めます。\n先に「選手の見え方」で確かめてください。`, '見せる', '')) return;
     if (!(on ? await setShown([k]) : await setShown([], [k]))) return;
-    toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${UPDATE}」を押すと、選手の画面に反映されます`, '', 8000);
+    toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${UPDATE}」を押すと、選手の画面に反映されます`, '', 8000, ['選手サイトへ', () => { h.open(); setTab('share'); }]);
   }
   /** 冊の説明: 出る行・出ない行・（未定）の数 */
   function bookSub(b) {
@@ -220,27 +221,36 @@ function createSiteAdmin(h) {
       <div class="sp-head">
         <div><h2>${esc(nameOf())}</h2><div class="small ${st.k ? 'sp-warn' : 'muted'}">${esc(st.t)}</div></div>
         <div class="hspacer"></div>
-        <button class="btn${st.changed || !s.fileId ? '' : ' sec'} sm" data-site="update"${W.starting ? ' disabled' : ''}>${UPDATE}</button>
+        <button class="btn${st.changed || !s.fileId ? '' : ' sec'} sm" data-site="update"${W.starting || W.run ? ' disabled' : ''}>${W.starting ? '更新中…' : W.run ? '準備中…' : UPDATE}</button>
         <button class="btn sec sm" data-site="menu">…</button>
       </div>
       <p class="muted small" style="margin-top:0">選手全員に送るリンクは1つだけです。選手はサインインなしで開き、名前を選んで、ここで見せると決めたものだけを見られます。</p>
       ${!h.cfg().apiKey ? '<div class="sp-note">公開するには、管理者が「⚙ 選手への共有の設定」で Google の鍵を入れる必要があります。見せるものは先に決めておけます。</div>' : ''}
       ${url ? `<div class="sp-link"><span class="small muted">選手サイトのリンク（中身を更新しても、リンクは変わりません）</span>
-        <div class="sp-linkrow"><input class="inp" readonly value="${esc(url)}"><button class="btn sec sm" data-site="copy">コピー</button><button class="btn sm" data-site="line">LINEで送る</button></div></div>` : ''}
+        <div class="sp-linkrow"><input class="inp" readonly value="${esc(url)}"><button class="btn sec sm" data-site="copy">コピー</button><button class="btn sec sm" data-site="openurl" title="実際の選手画面を新しいタブで開いて確かめます">選手画面を開く ↗</button><button class="btn sm" data-site="line">LINEで送る</button></div></div>` : ''}
       <div class="sp-bar"><div class="seg">${[['items', '見せるもの'], ['views', '視聴状況']].map(([k, l]) => `<button data-site-tab="${k}" class="${W.tab === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${W.tab === 'views' ? viewsHtml() : ST.KINDS.map(listHtml).join('')}`;
+  }
+  function itemWaiting(x) {
+    if (!W.run || !W.run.left.length) return 0;
+    const left = new Set(W.run.left);
+    const b = ((W.run.payload && W.run.payload.bundles) || []).find((y) => y.id === x.id);
+    if (!b) return 0;
+    return (b.items || []).filter((it) => left.has(it.src)).length;
   }
   function listHtml(kind) {
     const list = ST.shown(S.db, kind); const outs = kind === 'book' && list.length ? build().outs : {};
     const sub = (x) => {
+      const wait = itemWaiting(x);
+      const wBdg = wait ? `<span class="bdg warn">映像を準備中（あと${wait}本）</span>` : '';
       if (kind === 'book') {
         const { i, text } = bookSub(x.obj); const p = ST.privates(S.db, [], [x.obj]); const mine = p.playlists.length + p.clips.length;
-        return [esc(text), i.rows ? '' : '<span class="sp-warn">選手に出る行がないので、出ません</span>', mine ? `<span class="sp-warn">「自分だけ」の${esc(privText(p))}は、更新のときに公開するか聞きます</span>` : outs[x.id] ? `<span class="sp-warn">見られない映像 ${outs[x.id]}本は出ません</span>` : ''];
+        return [wBdg, esc(text), i.rows ? '' : '<span class="sp-warn">選手に出る行がないので、出ません</span>', mine ? `<span class="sp-warn">「自分だけ」の${esc(privText(p))}は、更新のときに公開するか聞きます</span>` : outs[x.id] ? `<span class="sp-warn">見られない映像 ${outs[x.id]}本は出ません</span>` : ''];
       }
-      if (kind === 'game') return [x.obj.date || '', fmtTime(x.obj.duration || 0), x.obj.shareLite && x.obj.shareLite.state === 'ready' ? '' : `<span class="sp-warn">${gameRel(x.obj) ? '軽い版をまだ作っていません（更新のときに作ります。できるまで選手には出ません）' : '映像がまだありません'}</span>`];
+      if (kind === 'game') return [wBdg, x.obj.date || '', fmtTime(x.obj.duration || 0), !wait && !(x.obj.shareLite && x.obj.shareLite.state === 'ready') ? `<span class="sp-warn">${gameRel(x.obj) ? '軽い版をまだ作っていません（更新のときに作ります。できるまで選手には出ません）' : '映像がまだありません'}</span>` : ''];
       if (isPrivate(x.obj)) return ['<span class="sp-warn">🔒「自分だけ」なので、選手には出ません</span>'];
       const cs = (x.obj.items || []).map((id) => get('clips', id)).filter(Boolean); const mine = cs.filter(isPrivate).length; const hid = hiddenIn(x.obj);
-      return [`${cs.length}本`, SH.fmtLen(cs.reduce((a, c) => a + c.end - c.start, 0)), mine ? `<span class="sp-warn">「自分だけ」${mine}本は、更新のときに公開するか聞きます</span>` : '', hid ? `<span class="sp-warn">ほかの人の「自分だけ」${hid}本は出ません</span>` : ''];
+      return [wBdg, `${cs.length}本`, SH.fmtLen(cs.reduce((a, c) => a + c.end - c.start, 0)), mine ? `<span class="sp-warn">「自分だけ」${mine}本は、更新のときに公開するか聞きます</span>` : '', hid ? `<span class="sp-warn">ほかの人の「自分だけ」${hid}本は出ません</span>` : ''];
     };
     return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ 見せるものを選ぶ</button></div>
       ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc(nameIn(kind, x.obj))}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
@@ -249,6 +259,9 @@ function createSiteAdmin(h) {
 
   // ------------------------------------------------------------ 視聴状況（プレーブック・プレイリスト × 名前）
   const tableNow = () => { const v = h.views(); return ST.table((v && v.recs) || [], build().payload, site().roster); };
+  const colIndexOf = (t) => (W.col ? t.cols.findIndex((c) => c.id === W.col) : -1);
+  const doneInView = (n, ci) => (ci >= 0 ? n.cells[ci].done : n.done);
+  const fmtClock = (ms) => { if (!ms) return ''; const d = new Date(ms); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
   function viewsHtml() {
     const names = SH.cleanRoster(site().roster); const v = h.views();
     if (!h.trackCfg()) return `<div class="sp-note">${isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください。' : '管理者が「⚙ 選手への共有の設定」で、視聴の記録を設定する必要があります。'}</div>`;
@@ -256,23 +269,37 @@ function createSiteAdmin(h) {
     if (!v) return '<div class="empty sm">読み込み中です…</div>';
     const t = tableNow();
     if (!t.cols.length) return '<div class="empty sm">見せるプレーブック・プレイリストがまだありません。</div>';
-    const rows = t.names.filter((n) => !W.todo || !n.done);
+    const ci = colIndexOf(t);
+    if (ci < 0) W.col = '';
+    const shownCols = ci >= 0 ? [{ c: t.cols[ci], i: ci }] : t.cols.map((c, i) => ({ c, i }));
+    const rows = t.names.filter((n) => !W.todo || !doneInView(n, ci));
     const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
+    const anyLeft = v.recs && t.names.some((n) => !doneInView(n, ci));
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
-      <div class="sp-bar site-vbar"><label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
-        ${v.recs && t.names.some((n) => !n.done) ? '<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー</button>' : ''}
-        <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button></div>
-      ${!v.recs ? '' : rows.length ? `<div class="site-tblw"><table class="site-tbl"><thead><tr><th>名前</th>${t.cols.map((c) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${t.cols.indexOf(c)}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[t.cols.indexOf(c)].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
-        <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${n.cells.map((c, i) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(c)}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-    : '<div class="empty sm">全員が全部見ました。</div>'}
+      ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ「選手サイトを更新」していない変更があります（未公開の変更は更新するまで選手の画面に出ません）。</p>' : ''}
+      <div class="sp-bar site-vbar">
+        <select class="sel sm" data-site-col aria-label="対象で絞り込む">
+          <option value="">すべて（${t.cols.length}件）</option>
+          ${t.cols.map((c) => `<option value="${esc(c.id)}"${c.id === W.col ? ' selected' : ''}>${esc(c.title || '（名前なし）')}</option>`).join('')}
+        </select>
+        <label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
+        ${anyLeft ? '<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー</button>' : ''}
+        <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button>
+        ${v.at ? `<span class="muted small">取得 ${esc(fmtClock(v.at))}</span>` : ''}
+      </div>
+      ${!v.recs ? '' : rows.length ? `<div class="site-tblw site-tblw-main"><table class="site-tbl"><thead><tr><th>名前</th>${shownCols.map(({ c, i }) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${i}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[i].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
+        <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${shownCols.map(({ i }) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(n.cells[i])}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty sm">全員が見ました。</div>'}
       <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
   }
-  /** まだ見ていない人（未開封・途中。どれか1つでも残っている人）の名前を、1行に1人ずつコピーする */
+  /** まだ見ていない人（選んだ対象で未開封・途中の人）の名前を、1行に1人ずつコピーする */
   async function copyTodo() {
     const v = h.views(); if (!v || !v.recs) return; // 記録が読めていないときは、全員が「まだ」に見えるので出さない
-    const names = tableNow().names.filter((n) => !n.done).map((n) => n.name);
-    if (!names.length) return toast('全員が全部見ました');
-    try { await navigator.clipboard.writeText(names.join('\n')); toast(`まだ見ていない人（途中の人も含む）${names.length}人の名前をコピーしました`); } catch (_) { toast('コピーできませんでした。もう一度押してください', 'err'); }
+    const t = tableNow(); const ci = colIndexOf(t);
+    const names = t.names.filter((n) => !doneInView(n, ci)).map((n) => n.name);
+    if (!names.length) return toast('全員が見ました');
+    const label = ci >= 0 ? `「${t.cols[ci].title || '（名前なし）'}」を` : '';
+    try { await navigator.clipboard.writeText(names.join('\n')); toast(`${label}まだ見ていない人（途中の人も含む）${names.length}人の名前をコピーしました`); } catch (_) { toast('コピーできませんでした。もう一度押してください', 'err'); }
   }
   const secName = (s) => s.title || (s.i < 0 ? '（はじめの部分）' : '（名前のない見出し）');
   /** マスを押したとき: その人がまだ見ていないもの（プレーブックは見出し、プレイリストはクリップ） */
@@ -346,14 +373,19 @@ function createSiteAdmin(h) {
     else if (d.site === 'update') update();
     else if (d.site === 'menu') menu(c);
     else if (d.site === 'copy') h.copy(link());
+    else if (d.site === 'openurl') { const u = link(); if (u) api.openExternal(u); }
     else if (d.site === 'line') api.openExternal(h.lineUrl(text()));
     else if (d.site === 'roster') editRoster();
     else if (d.site === 'copytodo') copyTodo();
     else if (d.site === 'reload') h.loadViews(true);
     return true;
   }
+  function change(t) {
+    if (t && 'siteCol' in t.dataset) { W.col = t.value; h.render(); return true; }
+    return false;
+  }
   const wantsViews = () => W.tab === 'views' && !!h.trackCfg() && SH.cleanRoster(site().roster).length > 0;
-  return { navHtml, html, click, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
+  return { navHtml, html, click, change, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

@@ -577,6 +577,10 @@ S.views.library = (() => {
     if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && (KFR_WEB.resumable(g.id) || {}).made) items.push({ label: '続きから送る', value: 'resume' });
     else if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
     else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) items.push({ label: '同じファイルを選んで、続きから送る…', value: 'reselect' });
+    else if (broken(g) && !window.KFR_PHONE && canRemove(g)) {
+      if (!window.KFR_WEB && L.fileOk && !L.savedFrom) items.push({ label: '元の映像で送り直す（コピーをやり直す）', value: 'retry' });
+      else items.push({ label: '元の映像を選び直して送り直す…', value: 'reupload' });
+    }
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
     if (a === 'edit') return editGame(g);
@@ -607,6 +611,16 @@ S.views.library = (() => {
         const nv = await api.relinkGame(g.id, g.title, g.duration, g.originalSize); if (!nv) return;
         const { info } = nv; setLocal(g.id, nv);
         put('games', { id: g.id, video: { state: 'copying', transcoded: !info.asIs || !nv.playable, startedAt: Date.now(), ...upDev() } });
+        startCopy(g.id, nv.file, info, nv.playable, isSingle(g) ? 'single' : undefined);
+      } catch (e) { toast(e.message, 'err', 7000); }
+      return;
+    }
+    if (a === 'reupload') { // 途中で切れた映像を、元の映像を選び直して送り直す（同じ試合のままクリップを保つ）
+      if (offlineStop('映像を置くことは')) return;
+      try {
+        const nv = await api.relinkGame(g.id, g.title, g.duration, g.originalSize); if (!nv) return;
+        const info = nv.info || infoOf(g); setLocal(g.id, nv);
+        put('games', { id: g.id, video: { state: 'copying', transcoded: !info.asIs || (window.KFR_WEB && !nv.playable), startedAt: Date.now(), ...upDev() } });
         startCopy(g.id, nv.file, info, nv.playable, isSingle(g) ? 'single' : undefined);
       } catch (e) { toast(e.message, 'err', 7000); }
       return;
@@ -684,4 +698,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

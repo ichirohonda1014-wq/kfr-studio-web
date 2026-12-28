@@ -144,11 +144,10 @@
           <span class="pb-lgrp"><button class="btn sm sec" data-pb="list:ul" title="箇条書き（見出しにも本文にも付けられます）">• 箇条書き</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ul" aria-label="箇条書きの記号を選ぶ" title="箇条書きの記号を選ぶ">▾</button></span>
           <span class="pb-lgrp"><button class="btn sm sec" data-pb="list:ol" title="番号付きリスト（見出しにも本文にも付けられます）">1. 番号付き</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ol" aria-label="番号の形式を選ぶ" title="番号の形式を選ぶ">▾</button></span>
           <button class="btn sm sec" data-pb="up" title="${esc(comboLabel('Shift+Tab'))}">← 上げる</button><button class="btn sm sec" data-pb="down" title="Tab">下げる →</button>
-          <button class="btn sm sec" data-pb="back" aria-label="上へ動かす" title="上へ動かす">↑</button><button class="btn sm sec" data-pb="fwd" aria-label="下へ動かす" title="下へ動かす">↓</button>
           <button class="btn sm sec" data-pb="video" title="クリップ・プレイリストを入れる（文字を選んで押すと、その文字に付きます）">＋ 映像</button>
           <button class="btn sm sec" data-pb="coach" title="選手サイトに出さない行にする（見出しに付けると、中身も全部出ません）">コーチだけ</button>
           <button class="btn sm sec" data-pb="pick"></button>
-          <button class="btn sm danger" data-pb="del">消す</button>
+          <button class="btn sm sec" data-pb="more" title="行を上下に動かす・消す">その他 ▾</button>
           <span class="muted small" id="pbSel"></span>
         </div>
         <div class="pb-body"><nav class="pb-toc" id="pbToc" aria-label="見出しの一覧"></nav><div class="vsplit" id="pbSplit" title="ドラッグで幅を変える・ダブルクリックで元に戻す"></div><div class="pb-doc" id="pbDoc"></div></div>
@@ -451,7 +450,7 @@
       if (ta.value !== V.base) return e.stopPropagation(); // まだ保存していない文字は、入力欄の中の取り消し
       done(); return undo(c === 'Meta+z');
     }
-    if (c === 'Enter' || c === 'Shift+Enter') { done(); return newLine(); }
+    if (c === 'Enter' || c === 'Shift+Enter') { done(); return newLine(c === 'Shift+Enter'); }
     if (c === 'Escape') { done(); return close(); }
     if (c === 'Backspace' && !s && !t) { done(); return joinBack(); }
     if (s !== t || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -482,14 +481,15 @@
    *   - 空の本文で字下げ・リストが付いていれば、1段戻す／リストを外す（Word・Google ドキュメントと同じ）
    *   - 行の途中ならそこで分け、行の頭なら上に空の行を足す
    */
-  function newLine() {
+  /** toBody: 見出しの行で ⇧Return。次を本文にする */
+  function newLine(toBody = false) {
     const ta = V.ta, from = ta.selectionStart, to = ta.selectionEnd;
     if (from !== to) { ta.setRangeText('', from, to, 'start'); V.links = liveLinks(); V.linkText = ta.value; paint(V.now, ta.value); }
     flush();
     const list = blocks(), i = list.findIndex((b) => b.id === V.now), b = list[i];
     if (!b) return;
     const text = ta.value, head = PB.isHead(b), lk = PB.listOf(b), ls = PB.listStyleOf(b);
-    if (!text) {
+    if (!text && !toBody) {
       if (head) {
         const lv = PB.lvOf(b);
         save([lv < PB.MAX_LV ? { id: b.id, lv: lv + 1 } : { id: b.id, t: 'p', indent: 0, list: false, listStyle: '' }]);
@@ -507,10 +507,11 @@
         return renderMarks();
       }
     }
-    const top = !from && !!text, id = rid();
+    const top = !from && !!text && !(toBody && head), id = rid();
     const { orders: [order], patches } = PB.place(list, top ? i : i + 1, 1);
-    const listProps = lk ? { list: lk, ...(ls ? { listStyle: ls } : {}) } : {};
-    const row = { id, bookId: V.book, order, text: '', ...(head ? { t: 'h', lv: PB.lvOf(b) } : { t: 'p', indent: PB.indentOf(b) }), ...listProps };
+    const body = toBody && head;
+    const listProps = lk && !body ? { list: lk, ...(ls ? { listStyle: ls } : {}) } : {};
+    const row = { id, bookId: V.book, order, text: '', ...(body ? { t: 'p', indent: 0 } : head ? { t: 'h', lv: PB.lvOf(b) } : { t: 'p', indent: PB.indentOf(b) }), ...listProps };
     if (!top && from < text.length) {
       const [mine, next] = PB.splitLinks(PB.linksOf(b), text, from);
       Object.assign(row, { text: text.slice(from) }, next.length ? { links: next } : {});
@@ -566,6 +567,12 @@
     apply(PB.setList(blocks(), ids, kind, v));
     if (had) had.focus({ preventScroll: true });
     renderMarks();
+  }
+  async function moreMenu(anchor) {
+    const had = V.ta;
+    const v = await popMenu(anchor, [{ value: 'back', label: '↑ 上へ動かす' }, { value: 'fwd', label: '↓ 下へ動かす' }, { sep: true }, { value: 'del', label: '行を消す' }]);
+    if (had) had.focus({ preventScroll: true });
+    if (v) act(v);
   }
   function act(a) {
     if (a === 'video') return addVideo();
@@ -638,6 +645,9 @@
       <p class="muted small">三角ボタンや見出しを押して開いたり畳んだりできます。選手の画面では ▶ や下線の文字を押すと映像が流れます（ここでは流れません）。</p>`, [['ok', '閉じる', '']], {
       width: 460, onOpen: (ov) => {
         const box = $('.pbv', ov), shut = new Set();
+        const wide = document.createElement('button'); wide.type = 'button'; wide.className = 'btn sec xs'; wide.textContent = '広く表示';
+        box.before(wide);
+        wide.addEventListener('click', () => { const on = ov.classList.toggle('pbv-wide'); wide.textContent = on ? 'スマホの幅にする' : '広く表示'; });
         const draw = () => {
           let hide = 0;
           rows.forEach((r, i) => {
@@ -740,6 +750,7 @@
       if (a === 'new') return newBook();
       if (a === 'edit') return bookMenu(b);
       if (a === 'preview') return preview();
+      if (a === 'more') return moreMenu(b);
       if (a === 'start') return startAtEnd();
       if (a === 'und') return goUndecided();
       if (a === 'f-prev' || a === 'f-next') return goFind(a === 'f-next' ? 1 : -1);
@@ -764,7 +775,7 @@
     if (e.shiftKey || V.picking) return selectTo(id);
     const s = getSelection(); if (s && !s.isCollapsed && doc.contains(s.anchorNode)) return; // なぞって文字を写すとき
     const b2 = block(id), ln = e.target.closest('.pb-link');
-    if (PB.isMedia(b2)) { edit(id); return openVideo(id, PB.mediaOf(b2)); }
+    if (PB.isMedia(b2)) { edit(id); return e.target.closest('.pb-play') ? openVideo(id, PB.mediaOf(b2)) : renderMarks(); }
     const l = ln && PB.linksOf(b2).find((x) => x.u === ln.dataset.u);
     if (l && !(V.vid && V.vid.m.u === l.u)) return openVideo(id, l); // もう開いている文字をもう一度押すと、書ける
     edit(id, offsetAt(id, e.clientX, e.clientY));
@@ -1193,4 +1204,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

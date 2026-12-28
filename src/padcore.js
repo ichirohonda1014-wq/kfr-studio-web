@@ -110,6 +110,32 @@
     return best;
   }
 
+  /**
+   * 選んだボタンをそろえる（渡した配列は変えず、変えたあとの全部を返す）。
+   * how: 'left'・'top' 端をそろえる／'hgap'・'vgap' 横・縦の間を等しく（両端は動かさない。3個から）／'size' 1つ目の大きさにする
+   */
+  function arrange(items, ids, how) {
+    const out = items.map((i) => ({ ...i }));
+    const set = new Set(ids);
+    const xs = out.filter((i) => set.has(i.id));
+    if (xs.length < 2) return out;
+    if (how === 'left' || how === 'top') {
+      const k = how === 'left' ? 'x' : 'y', v = Math.min(...xs.map((i) => i[k]));
+      for (const i of xs) i[k] = v;
+    } else if (how === 'size') {
+      const first = out.find((i) => i.id === [...set][0]) || xs[0];
+      for (const i of xs) { i.w = first.w; i.h = first.h; i.x = Math.min(i.x, MAX_W - i.w); i.y = Math.min(i.y, MAX_H - i.h); }
+    } else if ((how === 'hgap' || how === 'vgap') && xs.length > 2) {
+      const [k, len] = how === 'hgap' ? ['x', 'w'] : ['y', 'h'];
+      xs.sort((a, b) => a[k] - b[k]);
+      const end = Math.max(...xs.map((i) => i[k] + i[len]));
+      const gap = (end - xs[0][k] - xs.reduce((n, i) => n + i[len], 0)) / (xs.length - 1);
+      let at = xs[0][k];
+      for (const i of xs) { i[k] = int(at, 0, (k === 'x' ? MAX_W : MAX_H) - i[len], 0); at += i[len] + gap; }
+    }
+    return out;
+  }
+
   /** はじめの配置: 標準の並びと同じ順（コード → ラベルのグループごとに見出し）。newId: 番号を作る関数 */
   function autoLayout({ codes = [], groups = [] }, newId) {
     const items = [];
@@ -136,8 +162,8 @@
     return active.filter((r) => r !== ref && (it.stop === 'all' || it.stop.includes(r)));
   }
 
-  const KFRPadCore = { MAX_W, MAX_H, MIN_W, MIN_H, SIZE, FS, clean, mergeItems, withoutMine, sizeOf, overlaps, freeSpot, snap, autoLayout, stopsFor };
+  const KFRPadCore = { MAX_W, MAX_H, MIN_W, MIN_H, SIZE, FS, clean, mergeItems, withoutMine, sizeOf, overlaps, freeSpot, snap, arrange, autoLayout, stopsFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = KFRPadCore; else root.KFRPadCore = KFRPadCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

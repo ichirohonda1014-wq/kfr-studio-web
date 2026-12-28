@@ -32,6 +32,11 @@ html.web [data-acct="finder"] { display: none !important; }
   html.web .ops button, html.web .ib { width: 34px; height: 32px; }
   html.web .x { width: 30px; height: 30px; }
   html.web .gear { width: 38px; height: 38px; }
+  html.web .btn.xs { min-height: 36px; }
+  html.web .vctl-b { width: 44px; height: 44px; }
+  html.web .seg.sm button { min-height: 32px; padding: 4px 12px; }
+  html.web .rng > button:not(.link) { min-width: 42px; min-height: 34px; font-size: 12px; }
+  html.web .rng .link { padding: 6px 8px; }
   html.web .tl-split { height: 14px; margin: -6px 0; }
 }
 
@@ -56,7 +61,7 @@ html.web .vwrap video { pointer-events: auto; }
 }
 
 /* 合言葉の期限切れの知らせ・保存の状態 */
-.webbar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(58px + env(safe-area-inset-top)); z-index: 120; display: flex; align-items: center; gap: 12px; background: var(--popbg); border: 1px solid var(--gold); border-radius: 12px; padding: 8px 10px 8px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.4); font-weight: 700; }
+.webbar { position: fixed; left: 50%; transform: translateX(-50%); top: calc(58px + env(safe-area-inset-top)); z-index: 95; max-width: calc(100vw - 20px); flex-wrap: wrap; justify-content: center; display: flex; align-items: center; gap: 12px; background: var(--popbg); border: 1px solid var(--gold); border-radius: 12px; padding: 8px 10px 8px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.4); font-weight: 700; }
 .websave { white-space: nowrap; margin-right: 6px; }
 
 /* iPad の横向き（〜1366px）: 両側の欄を細くする */
@@ -314,7 +319,8 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web:not(.phone) .prow { grid-template-columns: 40px minmax(90px, 150px) 46px minmax(0, 1fr) 44px 84px; }
   html.web:not(.phone) .prow .c-x button { min-width: 40px; min-height: 40px; font-size: 16px; }
   html.web:not(.phone) .prow .aa { width: 40px; height: 34px; }
-  html.web:not(.phone) .blk { height: 34px; min-width: 30px; }
+  html.web:not(.phone) .blk { height: 34px; min-width: 56px; overflow: hidden; }
+  html.web:not(.phone) .blk .bn { display: block; padding: 0 4px; font-size: 11px; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
   html.web:not(.phone) .plpick { flex-wrap: wrap; }
   html.web:not(.phone) .plpick > span { flex: 1 1 100%; }
 }
@@ -333,4 +339,4 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: 16p
   html.web:not(.phone) .prow.head > .c-clips { grid-area: 1 / 2; min-height: 0; }
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

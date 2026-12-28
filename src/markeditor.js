@@ -12,7 +12,7 @@ async function openMarkEditor(cid) {
   document.dispatchEvent(new CustomEvent('kfr:solo', { detail: null })); // 後ろの映像は止める
   const st = {
     marks: (Array.isArray(c0.marks) ? c0.marks : []).map((m) => ({ ...m, shapes: (m.shapes || []).map((s) => ({ ...s })) })),
-    sel: null, tool: 'arrow', color: M.COLORS[0], draw: null, P: null, onKey: null, dirty: false,
+    sel: null, tool: 'arrow', color: M.COLORS[0], draw: null, P: null, onKey: null, onUp: null, ro: null, dirty: false,
     past: [], future: [], // この画面の中の ⌘Z・⌘⇧Z（印と描画）
   };
   const snapshot = () => JSON.stringify(st.marks);
@@ -34,6 +34,7 @@ async function openMarkEditor(cid) {
         <button type="button" class="x" data-mk="del" title="この印を消す">×</button>
       </div>
       <textarea class="inp" rows="2" maxlength="${M.MAX_TEXT}" data-mtext placeholder="コメント（なくてもよい）">${esc(m.text || '')}</textarea>
+      ${m.id === st.sel ? '<div class="mke-nudge">止める時刻 <button type="button" class="btn sec xs" data-mk="earlier">−0.1秒</button><button type="button" class="btn sec xs" data-mk="later">＋0.1秒</button></div>' : ''}
     </div>`).join('');
   };
   const toolsHtml = () => `
@@ -47,14 +48,14 @@ async function openMarkEditor(cid) {
     <p class="muted small" style="margin-top:0">止めたい場面で映像を止めて「＋ ここに印を置く」。コメントを書いたり、映像の上に矢印・丸・スポットライトを描けます。選手が見るとき（「⏸ 止める」がオン）は、その場面で止まって、押すまで止まったままになります。</p>
     <div class="mke">
       <div class="mke-l">
-        <div class="vwrap mke-video"><video preload="auto"></video><svg class="mke-svg" aria-hidden="true"></svg><div class="vmsg hidden"></div></div>
+        <div class="vwrap mke-video"><video preload="auto"></video><svg class="mke-svg" aria-hidden="true"></svg><div class="mke-preview"></div><div class="vmsg hidden"></div></div>
         <div class="tr-ctl">
           <button type="button" class="btn sec sm" data-mk="b1" title="1秒戻る（←）">«1秒</button>
           <button type="button" class="btn sec sm" data-mk="bf" title="1コマ戻る（,）">‹</button>
           <button type="button" class="btn sm" data-mk="play" title="再生・停止（Space）">▶ / ❚❚</button>
           <button type="button" class="btn sec sm" data-mk="ff" title="1コマ進む（.）">›</button>
           <button type="button" class="btn sec sm" data-mk="f1" title="1秒進む（→）">1秒»</button>
-          <input type="range" class="tr-bar mke-bar" min="0" max="1000" step="1" value="0" aria-label="再生位置">
+          <span class="mke-barwrap"><input type="range" class="tr-bar mke-bar" min="0" max="1000" step="1" value="0" aria-label="再生位置"><span class="mke-marks" aria-hidden="true"></span></span>
           <span class="mono tr-time mke-time">0:00</span>
         </div>
         <div class="mke-tools">${toolsHtml()}</div>
@@ -66,6 +67,7 @@ async function openMarkEditor(cid) {
     </div>`,
   [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], {
     width: 1080,
+    beforeClose: async (act) => act === 'ok' || !st.dirty || confirmBox('変更を保存せずに閉じますか？', '編集した止める印・コメント・描画は保存されません。', '保存せずに閉じる'),
     onOpen: (ov) => {
       const v = ov.querySelector('video'), svg = ov.querySelector('.mke-svg'), bar = ov.querySelector('.mke-bar'), time = ov.querySelector('.mke-time');
       const list = ov.querySelector('.mke-list'), tools = ov.querySelector('.mke-tools');
@@ -81,6 +83,8 @@ async function openMarkEditor(cid) {
         const shapes = m ? [...m.shapes, ...(st.draw ? [st.draw] : [])] : [];
         svg.innerHTML = M.shapesSvg(shapes.filter((s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 0.002), W(), H(), 'ed');
         svg.classList.toggle('on', !!m);
+        ov.querySelector('.mke-preview').textContent = m ? m.text || '' : '';
+        ov.querySelector('.mke-marks').innerHTML = st.marks.map((x) => `<i style="left:${clamp((x.t - S0) / Math.max(0.1, E0 - S0), 0, 1) * 100}%"></i>`).join('');
       };
       const redraw = () => { list.innerHTML = listHtml(); tools.innerHTML = toolsHtml(); drawSvg(); };
       const tick = () => {
@@ -96,7 +100,9 @@ async function openMarkEditor(cid) {
       v.addEventListener('play', leaveSel);
       v.addEventListener('loadedmetadata', () => { tick(); drawSvg(); });
       bar.addEventListener('pointerdown', () => { st.dragBar = true; });
-      addEventListener('pointerup', () => { st.dragBar = false; });
+      const onUp = () => { st.dragBar = false; };
+      addEventListener('pointerup', onUp);
+      st.onUp = onUp;
       bar.addEventListener('input', () => { P.pause(); v.currentTime = S0 + (bar.value / 1000) * (E0 - S0); });
       setTimeout(() => bar.blur(), 60);
       P.playRange(c0.gameId, S0, E0, { loop: false, autoplay: false });
@@ -130,6 +136,12 @@ async function openMarkEditor(cid) {
           return;
         }
         if (a === 'go' && m) return select(m.id);
+        if ((a === 'earlier' || a === 'later') && m) {
+          const t = Math.round((m.t + (a === 'earlier' ? -0.1 : 0.1)) * 1000) / 1000;
+          if (!inRange(t)) return toast('クリップの始まり・終わりのすぐ近くには置けません');
+          if (st.marks.some((x) => x !== m && Math.abs(x.t - t) < 0.05)) return toast('そこにはもう印があります');
+          remember(); m.t = t; st.dirty = true; redraw(); P.pause(); return P.seek(t);
+        }
         if (a === 'del' && m) { remember(); st.marks = st.marks.filter((x) => x !== m); if (st.sel === m.id) st.sel = null; st.dirty = true; return redraw(); }
         if (a === 'undo') { const s = selMark(); if (!s) return toast('先に印を選んでください'); if (!s.shapes.length) return; remember(); s.shapes.pop(); st.dirty = true; return redraw(); }
         if (a === 'clear') { const s = selMark(); if (!s) return toast('先に印を選んでください'); if (!s.shapes.length) return; remember(); s.shapes = []; st.dirty = true; return redraw(); }
@@ -141,10 +153,10 @@ async function openMarkEditor(cid) {
       });
       list.addEventListener('input', (e) => {
         const ta = e.target.closest('[data-mtext]'); if (!ta) return;
-        const m = st.marks.find((x) => x.id === ta.closest('[data-mid]').dataset.mid); if (m) { m.text = ta.value; st.dirty = true; }
+        const m = st.marks.find((x) => x.id === ta.closest('[data-mid]').dataset.mid); if (m) { m.text = ta.value; st.dirty = true; if (m.id === st.sel) ov.querySelector('.mke-preview').textContent = m.text; }
       });
       list.addEventListener('focusin', (e) => { // コメントを書き始めたら、その印を選ぶ
-        const row = e.target.closest('[data-mid]'); if (row && e.target.matches('[data-mtext]') && row.dataset.mid !== st.sel) { st.sel = row.dataset.mid; const m = selMark(); P.pause(); P.seek(m.t).then(drawSvg); list.querySelectorAll('.mke-row').forEach((x) => x.classList.toggle('on', x === row)); tools.innerHTML = toolsHtml(); }
+        const row = e.target.closest('[data-mid]'); if (row && e.target.matches('[data-mtext]') && row.dataset.mid !== st.sel) { st.sel = row.dataset.mid; const m = selMark(); P.pause(); P.seek(m.t).then(drawSvg); list.querySelectorAll('.mke-row').forEach((x) => x.classList.toggle('on', x === row)); tools.innerHTML = toolsHtml(); drawSvg(); }
       });
       // 描く: 映像の上をドラッグ。座標は映像に対する割合（黒い帯の分を引く）
       const pos = (e) => {
@@ -154,7 +166,7 @@ async function openMarkEditor(cid) {
       };
       svg.addEventListener('pointerdown', (e) => {
         if (!selMark()) return;
-        e.preventDefault(); svg.setPointerCapture(e.pointerId);
+        e.preventDefault(); e.stopPropagation(); svg.setPointerCapture(e.pointerId);
         const p = pos(e); st.draw = { k: st.tool, c: st.color, x1: p.x, y1: p.y, x2: p.x, y2: p.y }; drawSvg();
       });
       svg.addEventListener('pointermove', (e) => { if (!st.draw) return; const p = pos(e); st.draw.x2 = p.x; st.draw.y2 = p.y; drawSvg(); });
@@ -165,7 +177,8 @@ async function openMarkEditor(cid) {
         redraw();
       };
       svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
-      new ResizeObserver(drawSvg).observe(svg);
+      st.ro = new ResizeObserver(drawSvg);
+      st.ro.observe(svg);
       // Space は再生・停止、← → は1秒、, . は1コマ（文字を書いているときは文字の入力）
       const onKey = (e) => {
         if (!ov.isConnected) { document.removeEventListener('keydown', onKey, true); P.unload(); return; }
@@ -182,6 +195,8 @@ async function openMarkEditor(cid) {
     },
   });
   if (st.onKey) document.removeEventListener('keydown', st.onKey, true);
+  if (st.onUp) removeEventListener('pointerup', st.onUp);
+  if (st.ro) st.ro.disconnect();
   if (st.P) st.P.unload();
   if (r.act !== 'ok') return;
   const marks = M.cleanMarks(st.marks);
@@ -190,4 +205,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

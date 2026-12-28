@@ -14,7 +14,7 @@
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: '', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false };
+  const Z = { page: KFRSite.PAGE, retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -206,7 +206,7 @@ S.views.share = (() => {
           <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 新規</button></div>
           ${list.map((p) => `<button class="plrow${page && p.id === page.id ? ' on' : ''}" data-page="${esc(p.id)}"><b>${esc(p.name || '（名前なし）')}</b>
             <small>${SH.pageShares(S.db, p.id).length}件のまとめ${p.fileId ? '' : ' ・ 未公開'}</small></button>`).join('')}
-          <p class="muted small sp-help">選手ページ＝選手に送るリンク1つ分です（例: 全員・ガード・1年生）。選手はサインインなしで、送ったものだけを見られます。</p>
+          <p class="muted small sp-help">普段は上の「選手サイト」を使います。特定のグループや個別まとめだけ送りたいときは「選手ページ」を作ります（サインイン不要）。</p>
           ${isAdmin() ? '<button class="btn sec sm" id="spCfg" style="width:100%">⚙ 選手への共有の設定</button>' : ''}
         </aside>
         <div class="sp-main">${onSite ? SITE.html() : page ? pageHtml(page) : emptyHtml()}</div>
@@ -511,13 +511,19 @@ S.views.share = (() => {
   }
 
   // ------------------------------------------------------------ 管理者: 共有の設定
-  async function configBox() {
+  async function configBox(draft) {
     const c = cfg();
+    const init = {
+      apiKey: draft ? draft.apiKey : (c.apiKey || ''),
+      viewerUrl: draft ? draft.viewerUrl : (c.viewerUrl || SH.DEFAULT_VIEWER),
+      trackForm: draft ? draft.trackForm : (c.track && c.track.prefill || ''),
+      trackSheet: draft ? draft.trackSheet : (c.track && c.track.sheet ? 'https://docs.google.com/spreadsheets/d/' + c.track.sheet + '/edit' : ''),
+    };
     const r = await modal('選手への共有の設定（管理者）', `
-      <label class="fld"><span>Google の鍵（API キー）</span><input type="text" name="apiKey" value="${esc(c.apiKey || '')}" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
-      <label class="fld"><span>選手ページの場所（ふつうは変えません）</span><input type="text" name="viewerUrl" value="${esc(c.viewerUrl || SH.DEFAULT_VIEWER)}" spellcheck="false"></label>
-      <label class="fld"><span>視聴の記録: フォームの「事前入力したリンク」</span><input type="text" name="trackForm" value="${esc(c.track && c.track.prefill || '')}" placeholder="https://docs.google.com/forms/d/e/…/viewform?usp=pp_url&entry.…" spellcheck="false"></label>
-      <label class="fld"><span>視聴の記録: 回答のスプレッドシートの URL</span><input type="text" name="trackSheet" value="${esc(c.track && c.track.sheet ? 'https://docs.google.com/spreadsheets/d/' + c.track.sheet + '/edit' : '')}" placeholder="https://docs.google.com/spreadsheets/d/…" spellcheck="false"></label>
+      <label class="fld"><span>Google の鍵（API キー）</span><input type="text" name="apiKey" value="${esc(init.apiKey || '')}" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>選手ページの場所（ふつうは変えません）</span><input type="text" name="viewerUrl" value="${esc(init.viewerUrl || '')}" spellcheck="false"></label>
+      <label class="fld"><span>視聴の記録: フォームの「事前入力したリンク」</span><input type="text" name="trackForm" value="${esc(init.trackForm || '')}" placeholder="https://docs.google.com/forms/d/e/…/viewform?usp=pp_url&entry.…" spellcheck="false"></label>
+      <label class="fld"><span>視聴の記録: 回答のスプレッドシートの URL</span><input type="text" name="trackSheet" value="${esc(init.trackSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…" spellcheck="false"></label>
       <div class="sp-steps small">
         <b>はじめに一度だけ（管理者）</b>
         <ol>
@@ -540,8 +546,8 @@ S.views.share = (() => {
     let track = null;
     if (pre || sheetIn) {
       const fp = SH.parseFormPrefill(pre); const sheet = SH.sheetIdOf(sheetIn);
-      if (!fp) { toast('フォームの「事前入力したリンク」が読めません。6つの質問すべてに、その質問の名前（name・page・bundle・ev・clip・dev）を入れて作ったリンクを貼ってください', 'err', 12000); return configBox(); }
-      if (!sheet) { toast('スプレッドシートの URL が読めません', 'err', 8000); return configBox(); }
+      if (!fp) { toast('フォームの「事前入力したリンク」が読めません。6つの質問すべてに、その質問の名前（name・page・bundle・ev・clip・dev）を入れて作ったリンクを貼ってください', 'err', 12000); return configBox(r.vals); }
+      if (!sheet) { toast('スプレッドシートの URL が読めません', 'err', 8000); return configBox(r.vals); }
       track = { ...fp, sheet, prefill: pre };
     }
     put('shareConfig', { id: 'main', apiKey: String(r.vals.apiKey || '').trim(), viewerUrl: String(r.vals.viewerUrl || '').trim() || SH.DEFAULT_VIEWER, track });
@@ -551,6 +557,7 @@ S.views.share = (() => {
   }
 
   // ------------------------------------------------------------ 操作の受け取り
+  el.addEventListener('change', (e) => { SITE.change && SITE.change(e.target); });
   el.addEventListener('click', async (e) => {
     const t = e.target;
     if (SITE.click(t)) return;
@@ -628,4 +635,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

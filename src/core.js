@@ -621,6 +621,7 @@ function startShuttle(P, speed, dir, key, keepRange = false) {
   SHUTTLE.on = st;
   // 押したらすぐ速さを変えて再生（戻すときはコマを戻し続ける）。離したら止めて、速さだけ元に戻す（次の再生はいつもの速さ）
   if (!keepRange && P.clearRange) P.clearRange();
+  if (P.showHud) P.showHud(`<b>${dir > 0 ? '▶▶' : '◀◀'}</b> ${speed}x`, 0);
   if (dir > 0) { P.v.playbackRate = clamp(speed, 0.0625, 16); P.play(); }
   else {
     P.pause();
@@ -634,6 +635,7 @@ function stopShuttle(key) {
   SHUTTLE.on = null;
   cancelAnimationFrame(st.raf);
   const P = st.P;
+  if (P.hideHud) P.hideHud();
   P.pause();
   P.v.playbackRate = st.rate;
 }
@@ -709,6 +711,7 @@ function applyTheme() {
   const pref = themePref();
   const dark = pref === 'system' ? darkMQ.matches : pref === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const bar = document.querySelector('meta[name="theme-color"]'); if (bar) bar.content = dark ? '#0A0E19' : cssVar('--bg') || '#F4F6FA';
   S.themeRev = (S.themeRev || 0) + 1;
 }
 async function setTheme(theme) {
@@ -751,7 +754,7 @@ function toast(msg, kind = '', ms = 3200, action = null) {
 }
 
 /** モーダル。content は HTML。ボタンは data-act を持つ要素。resolve(act, root) */
-function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], ['ok', 'OK', '']], { width = 460, onOpen } = {}) {
+function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], ['ok', 'OK', '']], { width = 460, onOpen, beforeClose } = {}) {
   return new Promise((resolve) => {
     const ov = document.createElement('div');
     ov.className = 'ov';
@@ -760,7 +763,15 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
       <div class="dlg-h"><h3>${esc(title)}</h3></div>
       <div class="dlg-b">${content}</div>
       <div class="dlg-f">${buttons.map(([a, l, k]) => `<button class="btn ${k || ''}" data-act="${a}">${esc(l)}</button>`).join('')}</div></div>`;
-    const done = (act) => {
+    let closing = false;
+    const done = async (act) => {
+      if (closing) return;
+      closing = true;
+      if (beforeClose) {
+        try {
+          if (!(await beforeClose(act, ov))) { closing = false; return; }
+        } catch (_) { closing = false; return; }
+      }
       ov.remove(); document.removeEventListener('keydown', onKey, true); resolve({ act, root: ov });
       if (back && back.isConnected && back !== document.body && back.focus && !$('.ov')) try { back.focus({ preventScroll: true }); } catch (_) {}
     };
@@ -1168,7 +1179,10 @@ function setHealth(h) {
   if (!first && was === S.offline && joined) changed('offline'); // 待っていたこと（途中の送り直しなど）を始める
   if (first || was === S.offline) return;
   if (!S.offline) OVERLAP.online(Date.now());
-  if (!S.offline) toast('インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
+  if (!S.offline) {
+    const needAuth = !!(window.KFR_WEB && KFR_WEB.tokenOk && !KFR_WEB.tokenOk());
+    toast(needAuth ? 'インターネットにつながりました。画面の上の「続ける」を押すと、オフラインの間の変更をチームに送れます' : 'インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
+  }
   changed('offline');
 }
 /** オフラインのためにできない操作なら、知らせて true（映像の追加・削除・選手に送る など） */
@@ -1246,6 +1260,7 @@ function renderSaveState() {
   el.title = s ? `${s.t}: ${s.help}` : '';
 }
 function saveFailed() { SAVE.failed = true; renderSaveState(); }
+document.addEventListener('click', (e) => { const el = e.target.closest('#saveState'); if (el && el.title) toast(el.title, '', 8000); });
 /** Mac 版: at の後に渡した変更が、書き終わるまで「保存中…」にする（ウェブ版は 'saving' の知らせで変わる） */
 function saveBegan(at) {
   if (window.KFR_WEB) return;
@@ -1386,4 +1401,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

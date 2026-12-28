@@ -11,7 +11,7 @@ const COLOR_THEMES = [
   ['court', 'コート', '緑', '#1B7A48'],
   ['ocean', 'オーシャン', '青緑', '#0D7683'],
   ['violet', 'バイオレット', '紫', '#6438C0'],
-  ['sunset', 'サンセット', 'オレンジ', '#C85A14'],
+  ['sunset', 'サンセット', 'オレンジ', '#A94A0C'],
   ['sakura', 'さくら', 'ピンク', '#BD3474'],
   ['rainbow', 'カラフル', 'モードごとに色が変わる', ''],
 ];
@@ -135,9 +135,9 @@ S.views.settings = (() => {
   const ST_MENU = [
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
     ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
-    ['ui', 'UI', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
-    ['data', 'データ系', window.KFR_WEB ? 'この端末に保存した映像・空き' : 'このPCの保存場所'],
-    ['keys', 'キーバインド', 'キーボードの操作と速さ'],
+    ['ui', '見た目・操作', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
+    ['data', 'データと保存', window.KFR_WEB ? 'この端末に保存した映像・空き' : 'このPCの保存場所'],
+    ['keys', 'キーボード操作', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
   const menuItems = () => ST_MENU;
@@ -166,12 +166,14 @@ S.views.settings = (() => {
     if (LS.set !== lsid) clearPick(); // ラベルセットを切り替えたら選択は外す（コピーしたものは残す）
     for (const id of [...LS.ids]) if (!get(LS.kind === 'group' ? 'labelGroups' : 'labels', id)) LS.ids.delete(id);
     const groups = setGroups(lsid);
-    const loose = lsid === DEFAULT_LSET ? S.db.labels.filter((l) => !get('labelGroups', l.groupId)) : [];
+    const loose = S.db.labels.filter((l) => !get('labelGroups', l.groupId));
     const acfg = get('fr_config', 'analysis') || {};
     const coach = isCoach();
     const roleName = { admin: '管理者', coach: 'コーチ', player: '選手' }[S.role] || S.role;
     const used = (id) => S.db.games.filter((g) => gameList(g) === id && gameMode(g) !== 'study').length;
     const cur = stMenu();
+    const prevSt = $('.st', el);
+    const keepTop = prevSt && prevSt.dataset.show === cur ? prevSt.scrollTop : 0;
     el.innerHTML = `
       <div class="stwrap">
       <nav class="stmenu" aria-label="設定のメニュー">
@@ -297,7 +299,7 @@ S.views.settings = (() => {
         ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
         <section class="panel wide" data-sg="keys">
-          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">デフォルトに戻す</button></div>
+          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">初期設定に戻す</button></div>
           <div class="kgrid">
             <div>
               <h4>映像プレイヤー</h4>
@@ -307,7 +309,7 @@ S.views.settings = (() => {
                 <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
                 ${keymap().map((k) => 'key' in k ? `<tr><td><button class="kcap" data-krec="${k.id}:key" aria-label="${esc(k.name)}のキー">${esc(comboLabel(k.key))}</button>${keyClash(k)}</td>
                   <td colspan="2"><b>${esc(k.name)}</b><small class="muted">映像の右下のボタンと同じ</small></td></tr>` : `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
-                  <td><b>${esc(k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。離すと止まる` : '1回押すごとに1回とぶ（押し続けても1回）'}</small></td>
+                  <td><b>${esc(/\d/.test(k.name) ? k.label : k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。離すと止まる` : '1回押すごとに1回とぶ（押し続けても1回）'}</small></td>
                   <td class="kv"><label class="kval">${k.speed ? `<input type="number" class="inp num" data-kval="${k.id}:speed" min="0.1" max="16" step="0.1" value="${k.speed}"> 倍` : `<input type="number" class="inp num" data-kval="${k.id}:sec" min="0.1" max="600" step="0.1" value="${k.sec}"> 秒`}</label></td></tr>`).join('')}
               </table>
               <p class="muted small">「倍速」の操作は、押している間だけその速さで進み（戻り）、離すとその場で止まります（再生中に押したときも。続きは Space で再生）。キーが「（なし）」の操作は、欄を押してキーを割り当てると使えます。入力欄に文字を入れているときは、文字入力が優先されます。</p>
@@ -331,7 +333,7 @@ S.views.settings = (() => {
                 <tr><td><span class="kfix">P</span></td><td>選択中のクリップを最初から再生</td></tr>
                 <tr><td>コードのキー</td><td>コードボタンを押すのと同じ（キーはコードリストの表で決める）</td></tr>
                 <tr><td>ラベルのキー</td><td>選択中（記録中）のクリップにラベルを付ける・外す（キーはラベルの欄で決める）</td></tr>
-                <tr><td colspan="2" class="muted small">キーが重なったときは「映像の操作 → コード → ラベル」の順に優先します。J/K/L・I/O・P にコードやラベルを割り当てると、そちらが優先されます。重なっているキーには「!」が付きます。</td></tr>
+                <tr><td colspan="2" class="muted small">キーが重なったときは「映像の操作 → コード → ラベル」の順に優先します。J/K/L・P にコードやラベルを割り当てると、そちらが優先されます。重なっているキーには「!」が付きます。</td></tr>
               </table>
             </div>
           </div>
@@ -339,6 +341,7 @@ S.views.settings = (() => {
       </div>
       </div>`;
     $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
+    if (keepTop) { const ns = $('.st', el); if (ns) ns.scrollTop = keepTop; }
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     if (window.KFR_WEB) drawWebData();
     else api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
@@ -388,8 +391,12 @@ S.views.settings = (() => {
       saveKeymap(id, side, c);
       done();
     };
-    const done = () => { document.removeEventListener('keydown', onKey, true); render(); };
+    // キーボードがない端末でもやめられるように、どこかを押したら取り消す
+    const onTap = () => done();
+    const done = () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onTap, true); render(); };
     document.addEventListener('keydown', onKey, true);
+    setTimeout(() => { if (btn.isConnected) document.addEventListener('pointerdown', onTap, true); }, 0);
+    btn.textContent = 'キーを押す…（やめるには画面を押す）';
   }
 
   // ---------------------------------------------------------------- チーム
@@ -780,7 +787,7 @@ S.views.settings = (() => {
     const kr = t.closest('[data-krec]'); if (kr) return recordKey(kr);
     const lsb = t.closest('[data-lset]'); if (lsb) { ST.lset = lsb.dataset.lset; return render(); }
     const lsa = t.closest('[data-lsact]'); if (lsa) return labelSetAction(lsa.dataset.lsact);
-    if (t.closest('[data-kact="reset"]')) { setSetting({ keymap: {} }); toast('キー操作を初期設定に戻しました'); return render(); }
+    if (t.closest('[data-kact="reset"]')) { confirmBox('キー操作を初期設定に戻しますか？', '自分で変えたキーと、速さ・秒数がすべて初期設定に戻ります。', '初期設定に戻す').then((ok) => { if (ok) { setSetting({ keymap: {} }); toast('キー操作を初期設定に戻しました'); render(); } }); return; }
     // テーマのボタン（<html> にも data-theme があるので、別の名前の属性で見分ける）
     const th = t.closest('[data-theme-set]'); if (th) { const v = th.dataset.themeSet; setTheme(v).then(() => { $$('#stTheme button').forEach((x) => x.classList.toggle('on', x.dataset.themeSet === v)); toast('テーマを変更しました'); }); return; }
     const ac2 = t.closest('[data-accent-set]'); if (ac2) { const v = ac2.dataset.accentSet; setAccent(v); $$('#stAccent .accopt').forEach((x) => x.classList.toggle('on', x.dataset.accentSet === v)); ac2.blur(); toast('カラーテーマを変更しました'); return; }
@@ -802,4 +809,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

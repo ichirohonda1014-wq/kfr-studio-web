@@ -197,7 +197,7 @@ S.views.playlists = (() => {
     const strip = (rows) => `<div class="plstrip">${rows.slice(0, 8).map((r) => `<i style="${r.color ? `background:${esc(r.color)}` : ''}" title="${esc(r.name || '')}"></i>`).join('')}</div>`;
     let body;
     if (!S.db.playlists.length) {
-      body = '<div class="empty big"><h3>プレイリストがありません</h3><p>ミーティングで見せたいクリップを行に分けて並べ、通しで再生したり1本の動画に書き出したりできます。<br>「＋ 新しいプレイリスト」か、クリップタブの「プレイリストへ」で作れます。</p></div>';
+      body = '<div class="empty big"><h3>プレイリストがありません</h3><p>ミーティングで見せたいクリップを行に分けて並べ、通しで再生したり1本の動画に書き出したりできます。<br>「＋ 新しいプレイリスト」か、クリップタブの「プレイリストへ」で作れます。</p><button class="btn" id="plNew2">＋ 新しいプレイリスト</button></div>';
     } else if (!pls.length) {
       body = '<div class="empty"><h3>この条件のプレイリストはありません</h3><p>検索の言葉か、作成者の絞り込みを変えてください。</p><button class="btn sm sec" id="plClear">検索と絞り込みを消す</button></div>';
     } else if (viewMode('playlist') === 'list') {
@@ -334,7 +334,7 @@ S.views.playlists = (() => {
         const cls = ['blk', L.sel && L.sel.cid === id ? 'sel' : '', L.now && L.now.cid === id ? 'cur' : ''].join(' ');
         const tip = `${clipTitle(c)}  ${fmtDur(c.end - c.start)}${c.note ? '\n📝 ' + c.note.slice(0, 80) : ''}`;
         if (window.KFR_PHONE) return `<div class="${cls}" data-cid="${c.id}"><i class="dot" style="background:${esc(col)}"></i><span><b>${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtDur(c.end - c.start)}</em></div>`; // スマホ: 色の帯ではなく、題名の一覧
-        return `<div class="${cls}" draggable="true" data-cid="${c.id}" title="${esc(tip)}" style="width:${blockW(c)}px;background:${esc(col)}">${c.note ? '<i class="nt"></i>' : ''}</div>`;
+        return `<div class="${cls}" draggable="true" data-cid="${c.id}" title="${esc(tip)}" style="width:${blockW(c)}px;background:${esc(col)}">${c.note ? '<i class="nt"></i>' : ''}<span class="bn">${esc(clipTitle(c))}</span></div>`;
       }).join('');
       const n = r.items.filter((id) => get('clips', id)).length;
       return `<div class="prow" data-row="${esc(r.id)}">
@@ -345,7 +345,8 @@ S.views.playlists = (() => {
         <div class="c-count">${n}件</div>
         <div class="c-x"><button class="ghost" data-a="rowmenu" title="行の名前・色・並べ替え" aria-label="行のメニュー">⋯</button><button class="ghost" data-a="delrow" title="行を削除（クリップは消えません）">✕</button></div>
       </div>`;
-    }).join('') + '<button class="btn sec sm addrow" data-a="addrow">＋ 行を追加</button>';
+    }).join('') + '<button class="btn sec sm addrow" data-a="addrow">＋ 行を追加</button>'
+      + (!shown ? '<div class="empty sm"><p>まだクリップが入っていません。「クリップ」タブでクリップを選び、「プレイリストへ」を押すとここに追加できます。</p><button class="btn sm sec" data-goto="clips">クリップタブを開く</button></div>' : '');
     $('#plAaAll').classList.toggle('on', rows.length > 0 && rows.every((r) => r.showTitle));
     showInfo();
   }
@@ -568,7 +569,8 @@ S.views.playlists = (() => {
       </div>
       <label class="ck"><input type="checkbox" name="telop" ${nTitle || nCap ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> テロップを入れる（Aa を付けた行の「#番号 行名」${nTitle}行・キャプション ${nCap}本）</label>
       <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（テロップを入れるクリップは除く）</label>
-      <p class="muted small">${window.KFR_WEB && direct ? '元の試合映像から直接書き出します。終わるまでこの画面を開いたままにしてください。' : window.KFR_WEB ? '<b>このブラウザでは、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>`,
+      <p class="muted small">${window.KFR_WEB && direct ? '元の試合映像から直接書き出します。終わるまでこの画面を開いたままにしてください。' : window.KFR_WEB ? '<b>このブラウザでは、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>
+      <p class="muted small">※ 止める印・コメント・描画は書き出した動画には含まれません。</p>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB && !KFR_WEB.canPick() ? '書き出す' : '書き出し先を選ぶ…', '']]);
     if (r.act !== 'ok') return;
     if (!q.length) return toast('書き出すクリップがありません');
@@ -592,7 +594,7 @@ S.views.playlists = (() => {
 
   async function onClick(e) {
     const t = e.target;
-    if (t.closest('#plNew')) {
+    if (t.closest('#plNew, #plNew2')) {
       const name = await promptBox('新しいプレイリスト', '名前', `プレイリスト ${S.db.playlists.length + 1}`);
       if (name) { const [p] = put('playlists', { name, items: [], rows: [{ id: rid(), name: '1', color: '', items: [], showTitle: false }], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() }); openPl(p.id); }
       return;
@@ -690,4 +692,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

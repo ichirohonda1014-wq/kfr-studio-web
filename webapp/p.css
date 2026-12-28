@@ -24,10 +24,14 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* 再生 */
 .p-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #0A0E19; }
 .p-top .back { font-size: 15px; padding: 8px 10px; border-radius: 8px; background: #1D2639; white-space: nowrap; }
+.p-top .back.on { background: #E5322D; color: #fff; }
 .p-top .ttl { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-top .cnt { color: #A9B2C7; font-size: 13px; white-space: nowrap; text-align: right; }
-.p-stage { position: relative; background: #000; }
+.p-stage { position: relative; min-height: 180px; background: #000; }
 .p-stage video { display: block; width: 100%; max-height: 62vh; background: #000; }
+.p-stage.has-err video { display: none; }
+.p-stage.has-err .p-vc, .p-stage.has-err .p-stop { display: none; }
+.p-stage.has-err .p-cover { position: relative; min-height: 220px; padding: 20px 12px; }
 .p-cover { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
 .p-cover button { width: 84px; height: 84px; border-radius: 50%; background: rgba(229, 50, 45, .92); font-size: 34px; color: #fff; }
 .p-cover .p-wait { color: #fff; font-size: 14px; background: rgba(0, 0, 0, .6); padding: 8px 14px; border-radius: 8px; }
@@ -100,7 +104,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 
 /* プレーブック（文書） */
 .p-stick { position: -webkit-sticky; position: sticky; top: 0; z-index: 5; }
-.p-toc { background: #121A2B; border-bottom: 1px solid #222A3D; padding: 6px 12px 10px; }
+.p-toc { background: #121A2B; border-bottom: 1px solid #222A3D; padding: 6px 12px 10px; max-height: calc(100vh - 110px); overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); }
 .p-toc button { display: flex; align-items: baseline; width: 100%; text-align: left; padding: 7px 4px; font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid #1D2639; }
 .p-toc .t1 { font-weight: 700; }
 .p-toc .t2 { padding-left: 16px; color: #C9D0DE; }
@@ -182,4 +186,25 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-cont span { flex: 1; min-width: 0; }
 .p-cont button { flex: none; margin-left: 8px; padding: 6px 12px; border-radius: 99px; background: #2B3A5C; font-size: 12px; }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* 名前の検索と確認・一覧の絞り込み・LINE の案内 */
+.p-who-q { display: block; width: 100%; height: 40px; margin: 0 0 12px; padding: 0 12px; border: 1px solid #222A3D; border-radius: 10px; background: #161D2E; color: #EEF1F7; font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.p-who-ok { margin: 0 0 14px; padding: 14px; border: 1px solid #E5322D; border-radius: 12px; background: #161D2E; text-align: center; font-size: 16px; }
+.p-who-ok div { margin-top: 8px; }
+.p-upd button { margin-left: 6px; padding: 5px 10px; border-radius: 99px; background: #1D2639; font-size: 12px; }
+.p-filter { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.p-filter button { padding: 8px 12px; border-radius: 99px; background: #161D2E; border: 1px solid #222A3D; font-size: 13px; }
+.p-filter button.on { background: #E5322D; border-color: #E5322D; color: #fff; font-weight: 700; }
+.p-line { margin: 10px 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #F5B84A; font-size: 13px; line-height: 1.6; }
+.p-line .p-btn { padding: 8px 12px; margin: 6px 6px 0 0; font-size: 13px; }
+.p-foot { padding: 0 14px 24px; }
+.p-ctl button { padding: 0 2px; white-space: nowrap; }
+.p-ctl.one #pPrev, .p-ctl.one #pNext { display: none; }
+
+/* 画面の切り欠きをよける・横向きでは映像を画面いっぱいに */
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.p-list, .p-items { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+@media (orientation: landscape) and (max-height: 500px) {
+  .p-stage video { max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); }
+}
+
+/* kfr-build:2.21.0-web-20261228-205941 */

@@ -802,7 +802,7 @@
     localStorage.removeItem('kfr.saved');
     await (await navigator.storage.getDirectory()).removeEntry('kfr-saved', { recursive: true }).catch(() => {});
   }
-  /** この端末の使い具合（設定の「データ系」） */
+  /** この端末の使い具合（設定の「データと保存」） */
   async function webStorage() {
     const est = await navigator.storage.estimate().catch(() => ({}));
     let seen = 0; try { seen = (await (await caches.open('kfr-vid-1')).keys()).length * 2 * 1024 * 1024; } catch (_) {}
@@ -1381,4 +1381,4 @@
   };
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

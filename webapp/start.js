@@ -24,7 +24,7 @@ function loadCss() {
   const st = document.createElement('style');
   st.id = 'kfrLoadCss';
   st.textContent = '.kload{display:flex;flex-direction:column;gap:10px}.kload-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}'
-    + '.kload-pct{font-variant-numeric:tabular-nums;font-weight:800;font-size:20px;color:var(--gold)}.kload-bar{height:8px;border-radius:6px;background:var(--line);overflow:hidden}'
+    + '.kload-pct{font-variant-numeric:tabular-nums;font-weight:800;font-size:20px;color:var(--goldt)}.kload-bar{height:8px;border-radius:6px;background:var(--line);overflow:hidden}'
     + '.kload-bar i{display:block;height:100%;width:0;background:var(--gold);border-radius:6px;transition:width .3s}';
   document.head.appendChild(st);
 }
@@ -104,15 +104,16 @@ function renderSignIn(msg, email) {
 function begin(el, next) {
   if (SETUP.busy) return;
   const f = el.querySelector('#wEmail'), typed = f.value.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) { authMsg('Google アカウントのメールアドレスを入れてください'); f.focus(); return; }
+  const pickInGoogle = !typed && next === renderCreate;
+  if (!pickInGoogle && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) { authMsg('Google アカウントのメールアドレスを入れてください'); f.focus(); return; }
   SETUP.busy = true;
   const b = el.querySelector('#wSignIn'); b.disabled = true; b.textContent = 'サインイン中…';
   authMsg('');
-  KFR_WEB.signIn(false, typed).then(async (ok) => {
+  KFR_WEB.signIn(pickInGoogle, typed).then(async (ok) => {
     if (!ok) throw new Error(KFR_WEB.authError() || 'サインインできませんでした。もう一度押してください');
     const who = await KFR_WEB.whoAmI();
     const me = { email: who.email, name: who.name || who.email.split('@')[0], guessed: true }; // 前に使っていた名前があれば、そちら（records.js）
-    if (who.email !== typed) return renderOtherAccount(me, typed, next);
+    if (typed && who.email !== typed) return renderOtherAccount(me, typed, next);
     await next(me);
   }).catch((e) => renderSignIn(e.message || String(e), typed)).finally(() => { SETUP.busy = false; });
 }
@@ -405,4 +406,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

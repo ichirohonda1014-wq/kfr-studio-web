@@ -82,9 +82,15 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
     playlists: () => [['プレイリストの中', [
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ（再生しているとき）'], ['Delete', '選んだクリップをプレイリストから外す'], undo, ['Esc', '一覧に戻る'],
     ]], video('映像')],
+    live: () => [['ライブコーディング（記録の画面）', [
+      ['コード・ラベルのキー', 'ボタンに出ているキーで記録する'], [L('Meta+Enter'), '目印を残す'], [pair('Meta+z', 'Meta+Shift+z'), '1つ前に戻す / やり直す（押し間違いに）'],
+      ['P', '攻撃 / 守備の切り替え'], ['L', '止まった（プレーが止まっている間）'], ['U / I / O', '振り返りの印（ハーフタイム・タイムアウト・好プレー）'],
+      ['A S D F Z V', '始まり方（速攻・ハーフ・ATO・サイド・エンド・2次攻撃）'], ['J K M ,', '守り方（マンツー・2-3ゾーン・マッチアップ・プレス。守備のとき）'],
+      ['Shift と Z / X / C', '打った形（ワイドオープン・コンテスト・タフ）'], ['Shift と E / R / T', '終わり方（FT・TOV・ファウル）'], ['1 〜 5', 'PnR・DHO の直後だけ、相手の守り'],
+    ]]],
     settings: () => (isCoach() ? [['コード・ラベルの設定', [undo]]] : []),
     playbook: () => [['プレーブックを書く', [
-      ['Return', '次の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
+      ['Return', '次の行'], [L('Shift+Enter'), '見出しのすぐ下に本文の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
       ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], undo, ['Esc', '書くのを終える・映像を閉じる'],
     ]], video('映像（開いているとき）')],
   }[tab];
@@ -98,7 +104,7 @@ async function openKeyGuide() {
   const name = S.tab === 'settings' ? '設定' : b ? b.textContent : '';
   const r = await modal(`キーボード操作の早見表${name ? `（${name}）` : ''}`, `<div class="kguide">${keyGuide(S.tab, keymap(), { player: S.role === 'player', web: !!window.KFR_WEB })
     .map(([h, rows]) => `<section><h4>${esc(h)}</h4><dl>${rows.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></section>`).join('')}</div>
-    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーバインド」で変えられます。</p>`,
+    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。</p>`,
   [['set', 'キーを変える…', 'sec'], ['ok', '閉じる', '']], { width: 820 });
   if (r.act === 'set') S.views.settings.open('keys');
 }
@@ -240,4 +246,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

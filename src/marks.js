@@ -110,7 +110,7 @@
     };
     const check = () => {
       const t = v.currentTime;
-      if (!v.paused && !v.seeking) {
+      if (!v.paused && !v.seeking && !v.webkitDisplayingFullscreen) {
         const m = crossed(getMarks() || [], prev, t);
         if (m) {
           if (stopOn()) { player.pause(); show(m, true); } else if (m.text) show(m, false);
@@ -135,4 +135,4 @@
   else root.KFRMarks = KFRMarks;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */

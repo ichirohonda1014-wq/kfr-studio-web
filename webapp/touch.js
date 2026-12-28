@@ -13,6 +13,7 @@
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 
   document.addEventListener('touchstart', (e) => {
+    if (e.target.closest('.mke-svg.on')) { g = null; return; } // 止める印の描画中は映像スクラブにしない
     const area = e.target.closest('.vwrap, .tl-scroll, .zv-video');
     if (!area) { g = null; return; }
     const t = e.touches;
@@ -49,11 +50,15 @@
   document.addEventListener('touchstart', (e) => {
     const t = e.touches[0], el = e.target;
     h = e.touches.length === 1 && el.closest('.blk, .prow .c-name, .prow .c-num, #clGrid .ccard, .crow') ? { el, x: t.clientX, y: t.clientY, at: Date.now() } : null;
+    // 押している間に「長押し中」と分かる手応え（0.5秒たつと印が付く）
+    if (h) { const pe = h.el.closest('.blk, .ccard, .crow, .prow .c-name, .prow .c-num'); h.mark = pe; h.timer = setTimeout(() => { if (h && h.mark === pe && pe) pe.classList.add('longpress'); }, 480); }
   }, { passive: true });
-  document.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (h && Math.hypot(t.clientX - h.x, t.clientY - h.y) > SLOP) h = null; }, { passive: true });
-  document.addEventListener('touchcancel', () => { h = null; }, { passive: true }); // ドラッグが始まったとき
-  document.addEventListener('dragstart', () => { h = null; });
+  const clearLP = () => { if (h && h.timer) clearTimeout(h.timer); if (h && h.mark) h.mark.classList.remove('longpress'); };
+  document.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (h && Math.hypot(t.clientX - h.x, t.clientY - h.y) > SLOP) { clearLP(); h = null; } }, { passive: true });
+  document.addEventListener('touchcancel', () => { clearLP(); h = null; }, { passive: true }); // ドラッグが始まったとき
+  document.addEventListener('dragstart', () => { clearLP(); h = null; });
   document.addEventListener('touchend', (e) => {
+    clearLP();
     const p = h; h = null;
     if (!p || Date.now() - p.at < 500 || window.KFR_PHONE) return;
     e.preventDefault(); // 離したときの「タップ」にしない
@@ -85,4 +90,4 @@
   }, { passive: true });
 })();
 
-/* kfr-build:2.20.0-web-20261228-144402 */
+/* kfr-build:2.21.0-web-20261228-205941 */
