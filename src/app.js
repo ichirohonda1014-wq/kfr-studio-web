@@ -6,12 +6,15 @@ function setTab(tab) {
   if (['analyze', 'live'].includes(tab) && window.KFR_PHONE) tab = 'library'; // スマホでは分析・ライブコーディングを使わない（webapp/phone.js）
   if (tab === 'playbook' && (window.KFR_PHONE || S.role === 'player')) tab = 'library'; // プレーブックを書くのは、コーチ・管理者の Mac と iPad だけ
   const prev = S.tab;
+  if (tab === 'settings' && prev && prev !== 'settings') S.prevTab = prev;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
   // 選手は「分析」のボタンがないので、試合を開いて分析の画面にいるときは「試合映像」を選んだ形にする
   // コーチ・管理者のライブコーディングは分析モードの中の画面なので、「分析」を選んだ形にする
   const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab === 'live' && S.role !== 'player' ? 'analyze' : tab;
   $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === shown));
+  const sb = $('#settingsBtn');
+  if (sb) { sb.classList.toggle('on', tab === 'settings'); sb.setAttribute('aria-pressed', tab === 'settings' ? 'true' : 'false'); }
   $$('main .tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + tab));
   try { localStorage.setItem('kfr.tab', tab); } catch (_) {}
   S.views[tab].show && S.views[tab].show();
@@ -118,17 +121,13 @@ function renderAccount() {
   $('#account').innerHTML = `<span class="who">${esc(S.myName || S.me)}<small>${ROLE_NAME[S.role] || ''}</small><i class="caret">▾</i></span>`;
   renderAcctMenu();
 }
-/** 右上の名前のメニューの中身（プロフィール・設定の各項目・フォルダの操作） */
+/** 右上の名前のメニューの中身（プロフィール・早見表・フォルダの操作。設定は右上の歯車ボタンから開く） */
 function renderAcctMenu() {
   const m = $('#acctMenu'); if (!m || !S.views.settings) return;
-  const items = S.views.settings.menu().filter(([k]) => k !== 'admin' || isAdmin());
   m.innerHTML = `
     <div class="am-head"><b>${esc(S.myName || S.me)}</b><small>${esc(S.me)} ・ ${ROLE_NAME[S.role] || ''}</small></div>
     <button data-am="profile">プロフィールを編集</button>
     ${window.KFR_PHONE ? '' : '<button data-am="keys"><span>キーボード操作の早見表</span><small>今の画面で使えるキー（? でも開きます）</small></button>'}
-    <div class="am-sep"></div>
-    <div class="am-lbl">設定</div>
-    ${items.map(([k, n, d]) => `<button data-am="st:${k}"><span>${esc(n)}</span><small>${esc(d)}</small></button>`).join('')}
     <div class="am-sep"></div>
     ${window.KFR_WEB ? '' : '<button data-am="finder">チームのフォルダを Finder で開く</button>'}
     <button data-am="web">Google ドライブで共有設定を開く</button>
@@ -190,7 +189,14 @@ function boot(data) {
     const v = S.views[{ library: 'library', clips: 'clips', playlist: 'playlists' }[key]];
     if (v && v.show) v.show();
   });
-  // 右上の名前: 押すと、プロフィールと設定の各項目のメニューが出る（ver2: カーソルを合わせただけでは出さない）
+  // 右上の設定ボタン（歯車）: 押すと設定画面へ。すでに設定にいるときは元の画面に戻る
+  const sb = $('#settingsBtn');
+  if (sb) sb.addEventListener('click', () => {
+    $('#acctWrap').classList.remove('open');
+    if (S.tab === 'settings') setTab(S.prevTab || 'library');
+    else setTab('settings');
+  });
+  // 右上の名前: 押すと、プロフィールとフォルダ操作のメニューが出る（ver2: カーソルを合わせただけでは出さない）
   const wrap = $('#acctWrap'); let acctKeys = () => {};
   $('#account').addEventListener('click', (e) => { e.stopPropagation(); renderAcctMenu(); wrap.classList.toggle('open'); acctKeys();
     if (wrap.classList.contains('open')) acctKeys = menuKeys($('#acctMenu'), { isOpen: () => wrap.classList.contains('open'), close: () => wrap.classList.remove('open') });
@@ -246,4 +252,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

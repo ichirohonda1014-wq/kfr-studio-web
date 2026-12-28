@@ -177,7 +177,7 @@ S.views.settings = (() => {
     el.innerHTML = `
       <div class="stwrap">
       <nav class="stmenu" aria-label="設定のメニュー">
-        <div class="ph">設定</div>
+        <div class="ph"><span>設定</span>${S.prevTab ? '<button class="btn sm sec stback" data-stback>← 戻る</button>' : ''}</div>
         ${menuItems().filter(([k]) => k !== 'admin' || isAdmin()).map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"><b>${n}</b><small>${d}</small></button>`).join('')}
       </nav>
       <div class="st${coach ? '' : ' ro'}" data-show="${cur}">
@@ -756,6 +756,7 @@ S.views.settings = (() => {
   el.addEventListener('click', (e) => {
     if (pickClick(e)) return;
     const lcb = e.target.closest('[data-lclip]'); if (lcb) return clipAction(lcb.dataset.lclip, lcb);
+    if (e.target.closest('[data-stback]')) { setTab(S.prevTab || 'library'); return; }
     const m = e.target.closest('[data-stm]');
     if (m) { try { localStorage.setItem('kfr.stMenu', m.dataset.stm); } catch (_) {} render(); el.scrollTop = 0; return; }
     const t = e.target;
@@ -809,4 +810,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

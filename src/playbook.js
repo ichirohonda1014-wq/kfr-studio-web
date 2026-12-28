@@ -12,8 +12,17 @@
 (() => {
   const PB = window.KFRPlaybook;
   const SAVE_MS = 1000; // 打つのを止めてから保存するまで
-  const DEPTHS = [[1, '見出し1'], [2, '2まで'], [3, '3まで'], [4, '4まで'], [0, 'すべて']];
+  const BOOK_KINDS = [
+    ['base', '基本のプレーブック', 'シーズンを通して使う基本・網羅的なプレーブック'],
+    ['stock', 'スペシャル・ストック', 'スペシャルプレーやストックしたい案をまとめるプレーブック'],
+  ];
+  const bookKind = (b) => (b && b.kind === 'stock' ? 'stock' : 'base');
+  const kindLabel = (k) => (k === 'stock' ? 'スペシャル・ストック' : '基本のプレーブック');
   const V = {
+    mode: 'list',      // 'list'（冊の一覧）| 'edit'（編集画面）
+    filter: 'all',     // 一覧の絞り込み: 'all' | 'base' | 'stock'
+    listView: 'card',  // 一覧の見せ方: 'card' | 'list'
+    listQ: '',         // 一覧の検索文字
     book: '',          // 開いている冊
     now: '',           // 今の行（ボタンの操作が効く行）
     sel: new Set(),    // まとめて選んだ行
@@ -33,20 +42,26 @@
   const block = (id) => get('pbBlocks', id);
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
   const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
-  /** 深さと畳んだ見出しは、この端末に冊ごとに覚える（記録には書かない） */
-  let look = { depth: 0, folded: new Set() };
+  /** 畳んだ見出しは、この端末に冊ごとに覚える（記録には書かない） */
+  let look = { folded: new Set() };
   function loadLook() {
     let o = {}; try { o = JSON.parse(stored('kfr.pb.' + V.book) || '{}'); } catch (_) {}
-    look = { depth: DEPTHS.some(([d]) => d === o.depth) ? o.depth : 0, folded: new Set(Array.isArray(o.folded) ? o.folded : []) };
+    look = { folded: new Set(Array.isArray(o.folded) ? o.folded : []) };
   }
-  const saveLook = () => store('kfr.pb.' + V.book, JSON.stringify({ depth: look.depth, folded: [...look.folded].filter(block) }));
+  const saveLook = () => store('kfr.pb.' + V.book, JSON.stringify({ folded: [...look.folded].filter(block) }));
 
   function openBook(id) {
-    close();
-    V.book = id; V.now = ''; V.sel = new Set(); V.anchor = '';
+    close(); closeVideo();
+    V.mode = 'edit'; V.book = id; V.now = ''; V.sel = new Set(); V.anchor = ''; V.find = { q: '', id: '', s: -1 };
+    const q = $('#pbQ'); if (q) q.value = '';
     store('kfr.pb.book', id);
     loadLook(); render();
     if (doc) doc.scrollTop = 0;
+  }
+  function openList() {
+    close(true); closeVideo();
+    V.mode = 'list'; V.picking = false; V.sel = new Set();
+    render();
   }
 
   // ------------------------------------------------------------------ 記録に書く
@@ -104,7 +119,7 @@
   }
 
   // ------------------------------------------------------------------ 描く
-  const vis = () => PB.visible(blocks(), look.depth, look.folded);
+  const vis = () => PB.visible(blocks(), 0, look.folded);
   const shown = () => vis().map((v) => v.b);
   const mark = (text) => esc(text).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
   /** ranges の所だけ wrap で包む。包む・包まないどちらの文字も inner で描く（下線・「（未定）」・探した文字を重ねる） */
@@ -127,17 +142,18 @@
     const lvBtn = (n, name) => `<button data-pb="lv:${n}" title="${esc(comboLabel('Meta+Alt+' + n))}">${name}</button>`;
     el.innerHTML = `
       <div class="pb-page">
+        <div class="pb-index" id="pbIndex"></div>
         <div class="pb-bar">
+          <button class="btn sm sec" data-pb="list" title="プレーブックの一覧に戻る">← 一覧</button>
           <button class="btn sm sec" data-pb="toc" id="pbTocBtn" title="見出しの一覧を出す・隠す">目次</button>
           <select class="sel" id="pbBook" aria-label="冊を選ぶ"></select>
           <button class="btn sm sec" data-pb="edit">編集 ▾</button>
-          <button class="btn sm" data-pb="new">＋ 新しい冊</button>
           <button class="btn sm sec" data-pb="preview">選手の見え方</button>
+          <button class="btn sm sec" data-pb="pdf" title="この冊を印刷・PDFで書き出す">PDF出力</button>
           <span class="muted small" id="pbSite"></span>
           <div class="hspacer"></div>
           <button class="btn sm sec hidden" data-pb="und" id="pbUnd" title="押すたびに、次の「（未定）」の行へ移ります（「コーチだけ」の行も数えます）"></button>
           <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span><button class="btn sm sec" data-pb="f-prev">前へ</button><button class="btn sm sec" data-pb="f-next">次へ</button></span>
-          <div class="seg sm" id="pbDepth" title="どの段まで出すか">${DEPTHS.map(([d, n]) => `<button data-depth="${d}">${n}</button>`).join('')}</div>
         </div>
         <div class="pb-tools" id="pbTools">
           <div class="seg sm">${[1, 2, 3, 4].map((n) => lvBtn(n, '見出し' + n)).join('')}${lvBtn(0, '本文')}</div>
@@ -151,7 +167,6 @@
           <span class="muted small" id="pbSel"></span>
         </div>
         <div class="pb-body"><nav class="pb-toc" id="pbToc" aria-label="見出しの一覧"></nav><div class="vsplit" id="pbSplit" title="ドラッグで幅を変える・ダブルクリックで元に戻す"></div><div class="pb-doc" id="pbDoc"></div></div>
-        <div class="empty big hidden" id="pbEmpty"><h3>プレーブックがありません</h3><p>見出しと本文で、チームの決まりごとをまとめられます。書けるのはコーチ・管理者だけです。</p><button class="btn" data-pb="new">＋ 新しい冊</button></div>
       </div>`;
     doc = $('#pbDoc'); toc = $('#pbToc');
     attachSplitter($('#pbSplit'), toc, { key: 'kfr.split.pbToc', min: 150, max: () => Math.min(480, innerWidth * 0.45) });
@@ -179,19 +194,125 @@
     const btn = $('#pbTocBtn'); if (btn) btn.classList.toggle('on', !off);
   }
 
+  /** 冊の統計（一覧カード用） */
+  function bookStats(b) {
+    const all = PB.blocksOf(S.db.pbBlocks, b.id);
+    let heads = 0, vids = 0, und = 0, updated = b.updatedAt || b.createdAt || 0;
+    for (const x of all) {
+      if (PB.isHead(x)) heads++;
+      if (PB.isMedia(x)) vids++;
+      if (PB.isText(x)) {
+        vids += PB.linksOf(x).length;
+        und += PB.undecidedIn(x.text || '').length;
+      }
+      const u = x.updatedAt || x.createdAt || 0;
+      if (u > updated) updated = u;
+    }
+    const pub = S.views.share.site.menuItem('book', b.id).checked;
+    return { heads, vids, und, rows: all.length, updated, pub };
+  }
+  function fmtDateShort(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+  }
+  function renderList() {
+    const wrap = $('#pbIndex'); if (!wrap) return;
+    const bs = books();
+    const q = KFRGameSearch.norm(V.listQ);
+    const match = (b) => (!q || KFRGameSearch.norm(b.name || '').includes(q));
+    const filtered = bs.filter((b) => (V.filter === 'all' || bookKind(b) === V.filter) && match(b));
+    const counts = {
+      all: bs.length,
+      base: bs.filter((b) => bookKind(b) === 'base').length,
+      stock: bs.filter((b) => bookKind(b) === 'stock').length,
+    };
+    const card = (b) => {
+      const st = bookStats(b), k = bookKind(b);
+      return `<div class="pb-card" data-open-book="${esc(b.id)}">
+        <div class="pb-card-top">
+          <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
+          ${st.pub ? '<span class="bdg pb-bdg-pub">選手サイト公開中</span>' : '<span class="bdg sub">非公開</span>'}
+          <div class="hspacer"></div>
+          <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
+        </div>
+        <div class="pb-card-name">${esc(b.name || '名前のない冊')}</div>
+        <div class="pb-card-meta">
+          <span>見出し ${st.heads}</span>
+          <span>映像 ${st.vids}</span>
+          ${st.und ? `<span class="pb-card-und">未定 ${st.und}</span>` : ''}
+          ${st.updated ? `<span class="pb-card-date">更新 ${fmtDateShort(st.updated)}</span>` : ''}
+        </div>
+      </div>`;
+    };
+    const listRow = (b) => {
+      const st = bookStats(b), k = bookKind(b);
+      return `<div class="pb-lrow" data-open-book="${esc(b.id)}">
+        <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
+        <b class="pb-lrow-name">${esc(b.name || '名前のない冊')}</b>
+        ${st.pub ? '<span class="bdg pb-bdg-pub">公開中</span>' : '<span class="bdg sub">非公開</span>'}
+        <span class="muted small">見出し ${st.heads} ・ 映像 ${st.vids}${st.und ? ` ・ <em class="pb-card-und">未定 ${st.und}</em>` : ''}</span>
+        <span class="muted small pb-lrow-date">${st.updated ? fmtDateShort(st.updated) : ''}</span>
+        <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
+      </div>`;
+    };
+    const isList = V.listView === 'list';
+    const section = (k, title, desc) => {
+      if (V.filter !== 'all' && V.filter !== k) return '';
+      const list = filtered.filter((b) => bookKind(b) === k);
+      if (!list.length && V.filter === 'all' && q) return '';
+      return `<section class="pb-sec">
+        <div class="pb-sec-h"><h3>${esc(title)}</h3><small class="muted">${esc(desc)}</small><span class="bdg sub">${list.length}冊</span><div class="hspacer"></div><button class="btn sm sec" data-pb="new:${k}">＋ 追加</button></div>
+        ${list.length ? (isList ? `<div class="pb-list-rows">${list.map(listRow).join('')}</div>` : `<div class="pb-grid">${list.map(card).join('')}</div>`) : `<div class="pb-sec-empty muted small">まだ冊がありません。「＋ 追加」から作れます。</div>`}
+      </section>`;
+    };
+    const focusQ = document.activeElement && document.activeElement.id === 'pbListQ';
+    const selPos = focusQ ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    wrap.innerHTML = `
+      <div class="pagebar">
+        <h2>プレーブック</h2>
+        <div class="seg sm" id="pbCatFilter">
+          <button data-pb="cat:all" class="${V.filter === 'all' ? 'on' : ''}">すべて (${counts.all})</button>
+          <button data-pb="cat:base" class="${V.filter === 'base' ? 'on' : ''}">基本のプレーブック (${counts.base})</button>
+          <button data-pb="cat:stock" class="${V.filter === 'stock' ? 'on' : ''}">スペシャル・ストック (${counts.stock})</button>
+        </div>
+        <input type="search" class="inp pb-list-q" id="pbListQ" value="${esc(V.listQ)}" placeholder="冊の名前で探す" aria-label="冊の名前で探す">
+        <div class="seg sm" aria-label="表示形式">
+          <button data-pb="view:card" class="${!isList ? 'on' : ''}">カード</button>
+          <button data-pb="view:list" class="${isList ? 'on' : ''}">リスト</button>
+        </div>
+        <div class="hspacer"></div>
+        <button class="btn" data-pb="new">＋ 新しい冊</button>
+      </div>
+      ${bs.length
+        ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><p>条件に合う冊が見つかりません。</p></div>'}</div>`
+        : `<div class="empty big"><h3>プレーブックがありません</h3><p>シーズンの「基本のプレーブック」や「スペシャル・ストック」に分けて、見出し・本文・映像でチームの決まりごとをまとめられます。</p><button class="btn" data-pb="new">＋ 新しい冊を作る</button></div>`}`;
+    const qIn = $('#pbListQ', wrap);
+    if (qIn) {
+      qIn.addEventListener('input', (e) => { if (!e.isComposing) { V.listQ = e.target.value; renderList(); } });
+      qIn.addEventListener('compositionend', (e) => { V.listQ = e.target.value; renderList(); });
+      if (focusQ) { qIn.focus(); if (selPos) qIn.setSelectionRange(selPos[0], selPos[1]); }
+    }
+  }
+
   function render() {
     if (!el || S.tab !== 'playbook') return;
     const bs = books();
-    if (!bs.some((b) => b.id === V.book)) {
-      const last = stored('kfr.pb.book');
-      close(); V.book = (bs.find((b) => b.id === last) || bs[0] || { id: '' }).id; V.now = ''; V.sel = new Set(); loadLook();
+    if (V.mode === 'edit' && !bs.some((b) => b.id === V.book)) {
+      close(); V.book = ''; V.mode = 'list';
     }
-    for (const q of ['.pb-bar', '#pbTools', '.pb-body']) $(q, el).classList.toggle('hidden', !V.book);
-    $('#pbEmpty').classList.toggle('hidden', !!V.book);
-    if (!V.book) { closeVideo(); doc.innerHTML = ''; V.rows.clear(); return; }
-    $('#pbBook').innerHTML = bs.map((b) => `<option value="${esc(b.id)}"${b.id === V.book ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('');
-    $$('#pbDepth button').forEach((b) => b.classList.toggle('on', +b.dataset.depth === look.depth));
-    $('#pbSite').textContent = S.views.share.site.menuItem('book', V.book).checked ? '選手サイトに見せる冊' : '選手には見せていません';
+    const editing = V.mode === 'edit' && !!V.book;
+    $('#pbIndex', el).classList.toggle('hidden', editing);
+    for (const q of ['.pb-bar', '#pbTools', '.pb-body']) $(q, el).classList.toggle('hidden', !editing);
+    if (!editing) { closeVideo(); doc.innerHTML = ''; V.rows.clear(); renderList(); return; }
+    const groups = BOOK_KINDS.map(([k, label]) => {
+      const list = bs.filter((b) => bookKind(b) === k);
+      return list.length ? `<optgroup label="${esc(label)}">${list.map((b) => `<option value="${esc(b.id)}"${b.id === V.book ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('')}</optgroup>` : '';
+    }).join('');
+    $('#pbBook').innerHTML = groups;
+    const curBook = get('playbooks', V.book);
+    const pub = S.views.share.site.menuItem('book', V.book).checked;
+    $('#pbSite').innerHTML = `<span class="bdg${bookKind(curBook) === 'stock' ? ' warn' : ''}">${bookKind(curBook) === 'stock' ? 'スペシャル・ストック' : '基本'}</span> <span class="muted small">${pub ? '選手サイトに公開中' : '非公開'}</span>`;
     renderDoc(); renderToc(); renderTools(); renderFind();
   }
 
@@ -262,7 +383,7 @@
 
   function renderToc() {
     if (V.drag) return;
-    const all = blocks(), list = PB.visible(all, look.depth || PB.MAX_LV, look.folded), markers = PB.listMarkers(all);
+    const all = blocks(), list = PB.visible(all, PB.MAX_LV, look.folded), markers = PB.listMarkers(all);
     const has = new Set(all.filter((b, i) => PB.endOf(all, i) > i + 1).map((b) => b.id)), hid = PB.hiddenIds(all);
     toc.innerHTML = list.map(({ b }) => {
       const shut = look.folded.has(b.id), mk = markers.get(b.id);
@@ -346,7 +467,6 @@
   function reveal(id) {
     const b = block(id); if (!b || shown().some((x) => x.id === id)) return;
     for (const p of PB.parentsOf(blocks(), id)) look.folded.delete(p);
-    if (look.depth && !(PB.isHead(b) && PB.lvOf(b) <= look.depth)) look.depth = PB.isHead(b) ? PB.lvOf(b) : 0;
     saveLook(); render();
   }
   function edit(id, at = 0) {
@@ -631,12 +751,15 @@
     const vid = (r) => `<div class="pbv-v">▶ ${esc(r.title || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? '<small>Instagram リール</small>' : ''}</div>`;
     const body = (r) => { let i = 0, h = ''; for (const l of r.links || []) { h += mark(r.text.slice(i, l.s)) + `<u>${mark(r.text.slice(l.s, l.e))}</u>`; i = l.e; } return h + mark(r.text.slice(i)); };
     const mk = (r) => { const m = r.lm || (r.li ? '•' : ''); return m ? `<span class="pbv-lm">${esc(m)}</span>` : ''; };
+    let curLv = 0;
     const row = (r, i) => {
+      if (r.t === 'h') curLv = r.lv || 1;
+      const u = r.t === 'h' ? 0 : curLv;
       const has = foldEnd(i) > i + 1;
       const btn = has ? `<button class="pbv-f" type="button" data-f="${i}" aria-label="開く・畳む">▾</button>` : '<span class="pbv-f pbv-fn"></span>';
-      const inner = r.t === 'v' ? vid(r) : r.t === 'h'
+      const inner = r.t === 'v' ? `<div class="${u >= 2 ? `pbv-u${u}` : ''}">${vid(r)}</div>` : r.t === 'h'
         ? `<div class="pbv-h pbv-h${r.lv}"${has ? ` data-fh="${i}"` : ''}>${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`
-        : `<div class="pbv-p pbv-i${r.i || 0}">${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`;
+        : `<div class="pbv-p${u >= 2 ? ` pbv-u${u}` : ''} pbv-i${r.i || 0}">${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`;
       return `<div class="pbv-r" data-ri="${i}">${inner}${(r.more || []).map(vid).join('')}</div>`;
     };
     const facts = [`選手に出る行 ${info.rows}行`, info.coach ? `「コーチだけ」${info.coach}行は出ません` : '', info.undecided ? `「（未定）」が${info.undecided}か所あります` : '', out ? `見られない映像 ${out}本は出ません（「自分だけ」・消えたもの）` : ''].filter(Boolean);
@@ -687,33 +810,184 @@
     undoToast(`${gone.length}行を消しました`, step);
   }
 
-  async function bookMenu(anchor) {
-    const b = get('playbooks', V.book); if (!b) return;
-    const v = await popMenu(anchor, [S.views.share.site.menuItem('book', b.id), { label: '名前を変える…', value: 'name' }, { sep: true }, { label: 'この冊を消す…', value: 'del' }]);
+  async function bookMenu(anchor, bookId) {
+    const b = get('playbooks', bookId || V.book); if (!b) return;
+    const k = bookKind(b), otherKind = k === 'stock' ? 'base' : 'stock';
+    const v = await popMenu(anchor, [
+      S.views.share.site.menuItem('book', b.id),
+      { label: 'PDF で書き出し…', value: 'pdf' },
+      { label: '名前を変える…', value: 'name' },
+      { label: `「${kindLabel(otherKind)}」へ移す`, value: 'kind' },
+      { sep: true },
+      { label: 'この冊を消す…', value: 'del' },
+    ]);
     if (v === 'site') { await S.views.share.site.toggle('book', b.id); return render(); }
+    if (v === 'pdf') return exportPdf(b.id);
     if (v === 'name') {
       const name = await promptBox('冊の名前を変える', '名前', b.name || '');
       if (name) { put('playbooks', { id: b.id, name }); HISTORY.commit(); }
     }
+    if (v === 'kind') {
+      put('playbooks', { id: b.id, kind: otherKind }); HISTORY.commit();
+      toast(`「${kindLabel(otherKind)}」へ移しました`);
+      render();
+    }
     if (v === 'del') {
-      const n = blocks().length;
-      if (!await confirmBox(`「${b.name}」を消しますか？`, `中の ${n}行も一緒に、全員の画面から消えます。すぐ後なら「元に戻す」で戻せます。`, '消す')) return;
-      close(); HISTORY.commit();
       const rows = PB.blocksOf(S.db.pbBlocks, b.id).map((x) => x.id);
+      if (!await confirmBox(`「${b.name}」を消しますか？`, `中の ${rows.length}行も一緒に、全員の画面から消えます。すぐ後なら「元に戻す」で戻せます。`, '消す')) return;
+      if (V.book === b.id) close();
+      HISTORY.commit();
       together(() => { if (rows.length) del('pbBlocks', rows); del('playbooks', [b.id]); });
       undoToast(`「${b.name}」を消しました`, HISTORY.commit());
     }
   }
-  async function newBook() {
-    const name = await promptBox('新しい冊', '名前（あとで変えられます）', '');
-    if (!name) return;
+  async function newBook(defaultKind) {
+    const initKind = defaultKind === 'stock' ? 'stock' : (V.filter === 'stock' ? 'stock' : 'base');
+    const r = await modal('新しい冊', `
+      <label class="fld"><span>名前（あとで変えられます）</span><input type="text" name="name" maxlength="80" placeholder="例：2026シーズン 基本プレーブック"></label>
+      <div class="fld"><span>種類</span>
+        ${BOOK_KINDS.map(([k, title, desc]) => `<label class="ck"><input type="radio" name="kind" value="${k}"${k === initKind ? ' checked' : ''}><span><b>${esc(title)}</b><br><small class="muted">${esc(desc)}</small></span></label>`).join('')}
+      </div>`, [['cancel', 'キャンセル', 'sec'], ['ok', '作成', '']]);
+    if (r.act !== 'ok') return;
+    const name = String(r.vals.name || '').trim();
+    if (!name) return toast('名前を入力してください');
+    const kind = r.vals.kind === 'stock' ? 'stock' : 'base';
     const last = books().pop();
     HISTORY.commit();
-    const [b] = [].concat(put('playbooks', { name, order: last ? (last.order || 0) + PB.STEP : PB.STEP, show: false }) || []);
+    const [b] = [].concat(put('playbooks', { name, kind, order: last ? (last.order || 0) + PB.STEP : PB.STEP, show: false }) || []);
     HISTORY.commit();
     if (b) openBook(b.id);
   }
-  /** 冊の最後に行を足して書き始める（最後の行が空の本文なら、その行） */
+  /** 印刷・PDF出力用の HTML を組み立てる */
+  function buildPdfHtml(b, { includeCoach = false, includeToc = true, landscape = false, fontSize = 'normal' } = {}) {
+    const all = PB.blocksOf(S.db.pbBlocks, b.id);
+    const hid = PB.hiddenIds(all);
+    const list = includeCoach ? all.filter((x) => PB.isText(x) || PB.isMedia(x)) : PB.forPlayers(all);
+    const markers = PB.listMarkers(list);
+    const fs = fontSize === 'small' ? '10pt' : fontSize === 'large' ? '12.5pt' : '11pt';
+    const heads = list.filter((x) => PB.isHead(x) && PB.lvOf(x) <= 3);
+    const now = new Date();
+    const dateStr = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+    const fmtText = (x) => {
+      const text = x.text || '';
+      const links = PB.locate(text, PB.linksOf(x)).on;
+      const renderPlain = (s) => esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
+      let i = 0, h = '';
+      for (const l of links) {
+        h += renderPlain(text.slice(i, l.s)) + `<span class="lnk">${renderPlain(text.slice(l.s, l.e))}<i>[映像]</i></span>`;
+        i = l.e;
+      }
+      return h + renderPlain(text.slice(i));
+    };
+    const mediaCard = (x) => {
+      const m = PB.mediaOf(x), info = infoOf(m) || m;
+      const kLabel = m.k === 'playlist' ? `プレイリスト${info.n ? `・${info.n}本` : ''}` : m.k === 'reel' ? 'Instagram リール' : 'クリップ';
+      return `<div class="mcard"><span class="mbdg">▶ ${esc(kLabel)}</span><b>${esc(info.title || KIND[m.k] || '映像')}</b></div>`;
+    };
+    let curLv = 0;
+    const bodyHtml = list.map((x) => {
+      const co = includeCoach && hid.has(x.id);
+      const co1 = includeCoach && !!x.coachOnly;
+      const mk = markers.get(x.id) || '';
+      const mkHtml = mk ? `<span class="mk">${esc(mk)}</span>` : '';
+      const coTag = co1 ? '<span class="cotag">コーチだけ</span>' : '';
+      if (PB.isHead(x)) {
+        const lv = PB.lvOf(x); curLv = lv;
+        return `<div class="row h h${lv}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
+      }
+      const u = curLv;
+      if (PB.isMedia(x)) {
+        return `<div class="row media u${u}${co ? ' co' : ''}">${mediaCard(x)}${coTag}</div>`;
+      }
+      const ind = PB.indentOf(x);
+      return `<div class="row p u${u} i${ind}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
+    }).join('');
+    const tocHtml = includeToc && heads.length ? `
+      <section class="toc">
+        <h2>目次</h2>
+        <ul>${heads.map((x) => {
+          const mk = markers.get(x.id);
+          return `<li class="tl${PB.lvOf(x)}${includeCoach && hid.has(x.id) ? ' co' : ''}">${mk ? `<span class="mk">${esc(mk)}</span> ` : ''}${esc(x.text || '（名前のない見出し）')}</li>`;
+        }).join('')}</ul>
+      </section>` : '';
+    return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(b.name || 'プレーブック')}</title>
+<style>
+@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 14mm 14mm 16mm; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #161C2C; background: #fff; font: ${fs}/1.62 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.head { border-bottom: 2px solid #174A86; padding-bottom: 8px; margin-bottom: 14px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.head h1 { margin: 0; font-size: 1.7em; line-height: 1.3; color: #0E2346; }
+.head .meta { font-size: 0.8em; color: #566078; text-align: right; white-space: nowrap; }
+.head .ktag { display: inline-block; padding: 1px 7px; border-radius: 99px; background: #E9EFF9; color: #174A86; font-weight: 700; margin-right: 6px; }
+.head .ktag.stock { background: #FFF2CC; color: #7B5800; }
+.toc { margin-bottom: 16px; padding: 10px 14px; border: 1px solid #D5DCE8; border-radius: 6px; background: #F8FAFD; break-after: page; page-break-after: always; }
+.toc h2 { margin: 0 0 8px; font-size: 1.15em; color: #174A86; border-bottom: 1px solid #D5DCE8; padding-bottom: 4px; }
+.toc ul { list-style: none; margin: 0; padding: 0; }
+.toc li { padding: 2px 0; font-size: 0.92em; }
+.toc li.tl1 { font-weight: 700; margin-top: 4px; color: #0E2346; }
+.toc li.tl2 { padding-left: 14px; font-weight: 600; color: #24324E; }
+.toc li.tl3 { padding-left: 28px; color: #4A5670; }
+.toc li.co { color: #7A6220; }
+.row { display: flex; align-items: flex-start; gap: 6px; padding: 2px 4px; position: relative; }
+.row.h { font-weight: 700; break-after: avoid; page-break-after: avoid; }
+.row.h1 { font-size: 1.45em; line-height: 1.35; margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 1.5px solid #B4C1D8; color: #0E2346; }
+.row.h2 { font-size: 1.2em; line-height: 1.4; margin: 12px 0 4px; padding-left: 16px; border-left: 3px solid #174A86; color: #162B52; }
+.row.h3 { font-size: 1.05em; line-height: 1.45; margin: 8px 0 2px; padding-left: 30px; border-left: 2px solid #9FB2D1; color: #1E2E4A; }
+.row.h4 { font-size: 0.98em; line-height: 1.45; margin: 5px 0 2px; padding-left: 44px; color: #364561; }
+.row.u1 { padding-left: 10px; }
+.row.u2 { padding-left: 24px; border-left: 1px solid #DCE3F0; margin-left: 6px; }
+.row.u3 { padding-left: 38px; border-left: 1px solid #DCE3F0; margin-left: 18px; }
+.row.u4 { padding-left: 52px; border-left: 1px solid #DCE3F0; margin-left: 30px; }
+.row.i1 { margin-left: 16px; }
+.row.i2 { margin-left: 32px; }
+.row.u2.i1 { margin-left: 22px; } .row.u2.i2 { margin-left: 38px; }
+.row.u3.i1 { margin-left: 34px; } .row.u3.i2 { margin-left: 50px; }
+.row.u4.i1 { margin-left: 46px; } .row.u4.i2 { margin-left: 62px; }
+.mk { flex: none; min-width: 1.4em; text-align: right; color: #566078; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tx { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lnk { text-decoration: underline; text-decoration-color: #2A5FA8; text-underline-offset: 2px; }
+.lnk i { font-style: normal; font-size: 0.78em; color: #1D5BBF; margin-left: 2px; text-decoration: none; }
+mark { background: #FFF099; color: #1B1B1B; padding: 0 2px; border-radius: 2px; }
+.row.co { background: #FFFDF2; border-left: 3px solid #D4A100 !important; }
+.cotag { flex: none; font-size: 0.72em; font-weight: 700; color: #8A6500; border: 1px solid #D4A100; border-radius: 99px; padding: 0 6px; margin-left: 6px; }
+.row.media { padding-top: 3px; padding-bottom: 3px; break-inside: avoid; page-break-inside: avoid; }
+.mcard { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid #C5D1E5; border-radius: 6px; background: #F5F8FD; font-size: 0.9em; }
+.mbdg { font-size: 0.82em; font-weight: 700; color: #174A86; }
+</style></head><body>
+<header class="head">
+  <h1>${esc(b.name || '名前のない冊')}</h1>
+  <div class="meta"><span class="ktag${bookKind(b) === 'stock' ? ' stock' : ''}">${esc(kindLabel(bookKind(b)))}</span>出力日: ${dateStr}${includeCoach ? ' ・ コーチ用メモ含む' : ''}</div>
+</header>
+${tocHtml}
+<main>${bodyHtml || '<p style="color:#667085">出力する行がありません。</p>'}</main>
+</body></html>`;
+  }
+  async function exportPdf(bookId) {
+    flush();
+    const b = get('playbooks', bookId || V.book); if (!b) return;
+    const all = PB.blocksOf(S.db.pbBlocks, b.id);
+    const coachN = PB.hiddenIds(all).size;
+    const r = await modal('PDF で書き出し', `
+      <p class="muted small" style="margin-bottom:10px">「${esc(b.name || '名前のない冊')}」を印刷・配布しやすい PDF にまとめます。</p>
+      <label class="ck"><input type="checkbox" name="toc" checked><span>先頭に目次ページを付ける</span></label>
+      <label class="ck"><input type="checkbox" name="coach"><span>「コーチだけ」の行も含める${coachN ? `（${coachN}行）` : ''}</span></label>
+      <div class="row2" style="margin-top:10px">
+        <label class="fld"><span>用紙の向き</span><select name="dir"><option value="portrait" selected>A4 縦</option><option value="landscape">A4 横</option></select></label>
+        <label class="fld"><span>文字の大きさ</span><select name="size"><option value="small">小さめ</option><option value="normal" selected>標準</option><option value="large">大きめ</option></select></label>
+      </div>
+      ${window.KFR_WEB ? '<p class="muted small">ウェブ版では印刷画面が開きます。送信先で「PDFに保存」を選んでください。</p>' : ''}`,
+      [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB ? '印刷・PDF画面を開く' : 'PDF を保存…', '']]);
+    if (r.act !== 'ok') return;
+    const landscape = r.vals.dir === 'landscape';
+    const html = buildPdfHtml(b, { includeCoach: !!r.vals.coach, includeToc: !!r.vals.toc, landscape, fontSize: r.vals.size || 'normal' });
+    try {
+      const saved = await api.exportPlaybookPdf({ title: b.name || 'playbook', html, landscape });
+      if (!saved) return;
+      if (!window.KFR_WEB) toast('PDF を書き出しました', '', 6000, ['Finder で見る', () => api.reveal(saved)]);
+    } catch (e) {
+      toast('PDF の書き出しに失敗しました: ' + (e.message || e), 'err', 7000);
+    }
+  }
   function startAtEnd() {
     close();
     const list = blocks(), last = list[list.length - 1];
@@ -739,17 +1013,21 @@
     renderMarks();
   }
   function onClick(e) {
-    const d = e.target.closest('[data-depth]');
-    if (d) { close(); look.depth = +d.dataset.depth; saveLook(); return render(); }
     const b = e.target.closest('[data-pb]'), row = e.target.closest('.pb-row, .pb-ti');
     if (b) {
       const a = b.dataset.pb;
+      if (a === 'list') return openList();
+      if (a === 'cat:all' || a === 'cat:base' || a === 'cat:stock') { V.filter = a.slice(4); return renderList(); }
+      if (a === 'view:card' || a === 'view:list') { V.listView = a.slice(5); store('kfr.pb.view', V.listView); return renderList(); }
+      if (a === 'card-menu') { e.stopPropagation(); return bookMenu(b, b.dataset.book); }
+      if (a === 'new:base' || a === 'new:stock') return newBook(a.slice(4));
       if (a === 'toc') { store('kfr.pb.tocOff', stored('kfr.pb.tocOff') === '1' ? '' : '1'); return applyTocVis(); }
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
       if (a === 'fold') return toggleFold(row.dataset.id);
       if (a === 'new') return newBook();
       if (a === 'edit') return bookMenu(b);
       if (a === 'preview') return preview();
+      if (a === 'pdf') return exportPdf();
       if (a === 'more') return moreMenu(b);
       if (a === 'start') return startAtEnd();
       if (a === 'und') return goUndecided();
@@ -758,6 +1036,8 @@
       if (a === 'lost') { const l = PB.linksOf(block(row.dataset.id)).find((x) => x.u === b.dataset.u); return l && openVideo(row.dataset.id, l); }
       return act(a);
     }
+    const card = e.target.closest('[data-open-book]');
+    if (card) return openBook(card.dataset.openBook);
     if (!row || e.target.closest('.pb-vid')) return;
     if (e.target === V.ta && !e.shiftKey) { // 書いている行でも、映像を付けた文字を押したら開く
       const at = V.ta.selectionStart, hit = at === V.ta.selectionEnd && PB.locate(V.ta.value, liveLinks()).on.find((x) => at > x.s && at < x.e);
@@ -1182,11 +1462,11 @@
     addFrom,
     /** 「プレーブックへ」を出してよいか（書けるのと同じ人・同じ端末） */
     canAdd: () => isCoach() && !window.KFR_PHONE,
-    show() { if (!el) build(); if (!V.book) { V.book = stored('kfr.pb.book'); loadLook(); } render(); },
+    show() { if (!el) { const lv = stored('kfr.pb.view'); if (lv === 'card' || lv === 'list') V.listView = lv; build(); } render(); },
     hide() { close(true); closeVideo(); V.picking = false; V.sel = new Set(); },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
-      if (!V.book || command(e)) return;
+      if (V.mode !== 'edit' || !V.book || command(e)) return;
       const c = comboOf(e);
       if (c === 'Escape' && V.vid) { e.preventDefault(); return closeVideo(); }
       if (V.vid && !V.vid.reel && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
@@ -1204,4 +1484,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

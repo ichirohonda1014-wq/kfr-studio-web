@@ -185,10 +185,10 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
 
 /* 映像に割り当て: 進み具合 */
 .lv-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
-.lv-steps li { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--sub); font-size: 12px; }
-.lv-steps li.now { border-color: var(--accent); color: var(--text); font-weight: 700; }
+.lv-steps li { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.lv-steps li.now { border-color: var(--navy2); color: var(--text); font-weight: 700; }
 .lv-steps li.done { color: var(--okfg); }
 .lv-assign .transport { flex-wrap: wrap; }
 .lv-clash { margin: 0 0 6px; }
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

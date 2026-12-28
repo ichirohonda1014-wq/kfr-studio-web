@@ -88,4 +88,4 @@
   else root.KFROverlap = KFROverlap;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

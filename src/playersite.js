@@ -143,7 +143,7 @@
     for (const { id, obj: bk } of only ? [{ id: itemId('book', only.id), obj: only }] : shown(db, 'book')) {
       const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; });
       outs[id] = out;
-      if (doc.length) bundles.push({ id, kind: 'book', title: bk.name || '', items, doc });
+      if (doc.length) bundles.push({ id, kind: 'book', cat: bk.kind === 'stock' ? 'stock' : 'base', title: bk.name || '', items, doc });
     }
     if (only) return { bundle: bundles[0] || null, out: outs[itemId('book', only.id)] };
     for (const { id, obj: pl } of shown(db, 'playlist')) {
@@ -195,4 +195,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */

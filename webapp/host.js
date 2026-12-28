@@ -1368,6 +1368,25 @@
     addGame: (o) => upLock(o.gameId, () => addGameNow(o)),
     // 書き出し（直接 mp4 を作る。できないブラウザでは再生しながら録画）
     pickDir, pickSave, exportClips, exportPlaylist,
+    exportPlaybookPdf: async ({ html } = {}) => new Promise((resolve, reject) => {
+      const fr = document.createElement('iframe');
+      fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+      const done = () => { setTimeout(() => { try { fr.remove(); } catch (_) {} }, 1000); resolve('printed'); };
+      fr.onload = () => {
+        try {
+          const w = fr.contentWindow;
+          w.addEventListener('afterprint', done, { once: true });
+          w.focus();
+          w.print();
+          setTimeout(done, 4000);
+        } catch (err) {
+          try { fr.remove(); } catch (_) {}
+          reject(err);
+        }
+      };
+      fr.srcdoc = String(html || '');
+      document.body.appendChild(fr);
+    }),
 
     // Mac 版だけの操作（このMacの元ファイル）
     startDrag: () => {}, dropLocal: async (id) => { if (savedInfo()[id]) await removeGameLocal(id); await upDrop(id); delete H.localGames[id]; },
@@ -1381,4 +1400,4 @@
   };
 })();
 
-/* kfr-build:2.21.0-web-20261228-205941 */
+/* kfr-build:2.22.0-web-20261228-230240 */
