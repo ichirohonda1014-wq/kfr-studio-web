@@ -851,4 +851,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

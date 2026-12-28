@@ -24,6 +24,13 @@
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const readyRel = (v) => (v && v.state === 'ready' && v.rel ? v.rel : '');
 
+  /** リンクの伏せ字表示。鍵やファイルの番号が入る ? と # の後ろを隠す（画面共有・スクリーンショット対策）。コピー等は元のリンクを使う */
+  function maskLink(url) {
+    const s = String(url || '');
+    const i = s.search(/[?#]/);
+    return i < 0 ? s : s.slice(0, i + 1) + '…';
+  }
+
   /** 試合の映像（送るときに使うもの）。軽い版を使う設定で、軽い版ができていればそちら */
   function gameMediaRel(g, useLite) {
     if (!g) return '';
@@ -326,9 +333,9 @@
     return t;
   }
 
-  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel, skipOf, pooled };
+  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, maskLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel, skipOf, pooled };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

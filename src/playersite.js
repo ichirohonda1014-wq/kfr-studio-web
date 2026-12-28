@@ -3,7 +3,8 @@
  * 選手サイト（1つのリンクで、見せるものを全部ならべる選手向けの画面）の、画面に関係しない部分。
  * 画面（src/siteadmin.js）と自動テスト（test/playersite.test.js）で同じものを使う。決まりは docs/データ仕様書.md 11.5
  *
- *   playerSite/main: { name, roster, fileId, gen, publishedAt, pubHash, pubWait } … サイトは1つだけ
+ *   playerSite/main: { name, roster, fileId, gen, publishedAt, pubHash, pubWait, pubFmt, pubApp } … サイトは1つだけ
+ *     pubFmt = 最後に公開した中身の形式の版（FORMAT）、pubApp = 公開したアプリの版
  *   siteItems/<種類>:<ID>: { on, order }  … 見せるもの1つに1件（book:<冊のID>・playlist:<ID>・game:<ID>）
  *
  * 公開用のファイル（app: 'kfr-site'）の中身を作る。入れるのは on のものだけ。
@@ -19,12 +20,26 @@
   const PB = node ? require('./pbcore.js') : root.KFRPlaybook;
   const PC = node ? require('./playcore.js') : root.KFRPlayCore;
   const PAGE = 'site';                                     // 視聴記録の page と、公開用のファイルの名前
+  /**
+   * 公開する中身の形式の版。古い版の build では作れない中身（新しい種類の行・図など）を足すときは、必ず上げる。
+   * 公開のたびに記録（playerSite.pubFmt）と公開用ファイル（fmt）に残し、自分より新しい形式で公開されていたら
+   * 古い版では「選手に反映する」を止める（中身が消える事故を防ぐ。src/siteadmin.js）。項目を足すだけの記録の変更とは別
+   */
+  const FORMAT = 2;
   const KINDS = ['book', 'playlist', 'game'];
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const isPrivate = (x) => !!x && x.visibility === 'private';
   const itemId = (kind, id) => `${kind}:${id}`;
   const parseId = (s) => { const i = String(s).indexOf(':'); return { kind: String(s).slice(0, i), id: String(s).slice(i + 1) }; };
   const siteOf = (db) => (db.playerSite || []).find((x) => x.id === 'main') || {};
+  /**
+   * 今の版で「選手に反映する」をしてよいか。最後に公開した形式（pubFmt）が自分の FORMAT より新しければ止める。
+   * pubFmt がない記録（この仕組みより前に公開したもの）は止めない。→ { ok, published }（published = 記録にある形式の版）
+   */
+  function publishGuard(site, format = FORMAT) {
+    const published = num(site && site.pubFmt);
+    return { ok: !(published > num(format)), published };
+  }
   /** 公開用のファイルの場所（選手ページ/site[-<作り直した回数>].json） */
   const fileRel = (site) => SH.pageFileRel({ id: PAGE, gen: site && site.gen });
 
@@ -173,7 +188,7 @@
     }
     const roster = SH.cleanRoster(site.roster);
     const tr = track && track.form && roster.length ? { u: track.form, f: track.f, p: PAGE } : null;
-    return { payload: { app: 'kfr-site', v: 1, name: site.name || '', updatedAt: now, bundles, ...(tr ? { roster, track: tr } : {}) }, media, outs };
+    return { payload: { app: 'kfr-site', v: 1, fmt: FORMAT, name: site.name || '', updatedAt: now, bundles, ...(tr ? { roster, track: tr } : {}) }, media, outs };
   }
 
   /** 見せるプレイリスト・プレーブックの中の、自分の「自分だけ」のもの（db には自分のものしか入っていない）。only・books: 調べるもの（なければ見せる設定のもの全部） */
@@ -198,8 +213,8 @@
     return { cols, names: SH.cleanRoster(roster).map((name, i) => ({ name, cells: cols.map((c) => c.rows[i]), done: cols.every((c) => c.rows[i].done) })) };
   }
 
-  const KFRSite = { PAGE, KINDS, itemId, parseId, siteOf, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table };
+  const KFRSite = { PAGE, KINDS, FORMAT, itemId, parseId, siteOf, publishGuard, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table };
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

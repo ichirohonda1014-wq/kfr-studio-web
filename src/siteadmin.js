@@ -23,6 +23,9 @@ function createSiteAdmin(h) {
   const link = () => (site().fileId ? SH.viewerLink(h.cfg(), site().fileId) : '');
   const nameOf = () => site().name || '選手サイト';
   const changedSince = () => { const s = site(); return !!s.fileId && h.hashOf(build().payload) !== s.pubHash; };
+  /** 新しい形式で公開されていたら、この版では反映できない（中身が消えるため）。理由の文を返す。できるときは '' */
+  const blockedText = () => (ST.publishGuard(site()).ok ? ''
+    : `選手サイトは新しい版のアプリで公開されています。この版で「${upLabel()}」を押すと中身が消えてしまうため、止めています。アプリを更新してから、もう一度押してください。`);
 
   // ------------------------------------------------------------ 見せるものを決める
   /** ほかの人の「自分だけ」のクリップ（この画面には届かない）の数。プレイリストごと */
@@ -99,6 +102,8 @@ function createSiteAdmin(h) {
     try {
       // ほかのコーチが直前に変えた分も入れる（受け取ってから画面に入るまで少し待つ）
       try { await api.teamRefresh(); await new Promise((f) => setTimeout(f, 400)); } catch (_) {}
+      const blocked = blockedText();
+      if (blocked) return toast(blocked, 'err', 12000);
       const p = ST.privates(S.db);
       if (p.playlists.length || p.clips.length) {
         const r = await modal('「自分だけ」のものが入っています', `<p>選手サイトに見せる設定のものの中に、「自分だけ」の${esc(privText(p))}があります。</p>
@@ -123,6 +128,7 @@ function createSiteAdmin(h) {
     clearTimeout(run.timer);
     if (!first) { try { await api.teamRefresh(); await new Promise((f) => setTimeout(f, 400)); } catch (_) {} }
     if (!alive(run)) { if (W.run === run) W.run = null; return; }
+    if (blockedText()) { if (W.run === run) W.run = null; toast(blockedText(), 'err', 12000); h.render(); return; }
     let r;
     try { r = await api.sharePublish({ rel: run.rel, payload: run.payload }); } catch (e) {
       toast(e.message || '公開できませんでした', 'err', 10000);
@@ -134,7 +140,7 @@ function createSiteAdmin(h) {
     if (r.fileId) {
       const old = site().fileId;
       run.at = Date.now();
-      put('playerSite', { id: 'main', gen: run.gen, fileId: r.fileId, publishedAt: run.at, pubHash: run.hash, pubWait: r.waiting || 0 });
+      put('playerSite', { id: 'main', gen: run.gen, fileId: r.fileId, publishedAt: run.at, pubHash: run.hash, pubWait: r.waiting || 0, pubFmt: ST.FORMAT, pubApp: S.version || '' });
       if (old && old !== r.fileId) toast('選手サイトのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
       if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトに反映しました', '', 8000);
       else if (!r.waiting) toast('選手サイトに全部そろいました');
@@ -198,6 +204,7 @@ function createSiteAdmin(h) {
 
   function state() {
     const s = site();
+    if (blockedText()) return { t: blockedText(), k: 'warn', changed: true };
     if (W.starting) return { t: '更新しています…', k: 'warn' };
     const changed = changedSince();
     const more = changed ? `。まだ選手に出していない変更があります（「${upLabel()}」を押すと反映されます）` : '';
@@ -346,7 +353,7 @@ function createSiteAdmin(h) {
       if (!(await confirmBox('URL を作り直しますか？', '前のリンクは使えなくなります（転送されたリンクも開けなくなります）。今の設定の内容で公開し直すので、選手に新しいリンクを送ってください。視聴の記録は残ります。', '作り直す', ''))) return;
       if (W.run) { clearTimeout(W.run.timer); W.run = null; }
       try { await api.shareUnpublish({ rel: ST.fileRel(site()) }); } catch (e) { return toast(e.message, 'err', 6000); }
-      put('playerSite', { id: 'main', gen: (site().gen || 0) + 1, fileId: '', pubHash: '', publishedAt: 0, pubWait: 0 });
+      put('playerSite', { id: 'main', gen: (site().gen || 0) + 1, fileId: '', pubHash: '', publishedAt: 0, pubWait: 0, pubFmt: 0, pubApp: '' });
       return update();
     }
   }
@@ -382,4 +389,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

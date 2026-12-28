@@ -14,7 +14,7 @@
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: KFRSite.PAGE, tab: 'items', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false };
+  const Z = { page: KFRSite.PAGE, tab: 'items', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false, showLink: {} };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -202,10 +202,13 @@ S.views.share = (() => {
         <button class="btn sec sm" data-${act}="menu">…</button>
       </div>`,
     keyNote: () => (cfg().apiKey ? '' : `<div class="sp-note">公開するには、管理者が Google の鍵を入れる必要があります。中身は先に用意できます。${isAdmin() ? ' <button class="btn sm" data-spcfg>鍵を入れる</button>' : ''}</div>`),
+    // リンクは鍵を含むので、既定では伏せ字で出す（表示を押したときだけ全体）。コピー・LINE・開くは元のリンクを使う
     link: ({ act, url, note }) => {
       const off = url ? '' : ' disabled';
+      const shown = !!Z.showLink[act];
       return `<div class="sp-link"><span class="small muted">${note}</span>
-        <div class="sp-linkrow"><input class="inp" readonly value="${esc(url)}" placeholder="公開すると、ここにリンクが出ます">
+        <div class="sp-linkrow"><input class="inp" readonly value="${esc(shown ? url : SH.maskLink(url))}" placeholder="公開すると、ここにリンクが出ます" aria-label="選手へのリンク${shown ? '' : '（伏せ字）'}">
+          <button class="btn sec sm" data-${act}="showlink" aria-pressed="${shown}"${off}>${shown ? '隠す' : '表示'}</button>
           <button class="btn sec sm" data-${act}="copy"${off}>コピー</button><button class="btn sm" data-${act}="line"${off}>LINEで送る</button>
           <button class="btn sec sm" data-${act}="openurl" title="選手の画面を開いて確かめます"${off}>開いて確かめる ↗</button></div></div>`;
     },
@@ -591,6 +594,8 @@ S.views.share = (() => {
   el.addEventListener('click', async (e) => {
     const t = e.target;
     if (t.closest('[data-spcfg]')) return configBox();
+    const showLink = t.closest('[data-site="showlink"], [data-pa="showlink"]');
+    if (showLink) { const act = 'site' in showLink.dataset ? 'site' : 'pa'; Z.showLink[act] = !Z.showLink[act]; return render(); }
     if (SITE.click(t)) return;
     if (t.closest('#spNew, #spNew2')) return newPage();
     if (t.closest('#spCfg')) return configBox();
@@ -670,4 +675,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged };
 })();
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

@@ -909,4 +909,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayCore; else root.KFRPlayCore = KFRPlayCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

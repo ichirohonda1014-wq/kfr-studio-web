@@ -250,4 +250,4 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .pv-memo { margin: 8px 0 0; white-space: pre-wrap; }
 .pv-memo:empty { display: none; }
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */

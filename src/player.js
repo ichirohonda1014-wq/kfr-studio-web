@@ -120,12 +120,13 @@ class Player {
   /*
    * 映像を開くときも、再生中に読み込み（バッファ待ち）が起きたときも、
    * 0.6秒以上続いたら「読み込み中です」を出す。終わったら消して、再生したかったなら再生する。
-   * 3分たっても終わらなければ、インターネット接続の確認と「再読み込み」ボタンを出す。
+   * 30秒たっても進み具合（読み込めた所・再生位置・readyState）が変わらなければ、読み込みの失敗として
+   * 理由の見当と「再読み込み」ボタンを出す。少しずつでも進んでいる間は失敗にしない（遅いだけの通信を切らない）。
    */
   _initLoading() {
     const v = this.v;
     this.wantPlay = false;
-    this._ld = { since: 0, showT: 0, tickT: 0 };
+    this._ld = { since: 0, showT: 0, tickT: 0, last: 0, mark: '' };
     const busy = () => this._loadStart();
     // 止まっているときは「今の場面が出せる」(2) で、再生中は「先まで再生できる」(3) で読み込み終わりとする
     const done = () => { if (v.readyState >= (v.paused ? 2 : 3) || !v.getAttribute('src')) this._loadDone(); };
@@ -169,20 +170,40 @@ class Player {
     this._box = b;
     return b;
   }
+  /** 読み込みの進み具合の印。変わっていれば、遅くても進んでいる */
+  _loadMark() {
+    const v = this.v;
+    let buffered = 0;
+    try { if (v.buffered && v.buffered.length) buffered = v.buffered.end(v.buffered.length - 1); } catch (_) {}
+    return `${v.readyState}|${Math.floor((v.currentTime || 0) * 10)}|${Math.floor(buffered * 10)}`;
+  }
+  /** 読み込みが止まった理由の見当（画面の文）。分からなければ通信の確認を案内する */
+  _loadFailReason() {
+    const v = this.v;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'インターネットにつながっていないようです。接続を確かめてください。';
+    if (window.KFR_WEB && !KFR_WEB.tokenOk()) return 'サインインが切れているかもしれません。入り直してから、もう一度試してください。';
+    const code = v.error && v.error.code;
+    if (code === 3 || code === 4) return 'この映像は、この端末では再生できない形かもしれません。別の端末かブラウザで試してください。';
+    if (code === 2 || v.networkState === 3) return '映像を取り寄せられませんでした。インターネット接続を確かめてください。';
+    return `インターネット接続を確かめてください。${window.KFR_WEB || (typeof S !== 'undefined' && S.team && S.team.cloud) ? '' : 'Google ドライブ（パソコン版）が動いているかも確かめてください。'}`;
+  }
   _loadStart() {
     const ld = this._ld;
     if (!this.v.getAttribute('src')) return;
     if (ld.since) return;
-    ld.since = Date.now();
+    ld.since = Date.now(); ld.last = ld.since; ld.mark = this._loadMark();
     clearTimeout(ld.showT); clearInterval(ld.tickT);
     ld.showT = setTimeout(() => { if (ld.since) { this._loadRender(); ld.tickT = setInterval(() => this._loadRender(), 1000); } }, 600);
   }
   _loadRender() {
     if (this._ld.since && this._resting()) return this._rest();
     const b = this._loadBox(); if (!b || !this._ld.since) return;
-    const sec = Math.floor((Date.now() - this._ld.since) / 1000);
-    if (sec >= 180) {
-      b.innerHTML = `<div class="vload-in"><b>読み込みが終わりません</b><small>インターネット接続を確認してください。${window.KFR_WEB || (S.team && S.team.cloud) ? '' : 'Google ドライブ（パソコン版）が動いているかも確かめてください。'}</small><button class="btn sm" data-vreload>再読み込み</button></div>`;
+    const now = Date.now();
+    const sec = Math.floor((now - this._ld.since) / 1000);
+    const mark = this._loadMark();
+    if (mark !== this._ld.mark) { this._ld.mark = mark; this._ld.last = now; }
+    if (now - this._ld.last >= 30000) {
+      b.innerHTML = `<div class="vload-in"><b>映像を読み込めません</b><small>${this._loadFailReason()}</small><button class="btn sm" data-vreload>再読み込み</button></div>`;
     } else {
       b.innerHTML = `<div class="vload-in"><i class="spin"></i><b>読み込み中です…</b>${sec >= 5 ? `<small>${sec}秒 ・ 映像を取り寄せています。終わったら自動で再生します${sec >= 20 ? '<br>よく見る試合は「試合映像」の「編集 ▾」→「' + HERE + 'に保存」を使うと、待たずに再生できます' : ''}</small>` : ''}</div>`;
     }
@@ -480,4 +501,4 @@ function playErrorHtml(g) {
   return block('この映像を再生できません', `${HERE}のファイルが移動・削除されたか、再生できない形式（${esc(g.vcodec || '不明')}）です。「試合映像」タブの「編集 ▾」から元ファイルを選び直してください。`, true);
 }
 
-/* kfr-build:2.24.0-web-20261229-003206 */
+/* kfr-build:2.25.0-web-20261229-011221 */
