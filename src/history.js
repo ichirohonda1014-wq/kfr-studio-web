@@ -1,6 +1,6 @@
 'use strict';
 /*
- * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリスト・プレーブックで共通（画面とテストで共有）。
+ * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリスト・プレーブックと、設定のコード・ラベルで共通（画面とテストで共有）。
  * - core.js の put / del が、クリップ・プレイリスト・プレーブックの「変える前・変えた後」をここに渡す。
  *   1回の操作（同じ瞬間の変更）は、まとめて1回で戻る。
  * - 戻すのは、その操作で変わった項目だけ。その後に別の人（や自分の別の操作）が同じ項目を変えていたら、上書きしない。
@@ -9,6 +9,8 @@
 (function (root) {
   const IGNORE = new Set(['id', 'updatedAt', 'updatedBy', 'createdAt', 'createdBy']);
   const LINKED = { playlists: ['rows', 'items'], pbBlocks: ['text', 'links'] }; // 一緒に戻す項目（片方だけ戻すと食い違う）
+  /** コード・ラベルの設定。戻すときは入れ物から順に戻し、消すときはその逆（中のものが先に外れないように） */
+  const CONFIG = ['codeLists', 'labelSets', 'labelGroups', 'labels', 'codes'];
   const TYPED = new Set(['note', 'text']); // 続けて書く項目（キャプション・プレーブックの行の文字）
   const MERGE_MS = 10000; // 続けて書いた文字は、この間なら1回で戻す
 
@@ -23,9 +25,11 @@
   /**
    * get(coll, id) 今の記録 / put(coll, obj) / del(coll, ids)
    * batch(fn) fn の中の put / del をまとめて1回で書く（件数の多い操作のため）
+   * joinLabels(cur, add, drop) クリップの今のラベルに、足す・外す分だけを当てた並び（ラベルの削除を戻すとき、その後に付けたラベルを残すため）
+   * tag() 操作をした場所（設定での操作は設定でだけ戻す、など。run の only で選ぶ）
    * canRestore(coll, obj) 消したものを戻してよいか（クリップは、試合が残っているときだけ）
    */
-  function createHistory({ get, put, del, canRestore = () => true, batch = (fn) => fn(), now = () => Date.now(), later = (fn) => queueMicrotask(fn), limit = 100 }) {
+  function createHistory({ get, put, del, canRestore = () => true, joinLabels = null, tag = () => '', batch = (fn) => fn(), now = () => Date.now(), later = (fn) => queueMicrotask(fn), limit = 100 }) {
     const undo = [], redo = [];
     let pending = [];
     let applying = false;
@@ -49,7 +53,7 @@
     /** ためた変更を1回分にする。できた（か、まとめた先の）1回分を返す */
     function commit() {
       if (!pending.length) return null;
-      const step = { changes: pending, at: now() };
+      const step = { changes: pending, at: now(), tag: tag() };
       pending = [];
       redo.length = 0;
       const last = undo[undo.length - 1];
@@ -63,7 +67,7 @@
     }
 
     /** 1つの変更を from の状態から to の状態へ。できたら true */
-    function move(c, from, to) {
+    function move(c, from, to, config) {
       const cur = get(c.coll, c.id);
       if (!c[to]) { // 作ったものを消す / 消したものをもう一度消す
         if (!cur) return false;
@@ -81,9 +85,14 @@
       const ok = (f) => same(cur[f], c[from][f]);
       const linked = fields.filter((f) => (LINKED[c.coll] || []).includes(f));
       if (!linked.every(ok)) fields = fields.filter((f) => !linked.includes(f));
-      fields = fields.filter(ok);
-      if (!fields.length) return false;
       const patch = { id: c.id, updatedAt: now() };
+      let joined = false;
+      if (config && joinLabels && c.coll === 'clips' && fields.includes('labels') && !ok('labels')) {
+        const a = c[from].labels || [], b = c[to].labels || [], next = joinLabels(cur.labels || [], b.filter((x) => !a.includes(x)), a.filter((x) => !b.includes(x)));
+        if (!same(next, cur.labels || [])) { patch.labels = next; joined = true; }
+      }
+      fields = fields.filter(ok);
+      if (!fields.length && !joined) return false;
       for (const f of fields) patch[f] = c[to][f] === undefined ? emptyOf(c[from][f]) : clone(c[to][f]);
       put(c.coll, patch);
       return true;
@@ -92,16 +101,19 @@
     function apply(step, back) {
       const [from, to] = back ? ['after', 'before'] : ['before', 'after'];
       // クリップを先に（戻すクリップがある状態で、プレイリストを戻す）
-      const list = [...step.changes].sort((a, b) => (a.coll === 'clips' ? 0 : 1) - (b.coll === 'clips' ? 0 : 1));
+      const rank = (c) => { const i = CONFIG.indexOf(c.coll); return i < 0 ? (c.coll === 'clips' ? 0 : 1) : c[to] ? i - 9 : 9 - i; };
+      const list = [...step.changes].sort((a, b) => rank(a) - rank(b));
+      const config = list.some((c) => CONFIG.includes(c.coll));
       applying = true;
-      try { return { step, done: batch(() => list.filter((c) => move(c, from, to))) }; } finally { applying = false; }
+      try { return { step, done: batch(() => list.filter((c) => move(c, from, to, config))) }; } finally { applying = false; }
     }
 
-    /** 戻す（back）/ やり直す。step を指定すると、その1回分だけ（知らせの「元に戻す」ボタン用） */
-    function run(back, step) {
+    /** 戻す（back）/ やり直す。step を指定すると、その1回分だけ（知らせの「元に戻す」ボタン用）。only(tag) は、対象にする場所 */
+    function run(back, step, only = () => true) {
       commit();
       const src = back ? undo : redo, dst = back ? redo : undo;
-      const i = step ? src.indexOf(step) : src.length - 1;
+      let i = step ? src.indexOf(step) : src.length - 1;
+      if (!step) while (i >= 0 && !only(src[i].tag)) i--;
       if (i < 0) return null;
       const [s] = src.splice(i, 1);
       const r = apply(s, back);
@@ -118,7 +130,7 @@
       }
     }
 
-    return { record, commit, undo: (step) => run(true, step), redo: () => run(false), forget };
+    return { record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget };
   }
 
   /** 知らせの文（例: クリップ3本の削除） */
@@ -132,6 +144,14 @@
       return made && gone ? '行の入れ替え' : made ? `行の追加${made > 1 ? `（${made}行）` : ''}` : gone ? `行の削除${gone > 1 ? `（${gone}行）` : ''}`
         : only('text') ? '文字の変更' : only('order') ? '並べ替え' : only('links') ? '文字に付けた映像の変更' : '行の変更';
     }
+    const cfg = step.changes.filter((c) => CONFIG.includes(c.coll));
+    if (cfg.length) {
+      const gone = cfg.filter((c) => !c.after), made = cfg.filter((c) => !c.before);
+      const pool = gone.length ? gone : made.length ? made : cfg;
+      const coll = CONFIG.find((x) => pool.some((c) => c.coll === x)), xs = pool.filter((c) => c.coll === coll);
+      const what = { codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット', labelGroups: 'ラベルのグループ', labels: 'ラベル' }[coll];
+      return `${what}${xs.length > 1 ? `${xs.length}個` : `「${(xs[0].before || xs[0].after).name || ''}」`}の${gone.length ? '削除' : made.length ? '作成' : '変更'}`;
+    }
     const clips = step.changes.filter((c) => c.coll === 'clips');
     const main = clips.length ? clips : step.changes;
     const isClip = main[0].coll === 'clips';
@@ -140,9 +160,9 @@
     return `${what}の${kind}`;
   }
 
-  const KFRHistory = { createHistory, describe };
+  const KFRHistory = { createHistory, describe, CONFIG };
   if (typeof module === 'object' && module.exports) module.exports = KFRHistory;
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

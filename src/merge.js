@@ -219,6 +219,39 @@
   }
 
   /**
+   * 最近削除した試合（新しい順）。記録は消した後も残っているので、削除の印を取り消せば戻せる。
+   * 映像ファイルは Google ドライブのゴミ箱にあり、30日で消えるので、days より前のものは出さない。
+   * clips は試合と一緒に消えたクリップ（同じ人が同じときに消したもの。先に1本ずつ消したものは入れない）
+   */
+  const TOGETHER_MS = 5000;
+  function deletedGames(team, all, me, { now = Date.now(), days = 30 } = {}) {
+    const { acc, roles } = resolve(team, all);
+    const out = new Map();
+    const val = (r, f) => (r[f] ? r[f][0] : undefined);
+    for (const [k, r] of Object.entries(acc)) {
+      if (!k.startsWith('games/') || !r._del || !r._del[0] || val(r, 'kind') === 'single' || now - r._del[1] > days * 86400000) continue;
+      if (!coachRole(roles[lc(me)] || 'player') && lc(val(r, 'createdBy')) !== lc(me)) continue; // 戻せる人（削除と同じ決まり）にだけ
+      out.set(k.slice(6), { id: k.slice(6), title: val(r, 'title') || '', date: val(r, 'date') || '', video: val(r, 'video') || {}, thumbRel: val(r, 'thumbRel') || '', gone: val(r, 'gone') || {}, by: r._del[2], t: r._del[1], clips: [] });
+    }
+    for (const [k, r] of Object.entries(acc)) {
+      const g = k.startsWith('clips/') && r._del && r._del[0] && out.get(val(r, 'gameId'));
+      if (g && r._del[2] === g.by && Math.abs(r._del[1] - g.t) < TOGETHER_MS) g.clips.push(k.slice(6));
+    }
+    return [...out.values()].sort((a, b) => b.t - a.t);
+  }
+  /** 消えて外れたクリップ（ids）を、前の並び（prev）の元の位置に近い所へ戻した並び */
+  function reinsert(cur, prev, ids) {
+    const out = [...cur], back = new Set(ids);
+    prev.forEach((id, i) => {
+      if (!back.has(id) || out.includes(id)) return;
+      let at = 0;
+      for (let j = i - 1; j >= 0; j--) { const p = out.indexOf(prev[j]); if (p >= 0) { at = p + 1; break; } }
+      out.splice(at, 0, id);
+    });
+    return out;
+  }
+
+  /**
    * 権限や一番の管理者を変える前に: 変えると無効になる記録（その人が書いたコード・ラベル・トリミング・削除など）を、
    * 変える人（管理者）の記録へ写す分を求める。時刻は元のまま写すので、ほかの人の新しい変更は消えない。
    *   mine … 変える人の記録ファイルの名前と email / extra … 一緒に書く変更 [{ k, f, t }] / after … 変えた後の チーム.json（引き継ぎのとき）
@@ -280,10 +313,10 @@
     return o;
   }
 
-  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam, carry, nextTeam, syncOf, DATA_VERSION, tooNew,
+  const KFRMerge = { TEAM_COLLS, COACH_ONLY, ADMIN_COLLS, ADMIN_FIELDS, COACH_FIELDS, coachRole, lc, safeName, computeRoles, mergeTeam, deletedGames, reinsert, carry, nextTeam, syncOf, DATA_VERSION, tooNew,
     UNKNOWN_OWNER, timelineOwner, timelineClips, timelineOwners, copyForTimeline };
   if (typeof module === 'object' && module.exports) module.exports = KFRMerge;
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

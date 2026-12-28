@@ -261,6 +261,7 @@ function applyMerge(first) {
     for (const c of changedColls) changed(c);
     if (roleChanged) changed('role');
     if (ownerWas !== S.owner) { changed('members'); ownerChanged(ownerWas); }
+    showOverlaps(OVERLAP.check(TEAM.files, get, S.me));
   }
 }
 
@@ -270,10 +271,12 @@ function teamWrite(ops) {
   const now = Date.now();
   // 時刻は「今」か「今ある値の時刻 + 1」の新しい方。Mac の時計が遅れていても、見てから直した変更が負けないように（P2-3）
   const patches = ops.map((op) => {
-    const k = `${op.coll}/${op.id}`, f = op.del ? { _del: true } : op.data;
+    const k = `${op.coll}/${op.id}`, f = op.del ? { _del: true, ...op.data } : op.data;
     // 公開範囲と「プレーブックに入れて公開した印」は時刻を比べるので、どちらを書くときも両方より新しくする
     const flds = Object.keys(f), pair = op.coll === 'clips' && (f.visibility !== undefined || f.opened !== undefined) ? ['visibility', 'opened'] : [];
-    return { k, f, t: Math.max(now, newestTs(k, [...flds, ...pair]) + 1) };
+    const t = Math.max(now, newestTs(k, [...flds, ...pair]) + 1);
+    if (op.old) OVERLAP.note(op.coll, op.id, f, op.old, t, S.offline);
+    return { k, f, t };
   });
   sendPatches(patches);
 }
@@ -360,26 +363,38 @@ function put(coll, items, { silent = false, history = true } = {}) {
     if (history && Object.keys(patch).length && undoable(coll)) HISTORY.record(coll, it.id, old, merged);
     if (i >= 0) S.db[coll][i] = merged; else S.db[coll].push(merged);
     out.push(merged);
-    if (Object.keys(patch).length) ops.push({ coll, id: it.id, data: patch });
+    if (Object.keys(patch).length) ops.push({ coll, id: it.id, data: patch, old });
   }
   written(ops, silent ? '' : coll);
   return out;
 }
 
 // ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト・プレーブック共通。src/history.js）
-const HISTORY_TABS = ['analyze', 'clips', 'playlists', 'playbook']; // ここでした操作だけを覚える
-const undoable = (coll) => (['playbooks', 'pbBlocks'].includes(coll) ? S.tab === 'playbook' : (coll === 'clips' || coll === 'playlists') && HISTORY_TABS.includes(S.tab));
+const HISTORY_TABS = ['analyze', 'clips', 'playlists', 'playbook', 'settings']; // ここでした操作だけを覚える
+const undoable = (coll) => (['playbooks', 'pbBlocks'].includes(coll) ? S.tab === 'playbook' : (coll === 'clips' || coll === 'playlists' || KFRHistory.CONFIG.includes(coll)) && HISTORY_TABS.includes(S.tab));
+/** 設定での操作は設定でだけ、ほかの画面の操作はほかの画面でだけ戻す（見えていない所が変わらないように） */
+const historyHere = (tag) => (tag === 'settings') === (S.tab === 'settings');
 const HISTORY = KFRHistory.createHistory({
   get: (coll, id) => get(coll, id),
   put: (coll, it) => put(coll, it),
   del: (coll, ids) => del(coll, ids),
   batch: together,
+  tag: () => S.tab,
+  joinLabels: (cur, add, drop) => {
+    const out = cur.filter((id) => !drop.includes(id));
+    for (const id of add) {
+      const l = label(id), g = l && get('labelGroups', l.groupId);
+      if (!l || out.includes(id) || (g && g.exclusive && out.some((x) => (label(x) || {}).groupId === g.id))) continue; // 「どれか1つ」で、もう別のものを選んでいる
+      out.push(id);
+    }
+    return out;
+  },
   canRestore: (coll, it) => coll !== 'clips' || !!game(it.gameId), // 試合が消えたクリップは戻さない
 });
 
 /** 戻す（back）・やり直す。step は「この操作だけ戻す」とき（知らせの「元に戻す」ボタン） */
 function runHistory(back, step) {
-  const r = back ? HISTORY.undo(step) : HISTORY.redo();
+  const r = back ? HISTORY.undo(step, historyHere) : HISTORY.redo(historyHere);
   const verb = back ? '元に戻' : 'やり直';
   if (!r) return toast(back ? '元に戻す操作はありません' : 'やり直す操作はありません');
   if (!r.done.length) return toast(`その後に変更があったので、${KFRHistory.describe(r.step)}は${verb}せませんでした`, 'err', 5000);
@@ -388,6 +403,8 @@ function runHistory(back, step) {
   if (S.tab === 'analyze' && back1.length === 1) S.views.analyze.showRestored(back1[0].id);
   toast(`${KFRHistory.describe(r.step)}を${back ? '取り消しました' : 'やり直しました'}`);
 }
+/** 「元に戻す」ボタン付きの知らせ（直前の操作の分） */
+function undoToast(msg, step = HISTORY.commit()) { toast(msg, '', 7000, step ? ['元に戻す', () => runHistory(true, step)] : null); }
 /** ⌘Z・⌘⇧Z なら実行して true */
 function historyKey(e) {
   const c = comboOf(e);
@@ -429,7 +446,7 @@ function del(coll, ids) {
   const set = new Set(ids);
   const ops = ids.map((id) => ({ coll, id, del: true }));
   const upd = (c, id, data) => ops.push({ coll: c, id, data });
-  const keep = undoable(coll); // クリップ・プレイリストを消す操作だけ覚える（試合やラベルの削除は戻さない）
+  const keep = undoable(coll); // 試合の削除は覚えない（「最近削除した試合」から戻す。restoreGame）
   if (keep) for (const x of S.db[coll]) if (set.has(x.id)) HISTORY.record(coll, x.id, x, null);
   S.db[coll] = S.db[coll].filter((x) => !set.has(x.id));
   let goneClips = coll === 'clips' ? set : null;
@@ -441,16 +458,65 @@ function del(coll, ids) {
   if (goneClips) {
     for (const p of S.db.playlists) {
       const items = (p.items || []).filter((id) => !goneClips.has(id));
-      if (items.length !== (p.items || []).length) { if (keep) HISTORY.record('playlists', p.id, p, { ...p, items }); p.items = items; upd('playlists', p.id, { items }); }
+      if (items.length !== (p.items || []).length) {
+        if (coll === 'games') for (const op of ops) if (op.coll === 'games') ((op.data = op.data || { gone: {} }).gone)[p.id] = p.items; // 試合を戻すとき、プレイリストの元の位置に戻すため
+        if (keep) HISTORY.record('playlists', p.id, p, { ...p, items }); p.items = items; upd('playlists', p.id, { items }); }
     }
   }
   if (coll === 'labels') {
     for (const c of S.db.clips) {
-      if (c.labels && c.labels.some((id) => set.has(id))) { c.labels = c.labels.filter((id) => !set.has(id)); upd('clips', c.id, { labels: c.labels }); }
+      if (c.labels && c.labels.some((id) => set.has(id))) { if (keep) HISTORY.record('clips', c.id, c, { ...c, labels: c.labels.filter((id) => !set.has(id)) }); c.labels = c.labels.filter((id) => !set.has(id)); upd('clips', c.id, { labels: c.labels }); }
     }
   }
-  if (coll === 'labelGroups') for (const l of S.db.labels) if (set.has(l.groupId)) { l.groupId = ''; upd('labels', l.id, { groupId: '' }); }
+  if (coll === 'labelGroups') for (const l of S.db.labels) if (set.has(l.groupId)) { if (keep) HISTORY.record('labels', l.id, l, { ...l, groupId: '' }); l.groupId = ''; upd('labels', l.id, { groupId: '' }); }
   written(ops, coll);
+}
+
+/** 「最近削除した試合」から記録を戻す（x: KFRMerge.deletedGames の1件）。試合・一緒に消えたクリップの削除の印を取り消し、プレイリストに入れ直す */
+function restoreGame(x) {
+  const undel = (coll, id, data) => ({ coll, id, data: { _del: false, ...data } });
+  const back = new Set(x.clips);
+  const ops = [undel('games', x.id, { gone: null }), ...x.clips.map((id) => undel('clips', id))];
+  for (const p of S.db.playlists) {
+    const cur = p.items || [];
+    const prev = x.gone[p.id] || (p.rows || []).flatMap((r) => r.items || []); // 前の版で消した試合は、行に残っている並びから
+    const items = KFRMerge.reinsert(cur, prev, prev.filter((id) => back.has(id)));
+    if (items.length !== cur.length) ops.push({ coll: 'playlists', id: p.id, data: { items } });
+  }
+  teamWrite(ops);
+  applyMerge(false);
+}
+
+// ------------------------------------------------------------------ 同じ所を2人で直したときの知らせ（src/overlap.js）
+const OVERLAP = KFROverlap.createOverlap({
+  gone: (id) => !get('clips', id) && wasDeleted('clips', id),
+  rebase: (e, cur) => (e.coll === 'panels' && e.f === 'items' ? KFRPadCore.withoutMine(e.old || [], e.v || [], cur || []) : null), // ボタンの配置は、自分の変更が残っていれば知らせない
+});
+const overlapName = (h) => auditItemName(`${h.coll}/${h.id}`);
+function showOverlaps(hits) {
+  if (!hits.length) return;
+  const h = hits[0];
+  toast(hits.length > 1 ? `ほかの人も同じ所を直したので、${hits.length}件がその人の内容になりました`
+    : `${userName(h.by)}さんも${COLL_NAME[h.coll]}「${overlapName(h)}」の${KFROverlap.fieldNames(h)}を直したので、${userName(h.by)}さんの内容になりました`, '', 20000, ['見くらべる', () => openOverlaps(hits)]);
+}
+async function openOverlaps(hits) {
+  for (const h of hits) {
+    const cur = get(h.coll, h.id); if (!cur) continue;
+    const who = `${esc(userName(h.by))}さん`, pads = h.coll === 'panels' && h.fields.includes('items'), order = h.coll === 'playlists' && h.mine.items;
+    const texts = h.fields.filter((f) => typeof h.mine[f] === 'string');
+    const box = (title, v) => `<div class="fld"><span>${title}</span><div class="ovl">${esc(v || '（空）').replace(/\n/g, '<br>')}</div></div>`;
+    const r = await modal(`${COLL_NAME[h.coll]}「${overlapName(h)}」`, `<p>${who}も、ほぼ同時に${KFROverlap.fieldNames(h)}を直しました。今は${who}の内容です。</p>
+      ${texts.map((f) => box('自分の内容', h.mine[f]) + box(`${who}の内容（今）`, cur[f])).join('')}
+      ${pads ? '<p class="muted small">「両方の変更を入れる」を押すと、自分が動かしたボタンだけを今の配置に入れます。同じボタンは自分の方になります。</p>' : ''}
+      ${order ? `<p class="muted small">並びを自分のものに戻しても、${who}が足したクリップは残します。</p>` : ''}`,
+    [['cancel', 'このままにする', 'sec'], ['ok', pads ? '両方の変更を入れる' : '自分の内容に戻す', '']], { width: 520 });
+    const now = get(h.coll, h.id);
+    if (r.act !== 'ok' || !now) continue;
+    const p = OVERLAP.back(h, now);
+    if (pads) p.items = KFRPadCore.mergeItems(h.old.items || [], h.mine.items, now.items || []);
+    put(h.coll, { id: h.id, ...p });
+    toast(pads ? '両方の変更を入れました' : '自分の内容に戻しました');
+  }
 }
 
 /** チームのデータを読み込み、他の人の変更（Google ドライブの同期で届く）を受け取る */
@@ -771,21 +837,62 @@ async function promptBox(title, labelText, value = '') {
   return r.act === 'ok' ? String(r.vals.v || '').trim() : null;
 }
 
+/** 読み上げの機能（VoiceOver など）を使う人にだけ伝える。画面には出ない */
+let sayTimer = null;
+function say(text) {
+  const el = $('#say'); if (!el) return;
+  el.textContent = ''; clearTimeout(sayTimer); // 同じ文でも、もう一度読むように
+  sayTimer = setTimeout(() => { el.textContent = text; }, 60);
+}
+
+/** メニューで次に選ぶ番号。まだ選んでいなければ ↓ は先頭・↑ は最後。端まで行くと反対の端へ */
+const menuStep = (n, i, d) => (!n ? -1 : i < 0 ? (d > 0 ? 0 : n - 1) : (i + d + n) % n);
+/**
+ * 開いているメニューのキー操作: ↑↓ で選び、Return で決定、Esc で閉じる。
+ * Space・Tab とほかのキーは、今までどおり画面の操作（再生・停止など）に回す。やめる関数を返す
+ */
+function menuKeys(root, { isOpen, close }) {
+  const items = () => $$('button', root);
+  const mark = (b) => items().forEach((x) => x.classList.toggle('cur', x === b));
+  const modals = $$('.ov').length;
+  const key = (e) => {
+    if (!isOpen()) return off();
+    if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if ($$('.ov').length > modals) return; // 後から開いた確認の画面が先
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!d && e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') { off(); close(); return; }
+    const list = items(), i = list.findIndex((b) => b.classList.contains('cur'));
+    if (d) {
+      const b = list[menuStep(list.length, i, d)]; if (!b) return;
+      mark(b); b.scrollIntoView({ block: 'nearest' }); say(b.innerText);
+    } else if (i >= 0 && !e.repeat) list[i].click();
+  };
+  const point = (e) => mark(e.target.closest('button')); // マウスとキーで、選んでいる所を1つにする
+  const leave = () => mark(null);
+  const off = () => { window.removeEventListener('keydown', key, true); root.removeEventListener('mousemove', point); root.removeEventListener('mouseleave', leave); mark(null); };
+  window.addEventListener('keydown', key, true); // どの画面のキー操作より先に
+  root.addEventListener('mousemove', point); root.addEventListener('mouseleave', leave);
+  return off;
+}
+
 /** 小さなポップアップメニュー。items: [{label, value, color, checked, sep}] */
 function popMenu(anchor, items) {
   return new Promise((resolve) => {
     document.querySelectorAll('.pop').forEach((p) => p.remove());
     const m = document.createElement('div');
-    m.className = 'pop';
+    m.className = 'pop'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map((it, i) => it.sep ? '<div class="pop-sep"></div>' :
       it.head ? `<div class="pop-head">${esc(it.head)}</div>` :
-      `<button data-i="${i}">${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
+      `<button data-i="${i}" role="menuitem"${it.checked ? ' aria-current="true"' : ''}>${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     const mh = m.offsetHeight, mw = m.offsetWidth;
     m.style.left = clamp(r.left, 8, innerWidth - mw - 8) + 'px';
     m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
-    const close = (v) => { m.remove(); document.removeEventListener('mousedown', out, true); resolve(v); };
+    const close = (v) => { off(); m.remove(); document.removeEventListener('mousedown', out, true); resolve(v); };
+    const off = menuKeys(m, { isOpen: () => m.isConnected, close: () => close(null) });
     const out = (e) => { if (!m.contains(e.target)) close(null); };
     m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) close(items[+b.dataset.i].value); });
     setTimeout(() => document.addEventListener('mousedown', out, true), 0);
@@ -884,26 +991,36 @@ function startJob(label) {
   renderJobs();
   return id;
 }
+let jobTimer = null, jobsOpen = false;
+/** 上には1つにまとめて出し（押すと全部の一覧）、いくつ動いていても「モード」の字を押しつぶさない */
 function renderJobs() {
   const el = $('#jobs');
-  const list = Object.values(JOBS);
-  el.innerHTML = list.map((j) => `<div class="job ${j.state}" title="${esc(j.message || '')}">
-      <div class="job-l">${esc(j.label)}<small>${esc(j.message || '')}</small></div>
-      <div class="job-bar"><i style="width:${Math.round((j.ratio || 0) * 100)}%"></i></div>
-      ${j.state === 'running' || j.state === 'queued' ? `<button class="x" data-cancel="${j.id}" title="中止">×</button>` : ''}
-    </div>`).join('');
+  const now = Date.now(), list = KFRJobInfo.order(Object.values(JOBS)), top = list[0];
+  if (!top) jobsOpen = false;
+  el.innerHTML = !top ? '' : `<button class="job-sum ${top.state}" data-jobs aria-expanded="${jobsOpen}" title="${esc(`${top.label}\n${KFRJobInfo.text(top, now)}\n（押すと一覧と中止）`)}">
+      <b>${top.state === 'queued' ? '待機' : top.state === 'error' ? '失敗' : Math.round((top.ratio || 0) * 100) + '%'}</b>
+      <span class="job-l">${esc(top.label)}<small>${esc(KFRJobInfo.text(top, now))}</small></span>${list.length > 1 ? `<i>${list.length}件</i>` : ''}</button>
+    ${jobsOpen ? `<div class="job-list">${list.map((j) => `<div class="job ${j.state}">
+      <div class="job-l">${esc(j.label)}<small>${esc(KFRJobInfo.text(j, now))}</small><div class="job-bar"><i style="width:${Math.round((j.ratio || 0) * 100)}%"></i></div></div>
+      ${j.state === 'running' || j.state === 'queued' ? `<button class="x" data-cancel="${j.id}" title="中止" aria-label="${esc(j.label)} を中止">×</button>` : ''}
+    </div>`).join('')}</div>` : ''}`;
+  clearTimeout(jobTimer);
+  if (list.some((j) => j.state === 'running')) jobTimer = setTimeout(renderJobs, 5000); // 進み具合が届かない間も、残り時間を新しくする
 }
 function initJobs() {
   api.on('job', (j) => {
     JOBS[j.id] = Object.assign(JOBS[j.id] || {}, j);
+    KFRJobInfo.track(JOBS[j.id], Date.now());
     if (['done', 'cancelled'].includes(j.state)) setTimeout(() => { delete JOBS[j.id]; renderJobs(); }, j.state === 'done' ? 2500 : 1200);
     if (j.state === 'error') setTimeout(() => { delete JOBS[j.id]; renderJobs(); }, 8000);
     renderJobs();
   });
   $('#jobs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-cancel]');
-    if (b) api.cancelJob(b.dataset.cancel);
+    if (b) return api.cancelJob(b.dataset.cancel);
+    if (e.target.closest('[data-jobs]')) { jobsOpen = !jobsOpen; renderJobs(); }
   });
+  document.addEventListener('mousedown', (e) => { if (jobsOpen && !e.target.closest('#jobs')) { jobsOpen = false; renderJobs(); } });
 }
 
 /** ジョブ系APIのエラーを共通処理 */
@@ -1050,6 +1167,7 @@ function setHealth(h) {
   renderSaveState();
   if (!first && was === S.offline && joined) changed('offline'); // 待っていたこと（途中の送り直しなど）を始める
   if (first || was === S.offline) return;
+  if (!S.offline) OVERLAP.online(Date.now());
   if (!S.offline) toast('インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
   changed('offline');
 }
@@ -1268,4 +1386,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

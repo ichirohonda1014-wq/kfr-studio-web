@@ -997,13 +997,15 @@
   }
   /** 仕事の進み具合・中止・失敗の知らせをまとめる */
   async function runJob(jobId, label, fn) {
-    job(jobId, { state: 'running', ratio: 0, message: '順番を待っています…', label });
+    job(jobId, { state: 'running', ratio: 0, message: '準備しています…', label });
     try {
       const r = await fn(() => !!JOBC[jobId]);
       job(jobId, { state: 'done', ratio: 1, message: 'できました' });
       return r;
     } catch (e) { job(jobId, { state: e.cancelled ? 'cancelled' : 'error', message: e.message }); throw e; }
   }
+  /** 変換の順番を待つ。待っている間は「あと何件」を出す */
+  const inLine = (jobId, fn) => KFR_CONV.queue(fn, (n) => { if (!JOBC[jobId]) job(jobId, { ahead: n, ...(n ? {} : { message: '始めています…' }) }); }, () => !!JOBC[jobId]);
   const stopIf = (c) => { if (c()) throw Object.assign(new Error('中止しました'), { cancelled: true }); };
   // ---------------------------------------------------------------- クリップごとのサムネイル（プレイリストの一覧など）
   const CTHUMB = 'cthumb|', CTHUMB_MAX = 400;
@@ -1064,7 +1066,7 @@
     const srcs = items.map((it) => { const L = LOCAL[it.file]; if (!L) throw new Error('元のファイルが見つかりません。もう一度選んでください'); return L.file; });
     return runJob(jobId, `${items.length}本をつなげる: ${title}`, async (cancelled) => {
       const show = (r, m, phase) => { job(jobId, { ratio: r, message: m }); emit('gameadd', { gameId, phase, ratio: r }); };
-      const made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.join(srcs, items.map((it) => it.info), { cancelled, onProgress: (r) => show(r * 0.7, `つなげています ${pct(r)}（${KEEP}）`, 'join') }); });
+      const made = await inLine(jobId, () => { stopIf(cancelled); return KFR_CONV.join(srcs, items.map((it) => it.info), { cancelled, onProgress: (r) => show(r * 0.7, `つなげています ${pct(r)}（${KEEP}）`, 'join') }); });
       const up = await sendMade(made, 'games', `${sanitize(title)} [${gameId}].mp4`, (r) => show(0.7 + r * 0.3, `アップロード中 ${pct(r)}（${KEEP}）`, 'join'), cancelled, gameId);
       return { ...up, transcoded: made.transcoded, height: made.height, duration: made.duration };
     });
@@ -1077,7 +1079,7 @@
         const it = items[i];
         if (H.rel2id[it.out] && !shareBroken(it.out)) continue;
         const at = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}本目: ${m}（${KEEP}）` });
-        const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.cut(await driveSrc(it.rel), it.start, it.end, { cancelled, onProgress: (r) => at(r * 0.7, '切り出し中') }); });
+        const made = await inLine(jobId, async () => { stopIf(cancelled); return KFR_CONV.cut(await driveSrc(it.rel), it.start, it.end, { cancelled, onProgress: (r) => at(r * 0.7, '切り出し中') }); });
         await checkMade(made, it.end - it.start);
         await sendMade(made, 'shareMedia', it.out.split('/').pop(), (r) => at(0.7 + r * 0.3, 'アップロード中'), cancelled);
       }
@@ -1089,7 +1091,7 @@
     return runJob(jobId, `選手用の軽い版: ${title}`, async (cancelled) => {
       await scanMedia();
       if (H.rel2id[out] && !shareBroken(out)) return { rel: out };
-      const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.lite(await driveSrc(rel), { cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.8, message: `軽くしています ${pct(r)}（${KEEP}）` }) }); });
+      const made = await inLine(jobId, async () => { stopIf(cancelled); return KFR_CONV.lite(await driveSrc(rel), { cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.8, message: `軽くしています ${pct(r)}（${KEEP}）` }) }); });
       await checkMade(made, +duration || 0);
       return sendMade(made, 'shareMedia', out.split('/').pop(), (r) => job(jobId, { ratio: 0.8 + r * 0.2, message: `アップロード中 ${pct(r)}` }), cancelled);
     });
@@ -1122,7 +1124,7 @@
       const base = rel.split('/').pop().replace(/\.[^.]+$/, '').replace(/（削除済み \d+）$/, '');
       upSet(id, { trim: { from: rel } });
       try {
-        made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.trim(src, ranges, { cancelled, onProgress: (r) => show(r * 0.5, `${own ? '' : '映像を受け取りながら、'}トリミングした部分を抜いています ${pct(r)}`) }); });
+        made = await inLine(jobId, () => { stopIf(cancelled); return KFR_CONV.trim(src, ranges, { cancelled, onProgress: (r) => show(r * 0.5, `${own ? '' : '映像を受け取りながら、'}トリミングした部分を抜いています ${pct(r)}`) }); });
         if (made.blob.size >= src.size) { await made.drop(); throw new Error('小さくなりませんでした。元の映像はそのままです'); }
       } catch (e) { await upDrop(id); throw e; }
       t = { from: rel, name: `${base}（削除済み ${Date.now()}）.mp4`, removed: made.removed, size: made.blob.size };
@@ -1189,7 +1191,7 @@
     return runJob(jobId, label, async (cancelled) => {
       const [w, h] = KFR_REC.PRESETS[preset] || KFR_REC.PRESETS['1080p'];
       for (const it of list) it.src = seen[it.gameId || it.rel];
-      const made = await KFR_CONV.queue(() => { stopIf(cancelled); return KFR_CONV.compose(list, { w, h, gap: gapSeconds, draw: KFR_REC.drawText, cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.98, message: `書き出し中 ${pct(r)}（${KEEP}）` }) }); });
+      const made = await inLine(jobId, () => { stopIf(cancelled); return KFR_CONV.compose(list, { w, h, gap: gapSeconds, draw: KFR_REC.drawText, cancelled, onProgress: (r) => job(jobId, { ratio: r * 0.98, message: `書き出し中 ${pct(r)}（${KEEP}）` }) }); });
       return saveMade(made, name, output);
     });
   }
@@ -1206,7 +1208,7 @@
       for (let i = 0; i < items.length; i++) {
         const it = items[i], show = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}  ${it.title}${m ? '  ' + m : ''}（${KEEP}）` });
         if (!direct) { stopIf(cancelled); const r = await recordOne([recItem(it)], { preset: '1080p', cancelled, onProgress: (x) => show(x, '録画中') }); outs.push(await saveOut(r.blob, it.title, r.ext, dir)); continue; }
-        const made = await KFR_CONV.queue(async () => { stopIf(cancelled); return KFR_CONV.master(await exportSrc(it, seen), it.start, it.end, { cancelled, onProgress: show }); });
+        const made = await inLine(jobId, async () => { stopIf(cancelled); return KFR_CONV.master(await exportSrc(it, seen), it.start, it.end, { cancelled, onProgress: show }); });
         outs.push((await saveMade(made, it.title, dir)).output);
       }
       return outs;
@@ -1244,7 +1246,7 @@
     if ((!info.asIs || playable === false) && window.KFR_CONV && await KFR_CONV.supported()) {
       return runJob(jobId, `チームのフォルダへ: ${title}`, async (cancelled) => {
         const show = (r) => { job(jobId, { ratio: r * 0.6, message: `再生できる形式（mp4）に変換中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'convert', ratio: r }); };
-        const made = await KFR_CONV.queue(async () => {
+        const made = await inLine(jobId, async () => {
           stopIf(cancelled);
           const force = info.mp4 && playable === false; // mp4 なのに再生できないときは、入れ物を替えても直らない
           let r = await KFR_CONV.convert(L.file, { force, cancelled, onProgress: show });
@@ -1318,7 +1320,7 @@
       if (id) return void window.open(`https://drive.google.com/file/d/${id}/view`, '_blank', 'noopener'); // Finder の代わり
       toast(savedTo === 'picked' ? '選んだ場所に保存しました' : 'ダウンロードしました（ブラウザのダウンロード先に保存されています）', '', 5000);
     },
-    cancelJob: async (id) => { JOBC[id] = true; },
+    cancelJob: async (id) => { JOBC[id] = true; job(id, { ahead: 0, message: '中止します…' }); if (window.KFR_CONV) KFR_CONV.tell(); },
     /** 新しい版があるか: 公開ページの version.json（make-web が置く）と、いま開いている画面の版を比べる */
     checkUpdate: async () => {
       const cur = window.KFR_WEB_VERSION || '', [v, built = ''] = cur.split('-web-');
@@ -1379,4 +1381,4 @@
   };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

@@ -185,6 +185,7 @@ const KFRPads = (() => {
     const std = () => K.autoLayout({ codes: codeRefs(g), groups: groupsOf(g) }, rid);
     const E = { name: src ? src.name : `配置${listFor(g).length + 1}`, items: src ? itemsOf(g, src) : std(), sel: new Set(), hist: [], fut: [], z: 1, snap: true };
     const first = JSON.stringify([E.name, E.items]);
+    const opened = { name: E.name, items: JSON.parse(JSON.stringify(E.items)) }; // 開いたときの形（保存するとき、自分が変えた分だけを今の配置に入れる）
     return new Promise((resolve) => {
       const ov = document.createElement('div');
       ov.className = 'ov';
@@ -259,11 +260,19 @@ const KFRPads = (() => {
 
       const close = (r) => { document.removeEventListener('keydown', key, true); ov.remove(); resolve(r); };
       const save = (nid) => {
-        const isNew = !get('panels', nid);
-        const [p] = put('panels', { id: nid, name: E.name.trim() || '配置', base: baseOf(g), setId: gameLabelSet(g), items: K.clean(E.items, hasOf(g)), ...(isNew ? { createdAt: Date.now() } : {}) }, { silent: true });
+        const now = get('panels', nid), isNew = !now;
+        let items = K.clean(E.items, hasOf(g)), name = E.name.trim() || '配置', other = '';
+        if (now) { // 編集している間に、ほかの人が同じ配置を保存していたら、両方の変更を残す
+          const latest = itemsOf(g, now);
+          if (JSON.stringify([now.name, latest]) !== JSON.stringify([opened.name, opened.items])) {
+            items = K.mergeItems(opened.items, items, latest); other = userName(now.updatedBy);
+            if (E.name === opened.name) name = now.name;
+          }
+        }
+        const [p] = put('panels', { id: nid, name, base: baseOf(g), setId: gameLabelSet(g), items, ...(isNew ? { createdAt: Date.now() } : {}) }, { silent: true });
         if (!p) return;
         pick(g, p.id); close(true); changed('panels');
-        toast(`配置「${p.name}」を保存しました`);
+        toast(`配置「${p.name}」を保存しました${other ? `（編集している間に${other === '自分' ? '別の画面で' : `${other}さんが`}変えた分も残しました）` : ''}`, '', other ? 7000 : 3200);
       };
       async function cancel() {
         if (JSON.stringify([E.name, E.items]) !== first && !(await confirmBox('変更を捨てますか？', '保存していない配置の変更は消えます。', '捨てる'))) return;
@@ -420,4 +429,4 @@ const KFRPads = (() => {
   return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

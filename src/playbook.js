@@ -1193,4 +1193,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

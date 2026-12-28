@@ -9,7 +9,7 @@ S.views.clips = (() => {
     listed: [], limit: 0, cond: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
     view: 'list', cell: null, stats: null, // 集計表: view は 'list'（一覧）/'stats'（集計）、cell は選んだマス { r, c }、stats は最後に数えたもの
   };
-  const ST = KFRClipStats;
+  const ST = KFRClipStats, SF = KFRSavedFilter;
 
   function build() {
     el.innerHTML = `
@@ -80,6 +80,46 @@ S.views.clips = (() => {
     return L.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 
+  // 保存した絞り込み（この端末だけ。チームのフォルダごとに分ける。決まりは src/savedfilter.js）
+  const savedKey = () => 'kfr.clFilters|' + (S.team.dir || '');
+  const savedFilters = () => { try { return SF.read(localStorage.getItem(savedKey())); } catch (_) { return []; } };
+  function keepFilters(list) {
+    try { localStorage.setItem(savedKey(), JSON.stringify(list)); return true; } catch (_) { toast('この端末に保存できませんでした', 'err'); return false; }
+  }
+  async function saveFilter() {
+    const cond = SF.pack(C); if (SF.empty(cond)) return;
+    const first = [...cond.codes.map((id) => (code(id) || {}).name), ...cond.labels.map((id) => (label(id) || {}).name), ...cond.teams, ...cond.games.map((id) => (game(id) || {}).title), cond.q].filter(Boolean);
+    const name = await promptBox('絞り込みを保存', '名前（この端末だけに保存します）', first.slice(0, 3).join('・').slice(0, 30));
+    if (!name) return;
+    const list = savedFilters(), dup = list.some((x) => x.name === name);
+    if (dup && !(await confirmBox(`「${name}」を上書きしますか？`, '同じ名前の絞り込みがあります。今の条件に置き換えます。', '上書きする', ''))) return;
+    if (!dup && list.length >= SF.MAX) return toast(`保存できるのは${SF.MAX}個までです。使わないものを × で消してください`, 'err');
+    if (keepFilters(SF.add(list, rid(), name, cond))) { toast(`絞り込み「${name}」を保存しました`); renderFilter(); }
+  }
+  function useFilter(id) {
+    const f = savedFilters().find((x) => x.id === id); if (!f) return;
+    const { cond, gone } = SF.clean(f.cond, { games: (x) => x === '__single' || !!game(x), codes: (x) => x === '' || !!code(x), labels: (x) => !!label(x) });
+    if (SF.empty(cond)) return toast(`「${f.name}」の試合・コード・ラベルは、もうありません`, 'err');
+    if (SF.same(cond, SF.pack(C))) return clearFilter(); // もう一度押すと外す
+    for (const k of ['games', 'codes', 'labels', 'teams', 'owners']) C[k] = new Set(cond[k]);
+    C.vis = cond.vis; C.q = $('#clQ').value = cond.q;
+    if (gone) toast(`もうない条件を${gone}個外して絞り込みました`, '', 6000);
+    render();
+  }
+  function dropFilter(id) {
+    const before = savedFilters(), f = before.find((x) => x.id === id); if (!f) return;
+    if (!keepFilters(before.filter((x) => x.id !== id))) return;
+    renderFilter();
+    toast(`絞り込み「${f.name}」を消しました`, '', 6000, ['元に戻す', () => { keepFilters([...savedFilters().filter((x) => x.id !== id), f]); renderFilter(); }]);
+  }
+  function clearFilter() { C.games.clear(); C.codes.clear(); C.labels.clear(); C.teams.clear(); C.owners.clear(); C.vis = ''; C.q = ''; $('#clQ').value = ''; render(); }
+  function savedHtml(any) {
+    const now = SF.pack(C), list = savedFilters(), on = list.map((x) => SF.same(x.cond, now));
+    if (!list.length && !any) return '';
+    return `<div class="fsaved">${list.map((x, i) => `<span class="fsv${on[i] ? ' on' : ''}"><button data-fsv="${esc(x.id)}" title="保存した絞り込みを使う（もう一度押すと外す）">${esc(x.name)}</button><button data-fsvx="${esc(x.id)}" title="この絞り込みを消す" aria-label="絞り込み「${esc(x.name)}」を消す">×</button></span>`).join('')}
+      ${any && !on.includes(true) ? '<button class="link" data-fsave>＋ この条件を保存</button>' : ''}</div>`;
+  }
+
   function renderFilter() {
     const T = ST.tally(S.db.clips, { teamOf: clipTeam, singles: new Set(S.db.games.filter(isSingle).map((g) => g.id)) }); // 全部のクリップを見るのは1回だけ
     const num = (m, k) => m.get(k) || 0;
@@ -107,6 +147,7 @@ S.views.clips = (() => {
     }
     $('#clFilter').innerHTML = `
       <div class="fh">絞り込み${any ? '<button class="link" data-clear>クリア</button>' : ''}</div>
+      ${savedHtml(any)}
       ${secs.map((x) => `<div class="fsec${C.fopen.has(x.k) ? ' open' : ''}">
         <button class="fl" data-fsec="${esc(x.k)}"><i class="fcaret">▸</i>${esc(x.title)}${x.sel ? `<b class="fsel">${x.sel}</b>` : ''}</button>
         <div class="fchips">${x.chips.map((c) => chip(c.on, c.attr, c.label, c.color, c.n)).join('')}</div>
@@ -704,7 +745,10 @@ S.views.clips = (() => {
       const fo = t.closest('[data-fo]'); if (fo) return tg(C.owners, fo.dataset.fo);
       const fv = t.closest('[data-fv]'); if (fv) { C.vis = C.vis === fv.dataset.fv ? '' : fv.dataset.fv; return render(); } // もう一度押すと外す
       const fl = t.closest('[data-fl]'); if (fl) return tg(C.labels, fl.dataset.fl);
-      if (t.closest('[data-clear]')) { C.games.clear(); C.codes.clear(); C.labels.clear(); C.teams.clear(); C.owners.clear(); C.vis = ''; C.q = ''; $('#clQ').value = ''; return render(); }
+      if (t.closest('[data-clear]')) return clearFilter();
+      if (t.closest('[data-fsave]')) return saveFilter();
+      const sx = t.closest('[data-fsvx]'); if (sx) return dropFilter(sx.dataset.fsvx);
+      const sv = t.closest('[data-fsv]'); if (sv) return useFilter(sv.dataset.fsv);
       const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate)); return; }
       const p = t.closest('[data-p]');
       if (p) {
@@ -768,4 +812,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

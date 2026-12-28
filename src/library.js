@@ -401,7 +401,34 @@ S.views.library = (() => {
           <p>mp4 / mov / mts / mkv など。追加するとチームのフォルダ（Google ドライブ）にコピーされ、メンバー全員がクリップ作りやタグ付けをできるようになります。<br>大きさの上限はありません。前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。元のファイルはそのまま残ります。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
         </div>`;
+    if (!filtered) $('#libBody').insertAdjacentHTML('beforeend', '<p class="libgone"><button class="link" id="libGone">最近削除した試合</button></p>');
     warmSoon(games);
+  }
+
+  /** 最近削除した試合: 記録（試合・クリップ・プレイリストの中身）はアプリで戻し、映像は Google ドライブのゴミ箱から手で戻してもらう */
+  async function openDeleted() {
+    const list = KFRMerge.deletedGames(TEAM.team, TEAM.files, S.me);
+    let pick = null;
+    await modal('最近削除した試合', list.length ? `
+      <p class="muted small">30日以内に削除した試合です。「戻す」で、試合の情報と一緒に消えたクリップが戻ります。映像は、そのあと Google ドライブのゴミ箱から戻します。</p>
+      <div class="mlist">${list.map((x, i) => `<div class="mrow"><div class="mem"><b>${esc(x.title || '名前のない試合')}</b><small>${esc(x.date)}${x.date ? ' ・ ' : ''}クリップ ${x.clips.length}本 ・ ${esc(userName(x.by))}が ${fmtWhen(x.t)} に削除</small></div><button class="btn sm sec" data-back="${i}">戻す</button></div>`).join('')}</div>`
+      : `<p>30日以内に削除した試合はありません。</p>${isCoach() ? '' : '<p class="muted small">自分が追加した試合だけが出ます。ほかの試合は、コーチか管理者が戻せます。</p>'}`,
+    [['cancel', '閉じる', 'sec']], { width: 560, onOpen: (ov) => ov.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-back]'); if (!b) return;
+      pick = list[+b.dataset.back]; ov.querySelector('[data-act="cancel"]').click();
+    }) });
+    if (!pick || offlineStop('試合を戻すことは')) return;
+    restoreGame(pick); render(); refreshPresent();
+    const v = pick.video, rels = [v.rel, (v.next || {}).rel, (v.prev || {}).rel, pick.thumbRel].filter(Boolean);
+    const names = rels.map((r) => `<li>${esc(r.split('/').pop())}</li>`).join('');
+    const r = await modal(`「${pick.title || '試合'}」の記録を戻しました`, rels.length ? `
+      <p>クリップ ${pick.clips.length}本も戻しました。<b>映像は、Google ドライブのゴミ箱から戻してください。</b></p>
+      <ol class="small steps"><li>Google ドライブで、チームのフォルダがある共有ドライブを開き、名前の横の ▼ から「ゴミ箱を表示」を選びます（マイドライブなら、左の「ゴミ箱」）。</li>
+        <li>次のファイルを探して右クリックし、「復元」を選びます。<ul>${names}</ul></li></ol>
+      <p class="muted small">元のフォルダに戻ると、自動で再生できるようになります。削除から30日たつと、映像は戻せません。「復元」が出ないときは、共有ドライブの管理者に頼んでください。</p>`
+      : `<p>クリップ ${pick.clips.length}本も戻しました。この試合の映像は、削除したときにまだチームのフォルダに置かれていませんでした。</p>`,
+    [['cancel', '閉じる', 'sec'], ...(rels.length ? [['open', 'Google ドライブを開く', '']] : [])], { width: 560 });
+    if (r.act === 'open') api.openExternal((await api.teamWebUrl().catch(() => '')) || 'https://drive.google.com/drive/trash');
   }
 
   /** 上から数本の映像の「目次」を先に読んでおく（開いたときすぐ始まるように。画面が落ち着いてから） */
@@ -597,13 +624,13 @@ S.views.library = (() => {
     if (a === 'remove') {
       if (offlineStop('試合の削除は')) return;
       const ok = await confirmBox(`「${g.title}」をチームから削除しますか？`,
-        `チームのフォルダの映像と、この試合のクリップ ${n}本 が全員から削除されます（プレイリストからも外れます）。映像ファイルは Google ドライブのゴミ箱に入り、30日間は戻せます。各自のPCにある元ファイルは削除しません。`, '削除する');
+        `チームのフォルダの映像と、この試合のクリップ ${n}本 が全員から削除されます（プレイリストからも外れます）。映像ファイルは Google ドライブのゴミ箱に入り、30日間は「最近削除した試合」から戻せます。各自のPCにある元ファイルは削除しません。`, '削除する');
       if (!ok) return;
       const moved = removeTeamFiles([v.rel, (v.next || {}).rel, (v.prev || {}).rel, g.thumbRel].filter(Boolean));
       del('games', [g.id]);
       setLocal(g.id, null);
       api.dropLocal(g.id, 'all').catch(() => {});
-      if (await moved) toast('削除しました');
+      if (await moved) toast('削除しました', '', 7000, ['戻したいとき', openDeleted]);
     }
   }
 
@@ -616,6 +643,7 @@ S.views.library = (() => {
     if (e.target.closest('#libAdd, #libAdd2')) {
       try { return importFiles(await api.pickVideos()); } catch (err) { return toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000); }
     }
+    if (e.target.closest('#libGone')) return openDeleted();
     const th = e.target.closest('[data-sort]');
     if (th) { setSort(KFRGameSearch.nextSort(th.dataset.sort, sortKey())); return render(); }
     if (e.target.closest('#libClear')) { query = ''; $('#libQ').value = ''; return render(); }
@@ -656,4 +684,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

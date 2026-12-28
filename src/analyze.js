@@ -2,6 +2,21 @@
 /* 分析タブ: 試合映像を再生しながらコード（またはチーム）ボタンでクリップを作り、ラベルを付ける。
    モード: 自チーム映像（コードリスト）／スカウティング（チーム名＋コードリスト）／フィルムスタディ（チーム2つ） */
 
+/* タイムラインは絵（canvas）なので、読み上げの機能には中身が伝わらない。その代わりの文を作る（画面に関係しない。test/stage4.test.js） */
+/** 3723秒 → 「1時間2分3秒」 */
+function spokenTime(sec) {
+  const t = Math.max(0, Math.round(sec || 0)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
+  return `${h ? h + '時間' : ''}${h || m ? m + '分' : ''}${t % 60}秒`;
+}
+/** 選んだクリップ。i は何本目か（0から） */
+function spokenClip({ i, n, title, team = '', period = '', start, end }) {
+  return [`${n}本中${i + 1}本目`, title, title.includes(team) ? '' : team, period, `${spokenTime(start)}から${spokenTime(end)}まで`].filter(Boolean).join('、');
+}
+/** タイムライン全体の説明 */
+function spokenTimeline({ who, n, sel = '' }) {
+  return `${who}のタイムライン。クリップ${n}本。${n ? 'Tab で同じ行の次、Shift と Tab で前のクリップを選びます。' : ''}${sel ? `選択中: ${sel}` : ''}`;
+}
+
 S.views.analyze = (() => {
   const el = $('#tab-analyze');
   const PERIODS = ['1Q', '2Q', '3Q', '4Q', 'OT'];
@@ -58,7 +73,7 @@ S.views.analyze = (() => {
               <div class="hspacer"></div>
               <div class="seg sm" id="anZoom"><button data-z="all">全体</button><button data-z="600">10分</button><button data-z="120">2分</button><button data-z="30">30秒</button></div>
             </div>
-            <div class="tl-scroll"><canvas id="anTL"></canvas></div>
+            <div class="tl-scroll"><canvas id="anTL" role="img" aria-label="タイムライン"></canvas></div>
           </div>
         </div>
         ${window.KFR_WEB ? '<div class="hsplit an-hsplit" id="anHSplit" title="上下になぞって、映像とカードの大きさを変える（2回続けて触ると元に戻す）"></div>' : ''}
@@ -554,7 +569,16 @@ S.views.analyze = (() => {
       </div>`;
   }
 
+  /** 選んでいるクリップを読み上げの文に。いくつも選んでいれば本数 */
+  function selText() {
+    if (A.sel.size > 1) return `${A.sel.size}本を選択中`;
+    const list = gameClips(), i = list.findIndex((c) => c.id === A.selId), c = list[i];
+    return c ? spokenClip({ i, n: list.length, title: clipTitle(c), team: clipTeam(c) || '', period: c.period || '', start: c.start, end: c.end }) : '';
+  }
+  const tellTimeline = () => { const cv = $('#anTL'); if (cv) cv.setAttribute('aria-label', spokenTimeline({ who: viewingMine() ? '自分' : whoName(A.who), n: gameClips().length, sel: selText() })); };
+
   function renderList() {
+    tellTimeline();
     const f = $('#anListCode').value;
     const list = gameClips().filter((c) => !f || rowKey(c) === f);
     $('#anCount').textContent = viewingMine() ? `${gameClips().length}本` : `${whoName(A.who)} ・ ${gameClips().length}本`;
@@ -776,11 +800,13 @@ S.views.analyze = (() => {
 
   // ---------------------------------------------------------------- 操作
   function select(id, { play = false, scroll = true, add = false } = {}) {
+    const was = A.selId;
     if (add && id) {
       if (A.sel.has(id) && A.sel.size > 1) { A.sel.delete(id); id = [...A.sel].pop(); } else A.sel.add(id);
     } else A.sel = new Set(id ? [id] : []);
     A.selId = id;
-    renderSel(); renderLabels();
+    renderSel(); renderLabels(); tellTimeline();
+    if (id && (add || id !== was)) say(selText());
     $$('#anList .crow').forEach((r) => r.classList.toggle('on', A.sel.has(r.dataset.cid)));
     // 一覧の中だけをスクロール（右パネル全体が動いてコードボタンが隠れないように）
     if (scroll) {
@@ -1178,7 +1204,7 @@ S.views.analyze = (() => {
       const n = S.db.clips.filter((c) => (c.labels || []).some((id) => gone.some((l) => l.id === id))).length;
       if (!(await confirmBox(`ラベル ${gone.map((l) => `「${l.name}」`).join('')}を削除しますか？`, n ? `${n}本のクリップからこのラベルが外れます。` : '使っているクリップはありません。'))) return;
     }
-    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true, history: false });
     const upd = [];
     for (const l of all) {
       if (v['d:' + l.id]) continue;
@@ -1200,7 +1226,8 @@ S.views.analyze = (() => {
     if (ng) put('labelGroups', { name: ng, setId: sid, color: TEAM_PALETTE[S.db.labelGroups.length % TEAM_PALETTE.length], exclusive: false, order: Math.max(0, ...S.db.labelGroups.map((g) => g.order || 0)) + 1 }, { silent: true });
     if (gone.length) del('labels', gone.map((l) => l.id));
     changed('labels'); changed('labelGroups');
-    toast(ng ? `ラベルを保存しました。グループ「${ng}」のラベルは ⚙ から足せます` : 'ラベルを保存しました');
+    if (gone.length && !ng) undoToast(`ラベルを保存し、${gone.length}個を削除しました`);
+    else toast(ng ? `ラベルを保存しました。グループ「${ng}」のラベルは ⚙ から足せます` : 'ラベルを保存しました');
   }
   function resizeSplit(d) {
     A.tlh = clamp(A.tlh + d, 90, Math.round(innerHeight * 0.7));
@@ -1289,4 +1316,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

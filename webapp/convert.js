@@ -26,11 +26,15 @@ window.KFR_CONV = (() => {
   // ---------------------------------------------------------------- 順番と中止
   let chain = Promise.resolve();
   /** 変換は重いので1つずつ。終わるまで画面を暗くしない */
-  function queue(fn) {
-    const p = chain.then(() => hold(fn));
+  function queue(fn, onWait = () => {}, gone = () => false) { // onWait(前にある件数): 待っている間、変わるたびに呼ぶ。始まるときは 0。gone(): 中止したか（件数に数えない）
+    const me = { onWait, gone, n: -1, on: false };
+    line.push(me); tell();
+    const p = chain.then(() => { me.on = true; if (me.n > 0) onWait(0); return hold(fn); }).finally(() => { line.splice(line.indexOf(me), 1); tell(); });
     chain = p.catch(() => {});
     return p;
   }
+  const line = []; // 動いているもの・待っているもの（順番どおり）
+  const tell = () => line.filter((x) => x.on || !x.gone()).forEach((x, i) => { if (!x.on && i && x.n !== i) { x.n = i; x.onWait(i); } });
   /** 変換・送信の間: 画面を暗くせず、閉じようとしたら知らせる */
   async function hold(fn) {
     busy++; let lock = null;
@@ -480,7 +484,7 @@ window.KFR_CONV = (() => {
   }
 
   return {
-    supported, probe, queue, trim, hold, thumb, clipThumb, readable, compose, kept: keptMade, dropKept, clean, busy: () => busy > 0,
+    supported, probe, queue, tell, trim, hold, thumb, clipThumb, readable, compose, kept: keptMade, dropKept, clean, busy: () => busy > 0,
     /** 書き出すクリップ1本（元の大きさのまま・高画質） */
     master: (src, start, end, opt = {}) => run(src, { ...opt, force: true, start, end, quality: 1.5 }),
     /** 選手に送るクリップ（720p まで） */
@@ -493,4 +497,4 @@ window.KFR_CONV = (() => {
   };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

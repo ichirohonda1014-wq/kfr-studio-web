@@ -48,6 +48,42 @@
     return out;
   }
 
+  /**
+   * 2人が同じ配置を直したとき: base（自分が開いたときの配置）から自分が変えた分だけを、latest（今の配置）に入れる。
+   * ボタンごと・項目ごと（位置は横と縦、大きさは幅と高さで1つ）。同じ所を両方が変えていたら自分の方。自分が変えたボタンは、相手が外していても残す
+   */
+  function mergeItems(base, mine, latest) {
+    const key = (i) => (i.t === 'text' ? 'text:' + i.id : i.t + ':' + i.ref);
+    const map = (xs) => new Map(xs.map((i) => [key(i), i]));
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const PARTS = [['x', 'y'], ['w', 'h'], ['color'], ['fg'], ['fs'], ['fill'], ['name'], ['stop']];
+    const at = (i, p) => p.map((f) => (i && i[f] !== undefined ? i[f] : null));
+    const B = map(base), M = map(mine), T = map(latest);
+    const out = [];
+    for (const [k, m] of M) {
+      const b = B.get(k), t = T.get(k);
+      const touched = !b || PARTS.some((p) => !eq(at(m, p), at(b, p)));
+      if (!t) { if (touched) out.push({ ...m }); continue; }
+      const o = { ...t };
+      for (const p of PARTS) {
+        if (b && eq(at(m, p), at(b, p))) continue;
+        for (const f of p) if (m[f] === undefined) delete o[f]; else o[f] = m[f];
+      }
+      out.push(o);
+    }
+    for (const [k, t] of T) if (!M.has(k) && !B.has(k)) out.push({ ...t }); // 相手が足したもの（自分が外したものは戻さない）
+    return clean(out);
+  }
+
+  /**
+   * 今の配置 latest に、自分の変更（base → mine）が全部残っているか。残っていれば、latest から自分の変更だけを除いた形、なければ null。
+   * （同じ所を2人で直したときの知らせで使う。ボタンの並び順の違いは数えない）
+   */
+  function withoutMine(base, mine, latest) {
+    const flat = (xs) => JSON.stringify(clean(xs).map((i) => JSON.stringify(i)).sort());
+    return flat(mergeItems(base, mine, latest)) === flat(latest) ? mergeItems(mine, base, latest) : null;
+  }
+
   /** 全部のボタンが入る大きさ */
   const sizeOf = (items) => ({ w: items.reduce((m, i) => Math.max(m, i.x + i.w), 0), h: items.reduce((m, i) => Math.max(m, i.y + i.h), 0) });
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -100,8 +136,8 @@
     return active.filter((r) => r !== ref && (it.stop === 'all' || it.stop.includes(r)));
   }
 
-  const KFRPadCore = { MAX_W, MAX_H, MIN_W, MIN_H, SIZE, FS, clean, sizeOf, overlaps, freeSpot, snap, autoLayout, stopsFor };
+  const KFRPadCore = { MAX_W, MAX_H, MIN_W, MIN_H, SIZE, FS, clean, mergeItems, withoutMine, sizeOf, overlaps, freeSpot, snap, autoLayout, stopsFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = KFRPadCore; else root.KFRPadCore = KFRPadCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

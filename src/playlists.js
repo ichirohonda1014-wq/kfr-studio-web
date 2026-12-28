@@ -338,8 +338,8 @@ S.views.playlists = (() => {
       }).join('');
       const n = r.items.filter((id) => get('clips', id)).length;
       return `<div class="prow" data-row="${esc(r.id)}">
-        <div class="c-num" draggable="true" title="ドラッグで並べ替え">#${i + 1}</div>
-        <div class="c-name" style="${bg ? `background:${esc(bg)};color:${textOn(bg)}` : ''}" title="ダブルクリックで名前を変更・右クリックで色"><span>${esc(r.name || '（無題）')}</span></div>
+        <div class="c-num" draggable="true" title="ドラッグか、右クリックのメニューで並べ替え">#${i + 1}</div>
+        <div class="c-name" style="${bg ? `background:${esc(bg)};color:${textOn(bg)}` : ''}" title="ダブルクリックで名前を変更・右クリックで色・並べ替え"><span>${esc(r.name || '（無題）')}</span></div>
         <div class="c-aa"><button class="aa${r.showTitle ? ' on' : ''}" data-a="aa" title="再生中に「#${i + 1} ${esc(r.name || '')}」を映像に表示">Aa</button></div>
         <div class="c-clips">${blocks}<div class="clipsEnd"></div></div>
         <div class="c-count">${n}件</div>
@@ -520,18 +520,23 @@ S.views.playlists = (() => {
     if (v && v.startsWith('c:')) editRows((rows) => { const r = rows.find((x) => x.id === rowId); if (!r) return false; r.color = v.slice(2); });
     return v;
   }
-  /** 行の「⋯」 */
+  /** 行を上・下へ動かすメニューの項目（端なら、動ける方だけ） */
+  const rowMoves = (rowId) => {
+    const rows = plRows(curPl()), i = rows.findIndex((r) => r.id === rowId);
+    return [...(rows.length > 1 ? [{ sep: true }] : []), ...(i > 0 ? [{ label: '↑ 上へ移動', value: 'up' }] : []), ...(i < rows.length - 1 ? [{ label: '↓ 下へ移動', value: 'down' }] : [])];
+  };
+  function moveRow(rowId, v) {
+    editRows((rs) => plMoveRow(rs, rowId, v === 'up' ? -1 : 1));
+    const r = rowElOf(rowId); if (r) r.scrollIntoView({ block: 'nearest' });
+  }
+  /** 行の「⋯」（行の番号の右クリックも同じ） */
   async function rowMenu(rowId, anchor) {
     const rows = plRows(curPl()); const i = rows.findIndex((r) => r.id === rowId); if (i < 0) return;
-    const v = await popMenu(anchor, [{ head: `#${i + 1} ${rows[i].name || '（無題）'}` }, { label: '名前を変える', value: 'rename' }, { label: '色を変える', value: 'color' },
-      ...(rows.length > 1 ? [{ sep: true }] : []), ...(i > 0 ? [{ label: '↑ 上へ移動', value: 'up' }] : []), ...(i < rows.length - 1 ? [{ label: '↓ 下へ移動', value: 'down' }] : [])]);
+    const v = await popMenu(anchor, [{ head: `#${i + 1} ${rows[i].name || '（無題）'}` }, { label: '名前を変える', value: 'rename' }, { label: '色を変える', value: 'color' }, ...rowMoves(rowId)]);
     const rowEl = rowElOf(rowId); if (!v || !rowEl) return; // 選んでいる間に描き直していることがあるので、探し直す
     if (v === 'rename') renameRow(rowEl);
     if (v === 'color') await pickRowColor(rowId, rowEl.querySelector('.c-x'));
-    if (v === 'up' || v === 'down') {
-      editRows((rs) => plMoveRow(rs, rowId, v === 'up' ? -1 : 1));
-      const r = rowElOf(rowId); if (r) r.scrollIntoView({ block: 'nearest' });
-    }
+    if (v === 'up' || v === 'down') moveRow(rowId, v);
   }
   /** 止める印・描画を、この画面のまま開く */
   async function editMarks(cid) {
@@ -644,12 +649,14 @@ S.views.playlists = (() => {
   }
   function onDbl(e) { const n = e.target.closest('.prow[data-row] .c-name'); if (n && !n.querySelector('input')) renameRow(n.closest('.prow')); }
   async function onCtx(e) {
-    const n = e.target.closest('.prow[data-row] .c-name'); const b = e.target.closest('.blk');
-    if (!n && !b) return;
+    const n = e.target.closest('.prow[data-row] .c-name'); const b = e.target.closest('.blk'), num = e.target.closest('.prow[data-row] .c-num');
+    if (!n && !b && !num) return;
     e.preventDefault();
     const rowId = e.target.closest('.prow').dataset.row;
+    if (num) return rowMenu(rowId, num);
     if (n) {
-      const v = await pickRowColor(rowId, n, [{ sep: true }, { label: '名前を変える', value: 'rename' }]);
+      const v = await pickRowColor(rowId, n, [{ sep: true }, { label: '名前を変える', value: 'rename' }, ...rowMoves(rowId)]);
+      if (v === 'up' || v === 'down') moveRow(rowId, v);
       if (v === 'rename' && rowElOf(rowId)) renameRow(rowElOf(rowId));
       return;
     }
@@ -683,4 +690,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

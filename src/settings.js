@@ -91,31 +91,16 @@ S.views.settings = (() => {
   function pasteClip(groupId) {
     const c = LS.clip; if (!c) return;
     const sid = curLSet();
-    const before = {
-      groups: S.db.labelGroups.map((g) => ({ id: g.id, name: g.name, setId: g.setId || DEFAULT_LSET, order: g.order || 0 })),
-      labels: S.db.labels.map((l) => ({ id: l.id, groupId: l.groupId || '', order: l.order || 0 })),
-    };
     const r = KFRLabelClip.planPaste({ ...c, groups: S.db.labelGroups, labels: S.db.labels, setId: sid, groupId, newId: rid });
     if (!r.count) return toast(c.kind === 'group' ? 'このラベルセットにある列です。別のラベルセットを開いて貼り付けてください' : '同じ名前のラベルがもうあります', 'err', 5000);
-    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
-    // 「元に戻す」用: 移したものは前の場所へ戻し、作ったものは消す（put は中身を書き換えるので、先に分けておく）
-    const moved = (kind) => r[kind].map((x) => before[kind].find((o) => o.id === x.id)).filter(Boolean);
-    const made = (kind) => r[kind].filter((x) => !before[kind].some((o) => o.id === x.id)).map((x) => x.id);
-    const undo = { groups: moved('groups'), labels: moved('labels'), newGroups: made('groups'), newLabels: made('labels') };
+    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true, history: false });
     if (r.groups.length) put('labelGroups', r.groups, { silent: true });
     if (r.labels.length) put('labels', r.labels, { silent: true });
     changed('labelGroups'); changed('labels');
     if (c.cut) LS.clip = null;
     clearPick();
     render();
-    toast(`${what(c.kind, r.count)}を貼り付けました${r.skipped ? `（同じ名前の${r.skipped}個は飛ばしました）` : ''}`, '', 7000, ['元に戻す', () => {
-      if (undo.groups.length) put('labelGroups', undo.groups, { silent: true });
-      if (undo.labels.length) put('labels', undo.labels, { silent: true });
-      if (undo.newLabels.length) del('labels', undo.newLabels); // ラベル → 列の順に消す
-      if (undo.newGroups.length) del('labelGroups', undo.newGroups);
-      changed('labelGroups'); changed('labels');
-      render();
-    }]);
+    undoToast(`${what(c.kind, r.count)}を貼り付けました${r.skipped ? `（同じ名前の${r.skipped}個は飛ばしました）` : ''}`);
   }
   /** ラベルの欄の上の帯（選んでいる数・コピーしたもの） */
   function clipBar() {
@@ -438,7 +423,7 @@ S.views.settings = (() => {
     const sid = curLSet();
     const sets = labelSets();
     const nextOrder = () => Math.max(0, ...sets.map((x) => x.order || 0)) + 1;
-    if (!get('labelSets', sid) && a !== 'new') put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    if (!get('labelSets', sid) && a !== 'new') put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true, history: false });
     if (a === 'new') {
       const name = await promptBox('新しいラベルセット', '名前（例：スカウティング用）');
       if (!name) return;
@@ -475,6 +460,7 @@ S.views.settings = (() => {
       if (gs.length) del('labelGroups', gs.map((x) => x.id));
       if (get('labelSets', sid)) del('labelSets', [sid]);
       ST.lset = null;
+      undoToast('ラベルセットを削除しました');
       return render();
     }
   }
@@ -537,7 +523,8 @@ S.views.settings = (() => {
       del('codes', left.map((x) => x.id));
     }
     if (updates.length) put('codes', updates);
-    toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています。押すと上の行のコードになります）` : ''}`, dup.length ? 'err' : '', 5000);
+    if (left.length && !dup.length) undoToast(`${updates.length}個のコードを保存し、${left.length}個を削除しました`);
+    else toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています。押すと上の行のコードになります）` : ''}`, dup.length ? 'err' : '', 5000);
     render();
   }
 
@@ -545,7 +532,7 @@ S.views.settings = (() => {
     const lid = curList();
     const lists = codeLists();
     const nextOrder = () => Math.max(0, ...lists.map((x) => x.order || 0)) + 1;
-    const ensure = () => { if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true }); };
+    const ensure = () => { if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true, history: false }); };
     if (a === 'new') {
       const name = await promptBox('新しいコードリスト', 'リストの名前（例：スカウティング用）');
       if (!name) return;
@@ -585,6 +572,7 @@ S.views.settings = (() => {
       if (cs.length) del('codes', cs.map((x) => x.id));
       if (get('codeLists', lid)) del('codeLists', [lid]);
       ST.list = null;
+      undoToast('コードリストを削除しました');
       return render();
     }
   }
@@ -644,7 +632,7 @@ S.views.settings = (() => {
   function addCode() {
     const inp = $('#newCode'); const name = inp.value.trim(); if (!name) return inp.focus();
     const lid = curList();
-    if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true });
+    if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true, history: false });
     const cs = listCodes(lid);
     put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'toggle', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 }); // 新しいタグは「押して開始・もう一度押して終了」
     render(); $('#newCode').focus();
@@ -660,7 +648,7 @@ S.views.settings = (() => {
     const name = await promptBox('ラベルのグループを追加', 'グループ名（例：ディフェンス評価）');
     if (!name) return;
     const sid = curLSet();
-    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+    if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true, history: false });
     put('labelGroups', { name, setId: sid, color: PALETTE[S.db.labelGroups.length % PALETTE.length], exclusive: false, order: Math.max(0, ...S.db.labelGroups.map((g) => g.order || 0)) + 1 });
     render();
   }
@@ -694,6 +682,7 @@ S.views.settings = (() => {
       if (!(await confirmBox(`グループ「${it.name}」を削除しますか？`, n ? `中の${n}個のラベルは「グループなし」に移ります。` : ''))) return;
     }
     del(coll, [id]);
+    undoToast(`${{ codes: 'コード', labels: 'ラベル', labelGroups: 'グループ' }[coll] || ''}「${it.name}」を削除しました`);
     render();
   }
 
@@ -704,7 +693,7 @@ S.views.settings = (() => {
       const m = t.dataset.lsdef;
       if (!t.checked) { t.checked = true; return toast('別のラベルセットで「既定」にすると切り替わります'); }
       const sid = curLSet();
-      if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true });
+      if (!get('labelSets', sid)) put('labelSets', { id: sid, name: labelSetName(sid) || '基本', order: 0 }, { silent: true, history: false });
       put('fr_config', { id: 'analysis', ['labelSet_' + m]: sid });
       toast(`${MODES[m]}の既定のラベルセットを「${labelSetName(sid)}」にしました`);
       return render();
@@ -813,4 +802,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

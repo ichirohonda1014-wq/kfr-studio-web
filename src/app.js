@@ -82,6 +82,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
     playlists: () => [['プレイリストの中', [
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ（再生しているとき）'], ['Delete', '選んだクリップをプレイリストから外す'], undo, ['Esc', '一覧に戻る'],
     ]], video('映像')],
+    settings: () => (isCoach() ? [['コード・ラベルの設定', [undo]]] : []),
     playbook: () => [['プレーブックを書く', [
       ['Return', '次の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
       ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], undo, ['Esc', '書くのを終える・映像を閉じる'],
@@ -89,7 +90,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
   }[tab];
   return [...(own ? own() : []), ['どの画面でも', [
     [`${L('Meta+1')} 〜 ${player ? 6 : 7}${web ? `（または ${L('Alt+1')} 〜）` : ''}`, `試合映像・分析・クリップ・プレイリスト・設定・ライブコーディング${player ? '' : '・プレーブック'}`],
-    [L('Meta+o'), '試合映像を追加'], ['?（⇧/）', 'この早見表'],
+    [L('Meta+o'), '試合映像を追加'], ['?（⇧/）', 'この早見表'], ['↑ / ↓ ・ Return ・ Esc', 'メニューを開いているとき: 選ぶ・決定・閉じる'],
   ]]];
 }
 async function openKeyGuide() {
@@ -184,8 +185,10 @@ function boot(data) {
     if (v && v.show) v.show();
   });
   // 右上の名前: 押すと、プロフィールと設定の各項目のメニューが出る（ver2: カーソルを合わせただけでは出さない）
-  const wrap = $('#acctWrap');
-  $('#account').addEventListener('click', (e) => { e.stopPropagation(); renderAcctMenu(); wrap.classList.toggle('open'); });
+  const wrap = $('#acctWrap'); let acctKeys = () => {};
+  $('#account').addEventListener('click', (e) => { e.stopPropagation(); renderAcctMenu(); wrap.classList.toggle('open'); acctKeys();
+    if (wrap.classList.contains('open')) acctKeys = menuKeys($('#acctMenu'), { isOpen: () => wrap.classList.contains('open'), close: () => wrap.classList.remove('open') });
+  });
   document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) wrap.classList.remove('open'); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && wrap.classList.contains('open')) wrap.classList.remove('open'); });
   $('#acctMenu').addEventListener('click', async (e) => {
@@ -237,4 +240,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */

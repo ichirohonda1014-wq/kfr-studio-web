@@ -54,11 +54,23 @@ code { font: 11.5px ui-monospace, Menlo, monospace; background: var(--soft2); pa
 .tabs button { border: 0; background: none; padding: 7px 14px; border-radius: 999px; color: var(--muted); font-weight: 700; }
 .tabs button:hover { color: var(--text); background: var(--soft); }
 .tabs button.on { background: var(--navy); color: #fff; }
-.jobs { display: flex; gap: 8px; max-width: 46vw; overflow: hidden; }
-.job { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px 4px 10px; min-width: 220px; }
+@media (max-width: 1300px) { .hdr { gap: 12px; } }
+.hdr > .tabs { flex: none; }
+.hdr > .tabs button { white-space: nowrap; }
+.jobs { position: relative; flex: 0 1 auto; min-width: 0; max-width: 46vw; }
+.jobs:not(:empty) { min-width: 52px; }
+.job-sum { display: flex; align-items: center; gap: 8px; max-width: 100%; height: 36px; padding: 0 10px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; text-align: left; }
+.job-sum b { flex: none; color: var(--goldt); font-variant-numeric: tabular-nums; }
+.job-sum.error { border-color: var(--red); }
+.job-sum .job-l { flex: 0 1 260px; }
+.job-sum > i { flex: none; font-style: normal; font-size: 11px; font-weight: 700; color: var(--muted); }
+.job-list { position: absolute; right: 0; top: calc(100% + 8px); width: 360px; max-height: 60vh; overflow-y: auto; display: grid; gap: 6px; padding: 8px; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 14px 40px rgba(0,0,0,.45); }
+.job { display: flex; align-items: center; gap: 8px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 6px 8px 10px; }
 .job-l { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-l small { display: block; font-weight: 400; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; }
+.job .job-l small { white-space: normal; }
 .job-bar { width: 70px; height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.job .job-bar { width: 100%; height: 4px; margin-top: 5px; }
 .job-bar i { display: block; height: 100%; background: var(--gold); transition: width .3s; }
 .job.done .job-bar i { background: var(--ok); }
 .job.error { border-color: var(--red); }
@@ -122,7 +134,8 @@ textarea.inp { resize: vertical; width: 100%; }
 .dlg-f { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 18px 16px; }
 .pop { position: fixed; z-index: 150; background: var(--popbg); border: 1px solid var(--line2); border-radius: 10px; padding: 5px; min-width: 200px; max-height: 60vh; overflow: auto; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 .pop button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 6px; }
-.pop button:hover { background: var(--navy); color: #fff; }
+.pop button:not([data-i]):hover, .pop button.cur { background: var(--navy); color: #fff; }
+.pop button.cur .pck { color: inherit; }
 .pop .pck { margin-left: auto; color: var(--goldt); }
 .pop-sep { height: 1px; background: var(--line); margin: 4px 0; }
 .pop-head { font-size: 10.5px; font-weight: 800; color: var(--muted); padding: 6px 10px 2px; letter-spacing: .05em; }
@@ -854,7 +867,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .acctwrap.open .acct-menu { display: block; }
 .acct-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; }
 .acct-menu button small { color: var(--muted); font-size: 11px; font-weight: 500; }
-.acct-menu button:hover { background: var(--soft2); }
+.acct-menu button.cur { background: var(--soft2); }
 .am-head { padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 2px; }
 .am-head b { font-size: 14px; }
 .am-head small { color: var(--muted); font-size: 11.5px; }
@@ -890,6 +903,16 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .fsel { margin-left: auto; background: var(--navy2); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 10.5px; letter-spacing: 0; }
 .fsec .fchips { display: none; flex-wrap: wrap; gap: 4px; padding: 2px 2px 8px; }
 .fsec.open .fchips { display: flex; }
+/* 保存した絞り込み */
+.fsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 8px; }
+.fsv { display: inline-flex; max-width: 100%; border: 1px solid var(--line2); border-radius: 8px; background: var(--card2); overflow: hidden; }
+.fsv button { border: 0; background: none; color: inherit; padding: 4px 8px; font-size: 11.5px; font-weight: 700; }
+.fsv button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fsv button + button { flex: none; padding: 4px 8px 4px 2px; opacity: .6; }
+.fsv button + button:hover { opacity: 1; }
+.fsv.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+/* 読み上げの機能にだけ伝える文（画面には出さない） */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ------------------------------------------------------------ 選手に送る（src/sharepages.js） */
 .sp { display: flex; height: 100%; }
@@ -945,7 +968,9 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .mk-ov svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mk-text { position: absolute; left: 2%; top: 3%; max-width: 62%; padding: .35em .6em; border-radius: 6px; background: rgba(10, 14, 25, .72); color: #fff;
   font-size: clamp(11px, 1.7cqw, 22px); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid #E5322D; }
-.mk-go { position: absolute; right: 2%; bottom: 4%; pointer-events: auto; padding: 5px 12px; border-radius: 99px; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-weight: 700; font-size: 12px; cursor: pointer; }
+/* 右下の角は音・全画面のボタン（.vctl）の場所なので、その上の段に置く（重なると .vctl が上になり、押せない） */
+.mk-go { position: absolute; right: 8px; bottom: 42px; pointer-events: auto; padding: 5px 12px; border-radius: 99px; border: 0; background: rgba(229, 50, 45, .92); color: #fff; font-weight: 700; font-size: 12px; cursor: pointer; }
+@media (hover: none) { .mk-go { bottom: 50px; } }
 .mk-stop { position: absolute; right: 8px; top: 8px; z-index: 5; padding: 3px 9px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 14, 25, .6); color: rgba(255, 255, 255, .55); font-size: 11px; cursor: pointer; }
 .mk-stop.on { color: #fff; border-color: #E5322D; background: rgba(229, 50, 45, .55); }
 .mk-stop.hidden { display: none; }
@@ -1342,6 +1367,11 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .prow .c-x [data-a="rowmenu"] { color: var(--text); font-weight: 800; }
 .prow .c-x [data-a="rowmenu"]:hover { color: var(--text); background: var(--soft2); border-radius: 6px; }
 
+/* 最近削除した試合・同じ所を2人で直したとき */
+.libgone { text-align: center; margin: 14px 0; }
+.ovl { max-height: 160px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; white-space: normal; }
+.steps li { margin: 6px 0; line-height: 1.7; }
+
 /* ===== プレーブック: Instagram リール埋め込み（feature/playbook-instagram-reel） ===== */
 .pb-play.pb-reel-ic { color: #E1306C; }
 .pb-reel { width: 100%; max-width: 380px; margin: 4px auto; border-radius: 10px; overflow: hidden; background: #000; }
@@ -1350,4 +1380,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .pb-reel-msg { margin: 0; min-height: 1.4em; }
 .pb-reel-msg.ok { color: #3DD68C; font-weight: 600; }
 
-/* kfr-build:2.19.0-web-20261228-141007 */
+/* kfr-build:2.20.0-web-20261228-144402 */
