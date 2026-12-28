@@ -84,6 +84,9 @@ html.web:not(.phone) .jobs { min-width: 0; flex: 0 1 auto; }
   html.web:not(.phone) .hdr { gap: 8px; }
   html.web:not(.phone) .tabs button { padding-left: 9px; padding-right: 9px; }
   html.web:not(.phone) .jobs:not(:empty) + .websave, html.web:not(.phone) .job-bar { display: none; }
+  /* 入りきらないときは、先に名前の方を縮める（「保存済み」と「保存中…」を文字で見分けられるように。全部の名前は、押すと出るメニューにある） */
+  html.web .acctwrap { flex: 0 1000 auto; min-width: 48px; }
+  html.web .account { max-width: min(220px, 100%); margin-left: 0; }
   html.web .pagebar { flex-wrap: wrap; }
   html.web .pagebar h2 { white-space: nowrap; }
 }
@@ -125,7 +128,7 @@ html.phone .hdr { height: calc(44px + env(safe-area-inset-top)); gap: 8px; paddi
 html.phone .brand { display: block; font-size: 15px; letter-spacing: .02em; white-space: nowrap; }
 html.phone .websave, html.phone .tabs-lbl { display: none; }
 html.phone .websave.errt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
-html.phone .account { max-width: 42vw; white-space: nowrap; text-overflow: ellipsis; }
+html.phone .account { max-width: min(42vw, 100%); white-space: nowrap; text-overflow: ellipsis; }
 html.phone .acct-menu { position: fixed; left: 10px; right: 10px; top: calc(48px + env(safe-area-inset-top)); min-width: 0; max-height: 70vh; overflow-y: auto; }
 /* モードの切り替えは、親指の届く画面の下に */
 html.phone .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 75; height: var(--nav); padding: 5px 6px env(safe-area-inset-bottom); gap: 4px; border-radius: 0; background: var(--panel); border-top: 1px solid var(--line); }
@@ -331,4 +334,4 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: 16p
   html.web:not(.phone) .prow.head > .c-clips { grid-area: 1 / 2; min-height: 0; }
 }
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */

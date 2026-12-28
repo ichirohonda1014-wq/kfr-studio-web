@@ -621,7 +621,7 @@
       }
       return i + 1;
     };
-    const vid = (r) => `<div class="pbv-v">▶ ${esc(r.title || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : ''}</div>`;
+    const vid = (r) => `<div class="pbv-v">▶ ${esc(r.title || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? '<small>Instagram リール</small>' : ''}</div>`;
     const body = (r) => { let i = 0, h = ''; for (const l of r.links || []) { h += mark(r.text.slice(i, l.s)) + `<u>${mark(r.text.slice(l.s, l.e))}</u>`; i = l.e; } return h + mark(r.text.slice(i)); };
     const mk = (r) => { const m = r.lm || (r.li ? '•' : ''); return m ? `<span class="pbv-lm">${esc(m)}</span>` : ''; };
     const row = (r, i) => {
@@ -874,8 +874,12 @@
     pasteRows(c.lines);
   });
 
-  // ------------------------------------------------------------------ 映像（クリップ・プレイリスト）
+  // ------------------------------------------------------------------ 映像（クリップ・プレイリスト・Instagram リール）
   const infoOf = (m) => {
+    if (m.k === 'reel') {
+      const p = PB.parseReelUrl(m.url); if (!p) return null;
+      return { title: m.title || 'Instagram リール', sub: ['Instagram リール'], q: [], hidden: 0, reel: p };
+    }
     if (m.k === 'clip') {
       const c = get('clips', m.id); if (!c) return null;
       return { title: clipTitle(c), sub: [gameLabel(game(c.gameId)), fmtDur(c.end - c.start)], q: [{ c }], hidden: 0 };
@@ -885,11 +889,11 @@
     const q = rows.flatMap((r, i) => r.items.map((id) => ({ c: get('clips', id), row: rows.length > 1 ? `#${i + 1} ${r.name || ''}` : '' }))).filter((x) => x.c);
     return { title: pl.name || '名前のないプレイリスト', sub: [`${q.length}本`, fmtTime(q.reduce((n, x) => n + x.c.end - x.c.start, 0))], q, hidden: ids.length - q.length };
   };
-  const KIND = { clip: 'クリップ', playlist: 'プレイリスト' };
+  const KIND = { clip: 'クリップ', playlist: 'プレイリスト', reel: 'Instagram リール' };
   const GONE = '見られません（消されたか、「自分だけ」に変わりました）';
   const stripHtml = (m, id) => {
     const o = infoOf(m), ink = (t) => hitInk(t, id)(0, t.length);
-    return o ? `<i class="pb-play">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
+    return o ? `<i class="pb-play${m.k === 'reel' ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
       : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${GONE}</small>`;
   };
   /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
@@ -902,11 +906,12 @@
   }
 
   /** 映像の欄は1つだけ作り、開いた行の下へ移して使う */
-  const VP = { el: null, player: null };
+  const VP = { el: null, player: null, reelSrc: '' };
   function buildVideo() {
     const x = VP.el = document.createElement('div');
     x.className = 'pb-vid';
-    x.innerHTML = `<div class="pb-vh"><b></b><span class="muted small"></span><div class="hspacer"></div><button class="btn xs sec" data-pb="v-off">文字から外す</button><button class="btn xs sec" data-pb="v-close" aria-label="映像を閉じる">× 閉じる</button></div>
+    x.innerHTML = `<div class="pb-vh"><b></b><span class="muted small"></span><div class="hspacer"></div><button class="btn xs sec" data-pb="v-ext" hidden>Instagram で開く ↗</button><button class="btn xs sec" data-pb="v-off">文字から外す</button><button class="btn xs sec" data-pb="v-close" aria-label="映像を閉じる">× 閉じる</button></div>
+      <div class="pb-reel hidden"><iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram リール"></iframe></div>
       <div class="vwrap"><video preload="auto"></video><div class="vmsg hidden"></div></div>
       <div class="plseek"><div class="fill"></div><div class="head"></div></div>
       <div class="pctl"><button data-pb="v-prev">◀ 前</button><button data-pb="v-toggle">再生・停止</button><button data-pb="v-next">次 ▶</button><span class="small muted pb-vn"></span></div>
@@ -933,19 +938,24 @@
   const nowClip = () => (V.vid && V.vid.q[V.vid.i] ? get('clips', V.vid.q[V.vid.i].c.id) : null);
   /** 押した映像を開く。同じものをもう一度押すと閉じる */
   function openVideo(row, m) {
-    if (V.vid && V.vid.row === row && V.vid.m.u === m.u && V.vid.m.id === m.id) return closeVideo();
+    if (V.vid && V.vid.row === row && V.vid.m.u === m.u && V.vid.m.id === m.id && V.vid.m.k === m.k) return closeVideo();
     const o = infoOf(m);
     if (!o) return toast(`「${m.title || KIND[m.k]}」は${GONE}`, '', 6000);
-    if (!o.q.length) return toast('見られるクリップがありません');
+    if (!o.reel && !o.q.length) return toast('見られるクリップがありません');
     if (!VP.el) buildVideo();
-    if (V.vid) VP.player.pause();
-    V.vid = { row, m, q: o.q, i: 0 };
-    renderVideo(); playVideo();
+    if (V.vid) VP.player.unload();
+    V.vid = { row, m, q: o.q, i: 0, reel: o.reel || null };
+    renderVideo();
+    if (!o.reel) playVideo();
     const r = V.rows.get(row); if (r) keepInView(r.el);
   }
   function closeVideo() {
     if (!V.vid) return;
-    V.vid = null; VP.player.unload(); VP.el.remove();
+    V.vid = null; VP.player.unload();
+    const ifr = VP.el && $('.pb-reel iframe', VP.el);
+    if (ifr) ifr.removeAttribute('src');
+    VP.reelSrc = '';
+    VP.el.remove();
   }
   async function playVideo() {
     const v = V.vid, c = nowClip(); if (!c) return;
@@ -955,6 +965,7 @@
   function videoAct(a) {
     const v = V.vid; if (!v) return;
     if (a === 'close') return closeVideo();
+    if (a === 'ext' && v.reel) return api.openExternal(v.reel.url);
     if (a === 'toggle') return VP.player.toggle();
     if (a === 'prev' || a === 'next') { const i = v.i + (a === 'next' ? 1 : -1); if (v.q[i]) { v.i = i; playVideo(); } return; }
     if (a === 'off') {
@@ -969,58 +980,99 @@
   function renderVideo() {
     const v = V.vid; if (!v) return;
     const r = V.rows.get(v.row), b = block(v.row), o = infoOf(v.m);
-    const still = b && (PB.isMedia(b) ? PB.mediaOf(b).id === v.m.id : PB.linksOf(b).some((l) => l.u === v.m.u) || (V.ta && V.now === b.id && V.links.some((l) => l.u === v.m.u)));
+    const still = b && (PB.isMedia(b) ? PB.mediaOf(b).id === v.m.id && PB.mediaOf(b).k === v.m.k : PB.linksOf(b).some((l) => l.u === v.m.u) || (V.ta && V.now === b.id && V.links.some((l) => l.u === v.m.u)));
     if (!r || !still || !o) return closeVideo();
-    const cur = v.q[v.i] && v.q[v.i].c.id, at = o.q.findIndex((x) => x.c.id === cur);
+    const x = VP.el;
+    if (VP.el.parentNode !== r.el) r.el.append(VP.el);
+    const isReel = !!o.reel;
+    $('.pb-reel', x).classList.toggle('hidden', !isReel);
+    for (const sel of ['.vwrap', '.plseek', '.pctl', '.pb-vnote']) $(sel, x).classList.toggle('hidden', isReel);
+    $('[data-pb="v-ext"]', x).hidden = !isReel;
+    $('[data-pb="v-off"]', x).hidden = !v.m.u;
+    if (isReel) {
+      $('.pb-vh b', x).textContent = o.title;
+      $('.pb-vh span', x).textContent = 'Instagram リール';
+      const ifr = $('.pb-reel iframe', x);
+      if (VP.reelSrc !== o.reel.embed) { ifr.src = VP.reelSrc = o.reel.embed; }
+      return;
+    }
+    const ifr = $('.pb-reel iframe', x);
+    if (VP.reelSrc) { ifr.removeAttribute('src'); VP.reelSrc = ''; }
+    const cur = v.q[v.i] && v.q[v.i].c.id, at = o.q.findIndex((y) => y.c.id === cur);
     if (at < 0) { // 見ていたクリップが消えた
       if (!o.q.length) return closeVideo();
       v.q = o.q; v.i = Math.min(v.i, o.q.length - 1); return void playVideo();
     }
     v.q = o.q; if (o.q[v.i] === undefined || o.q[v.i].c.id !== cur) v.i = at;
-    if (VP.el.parentNode !== r.el) r.el.append(VP.el);
-    const x = VP.el, c = nowClip(), many = v.m.k === 'playlist';
+    const c = nowClip(), many = v.m.k === 'playlist';
     $('.pb-vh b', x).textContent = o.title;
     $('.pb-vh span', x).textContent = many ? `${v.i + 1} / ${o.q.length} ${[v.q[v.i].row, clipTitle(c)].filter(Boolean).join(' ・ ')}` : gameLabel(game(c.gameId));
-    $('[data-pb="v-off"]', x).hidden = !v.m.u;
     for (const [k, off] of [['prev', !v.i], ['next', v.i >= o.q.length - 1]]) { const y = $(`[data-pb="v-${k}"]`, x); y.hidden = !many; y.disabled = off; }
     $('.pb-vn', x).textContent = o.hidden ? `見られないクリップが ${o.hidden}本あります` : '';
     $('.pb-vnote', x).textContent = c.note || '';
   }
 
-  /** 選ぶ画面。one: 1つだけ選ぶ（文字に付けるとき）→ [{ k, id, title }] */
+  /** 選ぶ画面。one: 1つだけ選ぶ（文字に付けるとき）→ [{ k, id, url?, title }] */
   async function pickMedia(title, hint, one) {
-    const LIMIT = 200, q = { k: 'clip', text: '' }, on = new Map();
+    const LIMIT = 200, q = { k: 'clip', text: '', reelUrl: '', reelTitle: '' }, on = new Map();
     const all = {
       clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId); return { k: 'clip', id: c.id, title: clipTitle(c), sub: [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: lockIcon(c), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
       playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: lockIcon(p), hay: [p.name] })),
     };
     for (const l of Object.values(all)) for (const x of l) x.hay = KFRGameSearch.norm(x.hay.filter(Boolean).join('\n'));
     const r = await modal(title, `<p class="muted small">${esc(hint)}</p>
-      <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ</button><button data-k="playlist">プレイリスト</button></div><input type="text" class="inp" autocomplete="off" placeholder="名前・試合・ラベルで探す" aria-label="探す"></div>
-      <div class="pb-pl"></div><p class="muted small pb-pn"></p>`, [['cancel', 'キャンセル', 'sec'], ['ok', one ? '付ける' : '入れる', '']], {
+      <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ</button><button data-k="playlist">プレイリスト</button><button data-k="reel">Instagram リール</button></div><input type="text" class="inp pb-pkq" autocomplete="off" placeholder="名前・試合・ラベルで探す" aria-label="探す"></div>
+      <div class="pb-pl"></div>
+      <div class="pb-reel-in hidden">
+        <label class="fld"><span>Instagram リールのリンク（URL）</span><input type="url" class="inp" id="pbReelUrl" autocomplete="off" placeholder="https://www.instagram.com/reel/..."></label>
+        <label class="fld"><span>題名（省略可）</span><input type="text" class="inp" id="pbReelTitle" maxlength="80" autocomplete="off" placeholder="例：見本の動き（空なら「Instagram リール」）"></label>
+        <p class="small pb-reel-msg muted"></p>
+        <p class="muted small">公開アカウントのリール動画は、プレーブックと選手サイトの中でそのまま再生できます（再生できないときは「Instagram で開く」から見られます）。</p>
+      </div>
+      <p class="muted small pb-pn"></p>`, [['cancel', 'キャンセル', 'sec'], ['ok', one ? '付ける' : '入れる', '']], {
       width: 640, onOpen: (ov) => {
-        const box = $('.pb-pl', ov), ok = $('[data-act="ok"]', ov);
+        const box = $('.pb-pl', ov), reelBox = $('.pb-reel-in', ov), qIn = $('.pb-pkq', ov), ok = $('[data-act="ok"]', ov);
+        const urlIn = $('#pbReelUrl', ov), ttlIn = $('#pbReelTitle', ov), rMsg = $('.pb-reel-msg', ov);
         const draw = () => {
-          const ws = KFRGameSearch.norm(q.text).split(/\s+/).filter(Boolean), hit = all[q.k].filter((x) => ws.every((w) => x.hay.includes(w)));
           $$('.pb-pk [data-k]', ov).forEach((b) => b.classList.toggle('on', b.dataset.k === q.k));
+          const isReel = q.k === 'reel';
+          qIn.classList.toggle('hidden', isReel);
+          box.classList.toggle('hidden', isReel);
+          reelBox.classList.toggle('hidden', !isReel);
+          if (isReel) {
+            const parsed = PB.parseReelUrl(q.reelUrl);
+            rMsg.textContent = !q.reelUrl.trim() ? '' : parsed ? '✓ リール動画のリンクを読み取りました' : 'Instagram のリール（または投稿）のリンクを貼ってください（例: https://www.instagram.com/reel/...）';
+            rMsg.className = 'small pb-reel-msg ' + (!q.reelUrl.trim() ? 'muted' : parsed ? 'ok' : 'sp-warn');
+            $('.pb-pn', ov).textContent = '';
+            ok.disabled = !parsed;
+            return;
+          }
+          const ws = KFRGameSearch.norm(q.text).split(/\s+/).filter(Boolean), hit = all[q.k].filter((x) => ws.every((w) => x.hay.includes(w)));
           box.innerHTML = hit.slice(0, LIMIT).map((x) => `<button class="pb-pi${on.has(x.k + x.id) ? ' on' : ''}" data-i="${esc(x.id)}"><i>${on.has(x.k + x.id) ? '✓' : ''}</i><b>${x.lock}${esc(x.title)}</b><small>${esc(x.sub)}</small></button>`).join('') || `<p class="muted small pad">${all[q.k].length ? '見つかりません' : `${KIND[q.k]}がまだありません`}</p>`;
           $('.pb-pn', ov).textContent = [on.size ? `${on.size}件を選んでいます` : '', hit.length > LIMIT ? `${hit.length}件のうち ${LIMIT}件を出しています。文字を入れて絞り込めます` : ''].filter(Boolean).join(' ・ ');
           ok.disabled = !on.size;
         };
         ov.addEventListener('click', (e) => {
           const k = e.target.closest('.pb-pk [data-k]'), it = e.target.closest('.pb-pi');
-          if (k) { q.k = k.dataset.k; draw(); box.scrollTop = 0; }
+          if (k) { q.k = k.dataset.k; draw(); if (q.k === 'reel') urlIn.focus(); else box.scrollTop = 0; }
           if (!it) return;
           const x = all[q.k].find((y) => y.id === it.dataset.i), key = x.k + x.id, had = on.has(key), top = box.scrollTop;
           if (one) on.clear();
           if (had) on.delete(key); else on.set(key, x);
           draw(); box.scrollTop = top;
         });
-        $('.pb-pk input', ov).addEventListener('input', (e) => { q.text = e.target.value; draw(); });
+        qIn.addEventListener('input', (e) => { q.text = e.target.value; draw(); });
+        urlIn.addEventListener('input', (e) => { q.reelUrl = e.target.value; draw(); });
+        ttlIn.addEventListener('input', (e) => { q.reelTitle = e.target.value; });
         draw();
       },
     });
-    return r.act === 'ok' ? [...on.values()].map(({ k, id, title: t }) => ({ k, id, title: t })) : [];
+    if (r.act !== 'ok') return [];
+    if (q.k === 'reel') {
+      const p = PB.parseReelUrl(q.reelUrl);
+      return p ? [{ k: 'reel', id: p.code, url: p.url, title: q.reelTitle.trim() || 'Instagram リール' }] : [];
+    }
+    return [...on.values()].map(({ k, id, title: t }) => ({ k, id, title: t }));
   }
   /**
    * 入れる前に、コーチ全員が見られるようにする。やめたら false
@@ -1126,7 +1178,7 @@
       if (!V.book || command(e)) return;
       const c = comboOf(e);
       if (c === 'Escape' && V.vid) { e.preventDefault(); return closeVideo(); }
-      if (V.vid && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
+      if (V.vid && !V.vid.reel && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
       if ((c === 'Backspace' || c === 'Delete') && V.sel.size) { e.preventDefault(); act('del'); }
       if (c === 'Escape') { V.sel = new Set(); V.picking = false; renderMarks(); }
       if (c === 'Enter' && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); addBelow(V.now); }
@@ -1141,4 +1193,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */

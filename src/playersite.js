@@ -75,6 +75,7 @@
     const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0, head = TOP;
     const add = (cid) => { const it = itemOf(cid, head); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
     const ref = (m) => {
+      if (m.k === 'reel') { const p = PB.parseReelUrl(m.url); return p ? { k: 'reel', title: m.title || 'Instagram リール', url: p.url, embed: p.embed } : null; }
       if (m.k === 'clip') { const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null; }
       const pl = pls.get(m.id); if (!pl || isPrivate(pl)) { out++; return null; }
       const got = rowsOf(pl).flatMap((r) => r.items.map((cid) => ({ key: add(cid), n: r.name }))).filter((x) => x.key);
@@ -108,8 +109,8 @@
         if (!r.id) return [];
         if (r.lv > cur.lv) cur.sub = true;
         push(); cur = { id: r.id, i, lv: r.lv, title: (r.text || '').trim(), m: [], body: false, sub: false };
-      } else if (r.t === 'p' && (r.text || '').trim()) cur.body = true;
-      cur.m.push(...(r.m || []), ...(r.links || []).flatMap((l) => l.m), ...(r.more || []).flatMap((l) => l.m));
+      } else if ((r.t === 'p' && (r.text || '').trim()) || (r.t === 'v' && r.k === 'reel')) cur.body = true;
+      cur.m.push(...(r.m || []), ...(r.links || []).flatMap((l) => l.m || []), ...(r.more || []).flatMap((l) => l.m || []));
     }
     push();
     return out;
@@ -194,4 +195,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */

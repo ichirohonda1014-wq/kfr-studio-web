@@ -103,4 +103,4 @@
   window.KFR_WRITE = { open, sweep, nameOf };
 })();
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */

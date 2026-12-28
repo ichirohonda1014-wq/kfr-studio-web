@@ -116,9 +116,9 @@
         if (!r.id) return [];
         if (r.lv > cur.lv) cur.sub = true;
         push(); cur = { id: r.id, i: i, lv: r.lv, title: (r.text || '').trim(), m: [], body: false, sub: false };
-      } else if (r.t === 'p' && (r.text || '').trim()) cur.body = true;
+      } else if ((r.t === 'p' && (r.text || '').trim()) || (r.t === 'v' && r.k === 'reel')) cur.body = true;
       cur.m = cur.m.concat(r.m || []);
-      (r.links || []).concat(r.more || []).forEach(function (l) { cur.m = cur.m.concat(l.m); });
+      (r.links || []).concat(r.more || []).forEach(function (l) { if (l.m) cur.m = cur.m.concat(l.m); });
     }
     push();
     return out;
@@ -383,6 +383,11 @@
       (r.m || []).forEach(function (k, i) { if (by[k]) out.push({ it: by[k], n: r.n ? r.n[i] : '' }); });
       return out;
     };
+    var safeReel = function (r) {
+      return !!(r && r.k === 'reel' && typeof r.embed === 'string' && typeof r.url === 'string' &&
+        /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/embed\/$/.test(r.embed) &&
+        /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/$/.test(r.url));
+    };
     var refOf = function (id) { var p = id.split('.'), r = doc[+p[0]]; return p[1] === 'v' ? r : p[1] === 'l' ? r.links[+p[2]] : r.more[+p[2]]; };
     var mark = function (s) { return esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>'); };
     // 検索: w 言葉、hits 当たった行、at 今の行（hits の何番目か）、show 出す行（当たった行と、その上の見出し・親の行）、only 当たった行だけを出す
@@ -398,6 +403,10 @@
     };
     var hitsIn = function (text) { return find.w.length ? findIn(text, find.w).hits : []; };
     var strip = function (r, id) {
+      if (r.k === 'reel') {
+        if (!safeReel(r)) return '';
+        return '<button class="p-dv p-dv-reel" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || 'Instagram リール') + '</b><small>Instagram リール</small></span><em></em></button>';
+      }
       var l = clipsOf(r), left = l.filter(function (x) { return !SEEN[x.it.key]; }).length;
       return '<button class="p-dv" data-v="' + id + '"' + (l.length ? '' : ' disabled') + '><i>' + (l.length ? '▶' : '…') + '</i><span><b>' + esc(r.title || '映像') + '</b>' +
         (!l.length ? '<small>準備中です。あとでもう一度開いてください</small>' : r.k === 'playlist' ? '<small>プレイリスト ・ ' + l.length + '本</small>' : '') + '</span><em>' + (l.length && !left ? '✓' : '') + '</em></button>';
@@ -405,7 +414,7 @@
     var body = function (r, i) {
       var at = 0, h = '', hits = hitsIn(r.text);
       (r.links || []).forEach(function (l, n) {
-        var ok = clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
+        var ok = safeReel(l) || clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
         h += piece(r.text, at, l.s, hits) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
       });
       return h + piece(r.text, at, r.text.length, hits);
@@ -505,10 +514,10 @@
     var onScreen = function (s) {
       var top = $('dTop').offsetHeight, bottom = window.innerHeight, from = s.i + 1, to = from;
       while (to < doc.length && doc[to].t !== 'h') to++;
-      var body = doc.slice(from, to).some(function (r) { return (r.text || '').trim(); });
+      var body = doc.slice(from, to).some(function (r) { return (r.text || '').trim() || (r.t === 'v' && r.k === 'reel'); });
       if (!body) { from = s.i; to = s.i + 1; }
       for (var i = from; i < to; i++) {
-        if (body && !(doc[i].text || '').trim()) continue;
+        if (body && !(doc[i].text || '').trim() && !(doc[i].t === 'v' && doc[i].k === 'reel')) continue;
         var q = $('dr' + i).getBoundingClientRect();
         if (q.height && Math.min(q.bottom, bottom) - Math.max(q.top, top) >= Math.min(q.height, (bottom - top) / 3) - 1) return true;
       }
@@ -581,14 +590,28 @@
     $('dUn').onclick = goUnread;
     var openVideo = function (id) {
       var same = now === id; closeVideo(); if (same) return;
-      var r = refOf(id), l = clipsOf(r), rows = [], el = $('dr' + id.split('.')[0]); if (!l.length) return;
+      var r = refOf(id), el = $('dr' + id.split('.')[0]);
+      if (r && r.k === 'reel') {
+        if (!safeReel(r)) return;
+        box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
+        box.innerHTML = '<div class="p-top"><button class="back" id="pClose">× 閉じる</button><div class="ttl">' + esc(r.title || 'Instagram リール') + '</div><a class="back p-ext" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Instagram ↗</a></div>' +
+          '<div class="p-reel"><iframe src="' + esc(r.embed) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram リール"></iframe></div>';
+        $('pClose').onclick = closeVideo;
+        unread();
+        var ar = box.getBoundingClientRect(); if (ar.top + 300 > window.innerHeight || ar.top < 60) goTo(el);
+        return;
+      }
+      var l = clipsOf(r), rows = []; if (!l.length) return;
       var items = l.map(function (x, i) {
         if (r.n && (!i || l[i - 1].n !== x.n)) rows.push({ name: x.n });
         return Object.assign({}, x.it, { r: rows.length - 1 });
       });
       box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
       startPlayer({ title: r.title || '映像', message: '', items: items, back: false, bid: b.id, rows: rows, kind: r.k, close: closeVideo, seen: function () {
-        Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) { var c = clipsOf(refOf(x.getAttribute('data-v'))); x.lastChild.textContent = c.length && c.every(function (y) { return SEEN[y.it.key]; }) ? '✓' : ''; });
+        Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) {
+          var rf = refOf(x.getAttribute('data-v')); if (!rf || rf.k === 'reel') return;
+          var c = clipsOf(rf); x.lastChild.textContent = c.length && c.every(function (y) { return SEEN[y.it.key]; }) ? '✓' : '';
+        });
         marks();
       } }, box);
       unread();
@@ -924,4 +947,4 @@
   start();
 })();
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */

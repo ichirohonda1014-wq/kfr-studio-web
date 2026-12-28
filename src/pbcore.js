@@ -6,8 +6,8 @@
  *   playbooks/<ID>: { name, order, show }                                … 冊
  *   pbBlocks/<ID>:  { bookId, order, t, lv?, text, list?, indent? }      … 文書の1行。1行を1つの記録にする
  *                                                                          （冊の全文を1つにすると、2人が同時に直したとき片方が消えるため）
- *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle }  … 題名は、元が見られなくなったときに出す
- *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist', id, title }]  … at 文字目からの文字 w に付けた映像
+ *     映像の行:   { t: 'clip', clipId, clipTitle } / { t: 'playlist', playlistId, playlistTitle } / { t: 'reel', reelUrl, reelTitle }  … 題名は、元が見られなくなったとき等に出す
+ *     文字の映像: links: [{ u, at, w, k: 'clip' | 'playlist' | 'reel', id, url?, title }]  … at 文字目からの文字 w に付けた映像
  *
  *     コーチだけの行: coachOnly: true  … 選手サイトに出さない。見出しに付けると、中身も全部出さない
  *
@@ -26,7 +26,22 @@
   const isHead = (b) => !!b && b.t === 'h';
   const isBody = (b) => !!b && b.t === 'p';
   const isText = (b) => isHead(b) || isBody(b);
-  const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId));
+  /** Instagram リール（または投稿）の URL を確かめて整える → { kind, code, url, embed } / 不正なら null */
+  function parseReelUrl(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return null;
+    if (/^(?:www\.|m\.)?instagram\.com\//i.test(s)) s = 'https://' + s;
+    let u;
+    try { u = new URL(s); } catch (_) { return null; }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (!/^(?:www\.|m\.)?instagram\.com$/i.test(u.hostname)) return null;
+    const m = /^\/(?:[^/]+\/)?(reels?|p)\/([A-Za-z0-9_-]{5,40})(?:\/|$)/.exec(u.pathname);
+    if (!m) return null;
+    const kind = m[1] === 'p' ? 'p' : 'reel', code = m[2];
+    const url = `https://www.instagram.com/${kind}/${code}/`;
+    return { kind, code, url, embed: `${url}embed/` };
+  }
+  const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId) || (b.t === 'reel' && !!parseReelUrl(b.reelUrl)));
   const lvOf = (b) => clamp(Math.round(num(b.lv, 1)), 1, MAX_LV);
   const indentOf = (b) => clamp(Math.round(num(b.indent)), 0, MAX_INDENT);
   /** リストの種類。'ul'（箇条書き）・'ol'（番号付き）・''（なし）。前の版の list: true は 'ul' として読む */
@@ -466,15 +481,25 @@
   }
 
   // ------------------------------------------------------------------ 映像
-  /** 映像の行 ⇔ { k: 'clip' | 'playlist', id, title } */
-  const mediaOf = (b) => (b.t === 'clip' ? { k: 'clip', id: b.clipId, title: b.clipTitle || '' } : { k: 'playlist', id: b.playlistId, title: b.playlistTitle || '' });
-  const mediaRow = (m) => (m.k === 'clip' ? { t: 'clip', clipId: m.id, clipTitle: m.title } : { t: 'playlist', playlistId: m.id, playlistTitle: m.title });
+  /** 映像の行 ⇔ { k: 'clip' | 'playlist' | 'reel', id, url?, title } */
+  function mediaOf(b) {
+    if (b.t === 'clip') return { k: 'clip', id: b.clipId, title: b.clipTitle || '' };
+    if (b.t === 'playlist') return { k: 'playlist', id: b.playlistId, title: b.playlistTitle || '' };
+    const p = parseReelUrl(b.reelUrl);
+    return { k: 'reel', id: p ? p.code : '', url: p ? p.url : '', title: b.reelTitle || '' };
+  }
+  function mediaRow(m) {
+    if (m.k === 'clip') return { t: 'clip', clipId: m.id, clipTitle: m.title };
+    if (m.k === 'playlist') return { t: 'playlist', playlistId: m.id, playlistTitle: m.title };
+    const p = parseReelUrl(m.url);
+    return { t: 'reel', reelUrl: p ? p.url : '', reelTitle: m.title || '' };
+  }
 
   /*
    * 文字に付けた映像。場所（at）だけでなく付けた文字（w）も覚える。文字と links は別の項目なので、
    * ほかの人や前の版が文字だけを直すと at がずれることがある。そのときは w を探して、一番近い所に付け直す
    */
-  const linksOf = (b) => (b && Array.isArray(b.links) ? b.links.filter((l) => l && l.w && l.id && (l.k === 'clip' || l.k === 'playlist')) : []);
+  const linksOf = (b) => (b && Array.isArray(b.links) ? b.links.filter((l) => l && l.w && (l.k === 'reel' ? !!parseReelUrl(l.url) : (!!l.id && (l.k === 'clip' || l.k === 'playlist')))) : []);
   /** links が今の文字のどこにあるか → { on: [{ l, s, e }]（前から順・重ならない）, lost: [見つからない l] } */
   function locate(text, links) {
     const on = [], lost = [];
@@ -529,10 +554,10 @@
   /** 見出しのすぐ下の本文の終わり（次の見出しの前）。ほかの画面から映像を入れる所 */
   function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
 
-  const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
+  const KFRPlaybook = { parseReelUrl, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.18.0-web-20261228-140326 */
+/* kfr-build:2.19.0-web-20261228-141007 */
