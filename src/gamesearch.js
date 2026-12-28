@@ -6,6 +6,12 @@
   /** 全角・半角、大文字・小文字、ひらがな・カタカナの違いをなくす */
   const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
   const words = (q) => norm(q).split(/\s+/).filter(Boolean);
+  /** 入れた言葉がすべて入っているかを見る関数を作る（クリップ・プレイリストの一覧でも使う。言葉がなければ null）。parts は探す文字の一覧 */
+  function finder(q) {
+    const ws = words(q);
+    if (!ws.length) return null;
+    return (parts) => { const hay = norm(parts.filter(Boolean).join('\n')); return ws.every((w) => hay.includes(w)); };
+  }
   /** 日付は「2026-12-22」「2026/12/22」「12/22」「12月22日」のどれでも探せるように */
   function dateWords(date) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
@@ -14,10 +20,8 @@
   }
   /** この試合に、入れた言葉がすべて入っているか。extra は画面側で足す言葉（モード・チーム・追加した人の名前など） */
   function matches(g, q, extra = []) {
-    const ws = words(q);
-    if (!ws.length) return true;
-    const hay = norm([g.title, g.opponent, g.series, g.memo, ...dateWords(g.date), ...(g.parts || []).map((p) => p && p.name), ...extra].filter(Boolean).join('\n'));
-    return ws.every((w) => hay.includes(w));
+    const has = finder(q);
+    return !has || has([g.title, g.opponent, g.series, g.memo, ...dateWords(g.date), ...(g.parts || []).map((p) => p && p.name), ...extra]);
   }
 
   const str = (a, b) => String(a || '').localeCompare(String(b || ''), 'ja', { numeric: true });
@@ -56,9 +60,17 @@
     return [...games].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, matches, SORTS, HEADS, nextSort, sort, sizeOf, brokenVideo };
+  // プレイリストの一覧の並べ替え。counts は { プレイリストの番号: 本数 }
+  const PL_SORTS = [['updated', '更新が新しい順'], ['name', '名前順'], ['count', '本数が多い順']];
+  function sortPlaylists(pls, key, counts = {}) {
+    const byUpdate = (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0);
+    const cmp = { name: (a, b) => str(a.name, b.name) || byUpdate(a, b), count: (a, b) => (counts[b.id] || 0) - (counts[a.id] || 0) || byUpdate(a, b) }[key] || byUpdate;
+    return [...pls].sort(cmp);
+  }
+
+  const KFRGameSearch = { norm, finder, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sort, sizeOf, brokenVideo };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

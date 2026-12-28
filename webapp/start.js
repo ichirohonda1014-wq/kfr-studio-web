@@ -322,7 +322,7 @@ function autoRenew(me) {
   });
 }
 
-/** 合言葉の期限切れの知らせ・保存の状態（Web 版だけの表示） */
+/** 合言葉の期限切れの知らせ（Web 版だけの表示。保存の状態は src/core.js の renderSaveState） */
 function webChrome() {
   const bar = document.createElement('div');
   bar.id = 'webAuthBar';
@@ -336,13 +336,6 @@ function webChrome() {
     // 失敗しても帯は消さず、理由を出してもう一度押せるようにする
     if (bar.classList.contains('hidden') || a.error) bar.querySelector('#webAuthText').textContent = a.error || (a.idle ? '時間がたったので、ほかの人の新しい変更を受け取れていません' : 'しばらく時間がたったので、続けるには確認が必要です（変更はこの端末に残しています）');
     bar.classList.remove('hidden');
-  });
-  const st = document.createElement('span');
-  st.className = 'websave muted small';
-  $('#jobs').after(st);
-  api.on('saving', (s) => {
-    st.textContent = s.local ? 'この端末に保存しました' : s.auth ? '「続ける」を押すと保存します' : s.error ? '保存できていません（あとでもう一度送ります）' : s.pending ? '保存中…' : '保存しました';
-    st.classList.toggle('errt', !!s.error && !s.auth);
   });
 }
 
@@ -412,4 +405,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

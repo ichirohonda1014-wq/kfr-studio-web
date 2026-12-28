@@ -96,9 +96,22 @@
   }
   const rate = (x) => (x.made + x.missed ? Math.round((x.made / (x.made + x.missed)) * 100) : null);
 
-  const KFRClipStats = { NONE, TOTAL, withoutCopies, sharedGames, axes, pivot, rate };
+  /** 絞り込みの欄に出す本数を、全部のクリップを1回見るだけで数える。teamOf: クリップのチーム名、singles: アップロードしたクリップの入れ物（試合）の番号 */
+  function tally(clips, { teamOf, singles = new Set() }) {
+    const t = { vis: new Map(), owner: new Map(), game: new Map(), code: new Map(), team: new Map(), label: new Map(), single: 0 };
+    const add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+    for (const c of clips) {
+      add(t.vis, c.visibility || 'all'); add(t.owner, c.createdBy || ''); add(t.game, c.gameId); add(t.code, c.codeId || '');
+      if (singles.has(c.gameId)) t.single += 1;
+      const team = teamOf(c); if (team) add(t.team, team);
+      for (const id of new Set(c.labels || [])) add(t.label, id);
+    }
+    return t;
+  }
+
+  const KFRClipStats = { tally, NONE, TOTAL, withoutCopies, sharedGames, axes, pivot, rate };
   if (typeof module === 'object' && module.exports) module.exports = KFRClipStats;
   else root.KFRClipStats = KFRClipStats;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

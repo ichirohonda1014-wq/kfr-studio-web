@@ -260,11 +260,19 @@ function createSiteAdmin(h) {
     const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
       <div class="sp-bar site-vbar"><label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
+        ${v.recs && t.names.some((n) => !n.done) ? '<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー</button>' : ''}
         <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button></div>
       ${!v.recs ? '' : rows.length ? `<div class="site-tblw"><table class="site-tbl"><thead><tr><th>名前</th>${t.cols.map((c) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${t.cols.indexOf(c)}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[t.cols.indexOf(c)].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${n.cells.map((c, i) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(c)}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
     : '<div class="empty sm">全員が全部見ました。</div>'}
       <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
+  }
+  /** まだ見ていない人（未開封・途中。どれか1つでも残っている人）の名前を、1行に1人ずつコピーする */
+  async function copyTodo() {
+    const v = h.views(); if (!v || !v.recs) return; // 記録が読めていないときは、全員が「まだ」に見えるので出さない
+    const names = tableNow().names.filter((n) => !n.done).map((n) => n.name);
+    if (!names.length) return toast('全員が全部見ました');
+    try { await navigator.clipboard.writeText(names.join('\n')); toast(`まだ見ていない人（途中の人も含む）${names.length}人の名前をコピーしました`); } catch (_) { toast('コピーできませんでした。もう一度押してください', 'err'); }
   }
   const secName = (s) => s.title || (s.i < 0 ? '（はじめの部分）' : '（名前のない見出し）');
   /** マスを押したとき: その人がまだ見ていないもの（プレーブックは見出し、プレイリストはクリップ） */
@@ -340,6 +348,7 @@ function createSiteAdmin(h) {
     else if (d.site === 'copy') h.copy(link());
     else if (d.site === 'line') api.openExternal(h.lineUrl(text()));
     else if (d.site === 'roster') editRoster();
+    else if (d.site === 'copytodo') copyTodo();
     else if (d.site === 'reload') h.loadViews(true);
     return true;
   }
@@ -347,4 +356,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

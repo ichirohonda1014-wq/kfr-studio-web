@@ -135,4 +135,4 @@
   else root.KFRMarks = KFRMarks;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

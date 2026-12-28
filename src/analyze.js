@@ -526,12 +526,16 @@ S.views.analyze = (() => {
           <button class="btn sm" data-s="copy" title="このクリップを自分のタイムラインに複製します（自分のものとして編集できます）"${done ? ' disabled' : ''}>${done ? '✓ 複製済み' : '自分のタイムラインに複製'}</button>
           <button class="btn sm sec" data-s="pl" title="⌘⌥V">プレイリストへ</button>
         </div>
+        ${S.views.playbook.canAdd() ? '<div class="selacts"><button class="btn sm sec" data-s="pb">プレーブックへ</button></div>' : ''}
         <p class="muted small">他の人のタイムラインは見るだけです（ラベル・名前・削除は変えられません）。</p>`;
       return;
     }
     // クリップを選んでいないときも同じ形で出しておく（押せないだけ）
     const off = c ? '' : 'disabled';
     const ls = c ? (c.labels || []).map(label).filter(Boolean) : [];
+    const nMarks = c ? KFRMarks.marksIn(c).length : 0;
+    const more = [isCoach() ? `<button class="btn sm sec" data-s="marks" ${off} title="映像を止める場面に、コメントや矢印を置きます">止める印・描画${nMarks ? `<small class="an-nmark" title="印の数">${nMarks}</small>` : ''}</button>` : '',
+      S.views.playbook.canAdd() ? `<button class="btn sm sec" data-s="pb" ${off}>プレーブックへ</button>` : ''].join('');
     box.innerHTML = `
       <div class="ph">選択中のクリップ<small>${c ? esc(fmtDur(c.end - c.start)) : 'クリップを選ぶと編集できます'}</small><div class="hspacer"></div>${c ? '<button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button>' : ''}</div>
       <input type="text" class="inp" data-f="title" value="${esc(c ? c.title || '' : '')}" placeholder="${esc(c ? clipTitle({ ...c, title: '' }) : 'クリップの名前')}" ${off}>
@@ -542,6 +546,7 @@ S.views.analyze = (() => {
       </div>` : ''}
       <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。プレイリストで再生すると映像に小さい文字で出ます）" ${off}>${esc(c ? c.note || '' : '')}</textarea>
       <div class="chips">${ls.map((l) => `<span class="chip">${esc(l.name)}<button data-unlabel="${l.id}">×</button></span>`).join('')}<button class="link" data-s="labels" ${off} title="⌘E">＋ ラベルを編集</button></div>
+      ${more ? `<div class="selacts wrap">${more}</div>` : ''}
       <div class="selacts">
         <button class="btn sm sec" data-s="pl" ${off} title="⌘⌥V">プレイリストへ</button>
         <div class="hspacer"></div>
@@ -999,6 +1004,8 @@ S.views.analyze = (() => {
           'e-': () => updateSel({ end: c.end - step }), 'e+': () => updateSel({ end: Math.min(game(c.gameId).duration, c.end + step) }),
           sNow: () => updateSel({ start: A.player.time }), eNow: () => updateSel({ end: A.player.time }),
           pl: () => addToPlaylistMenu(s, [c.id]),
+          pb: () => { A.player.pause(); return S.views.playbook.addFrom([{ k: 'clip', id: c.id }]); },
+          marks: () => { if (!isMine(c)) return readOnlyToast(); A.player.pause(); return openMarkEditor(c.id); }, // 保存すると onChange で数も描き直す
           copy: () => { copyToMine([c.id]); renderSel(); },
           labels: () => (isMine(c) ? labelPicker(s, [c.id]) : readOnlyToast()),
           del: deleteSel,
@@ -1282,4 +1289,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

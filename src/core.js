@@ -67,7 +67,7 @@ const VIS = { all: '全員に公開', private: '自分だけ' };
 const isPrivate = (x) => x && x.visibility === 'private';
 /** 公開範囲ごとの「誰に見えるか」（P4-2） */
 const visHelp = (v) => (v === 'private'
-  ? '自分だけ: 他のメンバーの画面には出ません。ただしチームのフォルダの記録には残るので、完全な秘密ではありません。FILM ROOM に送ると全員に見えます。'
+  ? '自分だけ: 他のメンバーの画面には出ません。ただしチームのフォルダの記録には残るので、完全な秘密ではありません。'
   : `全員に公開: チームのメンバー全員（${Math.max(1, Object.keys(S.users || {}).filter((e) => !isOut(e)).length)}人）が見られます。`);
 /** 公開範囲を変えたときのお知らせ */
 const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません。' : 'チームの全員が見られます。'}`, '', 6000);
@@ -290,7 +290,8 @@ function sendPatches(patches) {
     }
   }
   if (LEAVING && api.teamWriteLast) { api.teamWriteLast(patches); return; }
-  api.teamWrite(patches).catch((e) => toast('チームのフォルダに保存できませんでした: ' + e.message, 'err', 6000));
+  const at = Date.now();
+  api.teamWrite(patches).then(() => saveBegan(at), (e) => { saveFailed(); toast('チームのフォルダに保存できませんでした: ' + e.message, 'err', 6000); });
 }
 
 /** 全員の記録のうち、この項目の一番新しい時刻 */
@@ -1045,6 +1046,8 @@ function setHealth(h) {
   S.health = h;
   S.offline = !!(h && h.offline);
   renderHealth();
+  if (first && h && h.cloud && h.cloud.dirty) saveBegan(0); // Mac 版: 前に送れなかった変更が残っている
+  renderSaveState();
   if (!first && was === S.offline && joined) changed('offline'); // 待っていたこと（途中の送り直しなど）を始める
   if (first || was === S.offline) return;
   if (!S.offline) toast('インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
@@ -1099,6 +1102,53 @@ function renderHealth() {
   clearTimeout(S.healthTimer);
   if (S.health && Object.keys(S.health.broken || {}).length) S.healthTimer = setTimeout(renderHealth, 15000);
 }
+
+/* ------------------------------------------------------------------ 保存の状態（画面の右上にいつも出す小さい表示）
+ * 詳しい理由とボタンは上の帯（#healthBar）。ここは「閉じてよいか」がひと目で分かるようにするだけで、記録の書き方は変えない。
+ * - ウェブ版: 記録の係（webapp/records.js）の知らせ 'saving' をそのまま使う
+ * - Mac 版: 変更を渡した後、チームのフォルダ（Google でサインインのときは Google ドライブ）に書き終わるまで、1秒ごとに確かめる
+ */
+const SAVE = { pending: false, failed: false, auth: false, at: 0, timer: 0 };
+/** 出す文を決める（画面に関係しない。test/uxstatus.test.js） → { k: 'ok'|'busy'|'off'|'err', t: 文, sub?: せまい画面では省く文, help } */
+function saveStateOf(h, { pending, failed, auth } = {}, here = 'この端末') {
+  if (!h) return null;
+  if (h.locked) return { k: 'err', t: '保存を止めています', help: '画面の上の案内を見てください' };
+  if (h.unkept || failed || (h.saveError && !(h.offline && h.cloud))) return { k: 'err', t: '保存できていません', help: h.unkept || failed ? '保存できるまで、この画面を閉じないでください' : `変更は${here}に控えてあります。保存できしだい送ります` };
+  if (h.offline) return { k: 'off', t: 'オフライン', sub: '（控えに保存）', help: `変更は${here}に控えてあります。閉じても消えません。インターネットにつながったら送ります` };
+  if (auth && (pending || h.cutOff)) return { k: 'off', t: '確認待ち', sub: '（控えに保存）', help: `変更は${here}に控えてあります。「続ける」を押すと送ります` };
+  if (h.cutOff) return { k: 'busy', t: 'つないでいます…', help: `変更は${here}に控えてあります。つながったら送ります` };
+  if (pending) return { k: 'busy', t: '保存中…', help: '「保存済み」になるまで、少し待ってから閉じてください' };
+  return { k: 'ok', t: '保存済み', help: '記録の変更は、全部保存しました（映像の追加や書き出しは、左に出る進み具合を見てください）' };
+}
+function renderSaveState() {
+  const el = $('#saveState'); if (!el) return;
+  const s = saveStateOf(S.health, SAVE, HERE);
+  el.className = `websave savest${s ? ' ' + s.k : ''}`;
+  el.innerHTML = s ? `<i></i><b>${esc(s.t)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ''}` : '';
+  el.title = s ? `${s.t}: ${s.help}` : '';
+}
+function saveFailed() { SAVE.failed = true; renderSaveState(); }
+/** Mac 版: at の後に渡した変更が、書き終わるまで「保存中…」にする（ウェブ版は 'saving' の知らせで変わる） */
+function saveBegan(at) {
+  if (window.KFR_WEB) return;
+  Object.assign(SAVE, { pending: true, failed: false, at: Math.max(SAVE.at, at) });
+  renderSaveState();
+  clearTimeout(SAVE.timer); SAVE.timer = setTimeout(checkSaved, 1000);
+}
+/** この変更まで書き終わったか（h: lib/team.js の savedAt と、Google ドライブへ送る分が残っているか） */
+const savedSince = (h, at) => !!h && !h.saveError && (h.savedAt || 0) >= at && !(h.cloud && h.cloud.dirty);
+async function checkSaved() {
+  const at = SAVE.at;
+  const h = await api.teamHealth().catch(() => null);
+  if (at !== SAVE.at) return; // 確かめている間に、次の変更があった（そちらが確かめる）
+  if (savedSince(h, at)) { SAVE.pending = false; return renderSaveState(); }
+  clearTimeout(SAVE.timer); SAVE.timer = setTimeout(checkSaved, 1000);
+}
+if (window.KFR_WEB) {
+  api.on('saving', (s) => { Object.assign(SAVE, { pending: !!s.pending, failed: !!s.error && !s.auth, auth: !!s.auth }); renderSaveState(); });
+  api.on('auth', (a) => { SAVE.auth = !a.ok; renderSaveState(); });
+}
+
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-health]'); if (!b) return;
   const [act, f] = [b.dataset.health.split(':')[0], b.dataset.health.slice(b.dataset.health.indexOf(':') + 1)];
@@ -1218,4 +1268,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

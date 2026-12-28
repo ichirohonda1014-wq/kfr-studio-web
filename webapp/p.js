@@ -144,6 +144,57 @@
   /** 「見た」か。選手サイトは実際に再生した長さ、今までの選手ページは8割の位置まで来たか */
   function enough(it, t, len) { return isSite() ? watchedEnough(COV[it.key] || [], len) : len > 0 && (t - (it.s || 0)) / len >= 0.8; }
 
+  // ------------------------------------------------------------ 試合映像の続きから・3秒の移動
+  /* <resume> test/playersite.test.js がここを取り出して確かめる */
+  /** 前に見た位置 t → 再開する位置。トリミングした部分なら、その後ろ。始まってすぐ・終わりの近くなら 0（最初から） */
+  function resumeAt(t, skip, len) {
+    if (!(t >= 5)) return 0;
+    (skip || []).slice().sort(function (a, b) { return a.s - b.s; }).forEach(function (c) { if (t >= c.s && t < c.e) t = c.e; });
+    return len > 0 && t > len - 10 ? 0 : t;
+  }
+  /** t から d 秒動かした位置（s〜e の中）。トリミングした部分は数えない（戻ったときに、その部分の後ろへ押し返されないように） */
+  function jumpTo(t, d, skip, s, e) {
+    var to = t + d, l = (skip || []).slice().sort(function (a, b) { return d < 0 ? b.s - a.s : a.s - b.s; });
+    l.forEach(function (c) {
+      if (d < 0 && t >= c.e - 0.05 && to < c.e) to -= c.e - c.s;
+      if (d > 0 && t < c.s && to >= c.s) to += c.e - c.s;
+    });
+    return d < 0 ? Math.max(s, to) : e > 0 ? Math.max(t, Math.min(e - 0.1, to)) : to;
+  }
+  /* </resume> */
+
+  // ------------------------------------------------------------ プレーブックの中の検索
+  /* <find> test/playersite.test.js がここを取り出して確かめる。全角・半角、大文字・小文字、ひらがな・カタカナを区別しない（src/gamesearch.js と同じ考え方） */
+  function foldChar(c) {
+    if (c.normalize) c = c.normalize('NFKD'); // 1文字ずつなので、濁点は分けた形にそろえる
+    return c.toLowerCase().replace(/[\u30a1-\u30f6]/g, function (x) { return String.fromCharCode(x.charCodeAt(0) - 0x60); });
+  }
+  function foldText(s) {
+    var t = '', at = [];
+    for (var i = 0; i < s.length; i++) { var c = foldChar(s.charAt(i)); for (var j = 0; j < c.length; j++) { t += c.charAt(j); at.push(i); } }
+    return { t: t, at: at };
+  }
+  function findWords(q) { return foldText(String(q || '')).t.split(/\s+/).filter(function (w) { return w; }); }
+  /** text の中で words に当たる所 → { got: [言葉ごとに、あったか], hits: [[始め, 終わり]]（元の文字の位置。重なりはつなげる） } */
+  function findIn(text, words) {
+    var f = foldText(String(text || '')), all = [], hits = [];
+    var got = words.map(function (w) {
+      var n = 0, p = f.t.indexOf(w);
+      while (p >= 0) {
+        var end = p + w.length;
+        if (!/[\u3099\u309a]/.test(f.t.charAt(end))) { n++; all.push([f.at[p], f.at[end - 1] + 1]); } // 「か」で「が」には当てない
+        p = f.t.indexOf(w, p + 1);
+      }
+      return n > 0;
+    });
+    all.sort(function (a, b) { return a[0] - b[0]; }).forEach(function (x) {
+      var l = hits[hits.length - 1];
+      if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else hits.push(x);
+    });
+    return { got: got, hits: hits };
+  }
+  /* </find> */
+
   // ------------------------------------------------------------ 読み込み
   function load() {
     var cacheKey = 'kfrp.cache.' + String(H.p).slice(0, 16);
@@ -234,11 +285,18 @@
       }).join('');
     }).join('');
   }
+  /** 更新した日時（今日・きのうは、そう書く） */
+  function whenText(ms) {
+    var d = new Date(ms), n = new Date(), y = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 1), m = d.getMinutes();
+    var day = d.toDateString() === n.toDateString() ? '今日' : d.toDateString() === y.toDateString() ? 'きのう' : (d.getFullYear() === n.getFullYear() ? '' : d.getFullYear() + '年') + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    return day + ' ' + d.getHours() + ':' + (m < 10 ? '0' : '') + m;
+  }
   function renderHome() {
     document.title = (DATA.name ? DATA.name + ' - ' : '') + 'Keio Film Studio';
     var list = (DATA.bundles || []);
     app.innerHTML = '<div class="p-head"><div class="p-brand">Keio Film Studio</div><div class="p-name">' + esc(siteName()) + '</div>' +
-      (who() ? '<div class="p-me">' + esc(who()) + ' さんとして見ています ・ <button id="pWho">名前を変える</button></div>' : '') + '</div>' +
+      (who() ? '<div class="p-me">' + esc(who()) + ' さんとして見ています ・ <button id="pWho">名前を変える</button></div>' : '') +
+      (isSite() && DATA.updatedAt ? '<div class="p-upd">最終更新 <b>' + esc(whenText(DATA.updatedAt)) + '</b></div>' : '') + '</div>' +
       (DATA._offline ? '<div class="p-msgbox">' + esc(DATA._offline.title) + '。前に読み込んだ一覧を出しています（映像は見られないことがあります）。<br>' + esc(DATA._offline.body) + '<div class="p-code">' + esc(DATA._offline.code) + '</div></div>' : '') +
       '<div class="p-list">' + (list.length ? isSite() ? siteList(list) : list.map(function (b) {
         var n = b.items.length, seen = b.items.filter(function (x) { return SEEN[x.key]; }).length, opened = SEEN['open:' + b.id];
@@ -327,18 +385,30 @@
     };
     var refOf = function (id) { var p = id.split('.'), r = doc[+p[0]]; return p[1] === 'v' ? r : p[1] === 'l' ? r.links[+p[2]] : r.more[+p[2]]; };
     var mark = function (s) { return esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>'); };
+    // 検索: w 言葉、hits 当たった行、at 今の行（hits の何番目か）、show 出す行（当たった行と、その上の見出し・親の行）、only 当たった行だけを出す
+    var find = { w: [], hits: [], at: 0, show: {}, only: false };
+    /** 文字の a〜b を、検索で当たった所に色を付けて出す */
+    var piece = function (text, a, b, hits) {
+      var h = '';
+      hits.forEach(function (x) {
+        var s = Math.max(x[0], a), e = Math.min(x[1], b); if (e <= s) return;
+        h += mark(text.slice(a, s)) + '<span class="p-hit">' + esc(text.slice(s, e)) + '</span>'; a = e;
+      });
+      return h + mark(text.slice(a, b));
+    };
+    var hitsIn = function (text) { return find.w.length ? findIn(text, find.w).hits : []; };
     var strip = function (r, id) {
       var l = clipsOf(r), left = l.filter(function (x) { return !SEEN[x.it.key]; }).length;
       return '<button class="p-dv" data-v="' + id + '"' + (l.length ? '' : ' disabled') + '><i>' + (l.length ? '▶' : '…') + '</i><span><b>' + esc(r.title || '映像') + '</b>' +
         (!l.length ? '<small>準備中です。あとでもう一度開いてください</small>' : r.k === 'playlist' ? '<small>プレイリスト ・ ' + l.length + '本</small>' : '') + '</span><em>' + (l.length && !left ? '✓' : '') + '</em></button>';
     };
     var body = function (r, i) {
-      var at = 0, h = '';
+      var at = 0, h = '', hits = hitsIn(r.text);
       (r.links || []).forEach(function (l, n) {
-        var ok = clipsOf(l).length, t = mark(r.text.slice(l.s, l.e));
-        h += mark(r.text.slice(at, l.s)) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
+        var ok = clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
+        h += piece(r.text, at, l.s, hits) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
       });
-      return h + mark(r.text.slice(at));
+      return h + piece(r.text, at, r.text.length, hits);
     };
     /** i 行目の見出しの中身の終わり */
     var endOf = function (i) { var j = i + 1; while (j < doc.length && !(doc[j].t === 'h' && doc[j].lv <= doc[i].lv)) j++; return j; };
@@ -364,31 +434,40 @@
     var secs = sections(b.id, doc);
 
     var heads = doc.map(function (r, i) { return { r: r, i: i }; }).filter(function (x) { return x.r.t === 'h' && x.r.lv <= 2; });
-    app.innerHTML = '<div class="p-top p-stick" id="dTop"><button class="back" id="pBack">‹ 一覧</button><div class="ttl">' + esc(b.title || 'プレーブック') + '</div>' + (heads.length > 1 ? '<button class="back" id="dTocBtn">目次</button>' : '') + '</div>' +
+    app.innerHTML = '<div class="p-stick" id="dTop"><div class="p-top"><button class="back" id="pBack">‹ 一覧</button><div class="ttl">' + esc(b.title || 'プレーブック') + '</div>' + (heads.length > 1 ? '<button class="back" id="dTocBtn">目次</button>' : '') + '</div>' +
+      '<div class="p-find"><input type="text" id="dFind" placeholder="この中を検索" aria-label="この中を検索" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">' +
+      '<span id="dFindN" aria-live="polite"></span><button id="dFindX" aria-label="検索をやめる">×</button><button id="dFindP" aria-label="前の行へ">▲</button><button id="dFindD" aria-label="次の行へ">▼</button></div></div>' +
       '<div class="p-toc" id="dToc" style="display:none">' + heads.map(function (x) { return '<button class="t' + x.r.lv + '" data-to="' + x.i + '">' + '<span>' + (x.r.lm ? esc(x.r.lm) + ' ' : '') + esc(x.r.text || '（名前のない見出し）') + '</span><em></em></button>'; }).join('') + '</div>' +
-      '<div class="p-doc" id="dDoc">' + (deep ? '<div class="p-dall" id="dAll">' + [1, 2, 3, 4].filter(function (n) { return n <= deep; }).concat(0).map(function (n) { return '<button data-lv="' + n + '">' + (n ? (n === 1 ? '見出し' : '') + n + 'まで' : 'すべて') + '</button>'; }).join('') + '</div>' : '') + doc.map(function (r, i) {
+      '<div class="p-doc" id="dDoc"><div class="p-fnote" id="dFnote" style="display:none"><span></span><button></button></div>' + (deep ? '<div class="p-dall" id="dAll">' + [1, 2, 3, 4].filter(function (n) { return n <= deep; }).concat(0).map(function (n) { return '<button data-lv="' + n + '">' + (n ? (n === 1 ? '見出し' : '') + n + 'まで' : 'すべて') + '</button>'; }).join('') + '</div>' : '') + doc.map(function (r, i) {
         var has = foldEndOf(i) > i + 1;
         var fbtn = has ? '<button type="button" class="p-fold" data-fold="' + i + '" aria-label="開く・畳む"></button>' : '<span class="p-fold off"></span>';
         var c = r.t === 'v' ? strip(r, i + '.v')
           : r.t === 'h' ? '<div class="p-dh h' + r.lv + '" data-h="' + i + '">' + fbtn + markHtml(r) + '<span class="p-ht">' + body(r, i) + '</span><em></em></div>'
           : '<div class="p-dp' + (r.i ? ' i' + r.i : '') + '">' + fbtn + markHtml(r) + '<span class="p-pt">' + (body(r, i) || '<br>') + '</span></div>';
         return '<div class="p-dr" id="dr' + i + '">' + c + (r.more || []).map(function (m, n) { return strip(m, i + '.m.' + n); }).join('') + '</div>';
-      }).join('') + '</div>';
+      }).join('') + '</div><button class="p-unread" id="dUn" style="display:none"></button>';
     var $ = function (id) { return document.getElementById(id); };
-    var closeVideo = function () { if (!box) return; stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; };
+    var closeVideo = function () { if (!box) return; stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; unread(); };
+    var ends = doc.map(function (r, i) { return foldEndOf(i); });
+    var filtering = function () { return find.w.length > 0 && find.only; };
+    /** i 行目が見えるように、上の見出しと親の行を開く。self: i 行目の中身も開く */
+    var reveal = function (i, self) {
+      for (var k = 0; k <= i; k++) if (ends[k] > i && shut[k] && (k < i || self)) { delete shut[k]; depth = -1; }
+    };
     /** 開いている見出し・入れ子リストに合わせて、行を出す・隠す */
     var draw = function () {
       var hide = 0;
       doc.forEach(function (r, i) {
-        var el = $('dr' + i), off = i < hide, has = foldEndOf(i) > i + 1;
+        var el = $('dr' + i), only = filtering(), off = only ? !find.show[i] : i < hide, has = ends[i] > i + 1, closed = shut[i];
+        if (only) { closed = true; for (var k = i + 1; k < ends[i] && closed; k++) if (find.show[k]) closed = false; }
         el.style.display = off ? 'none' : '';
         if (off && box && box.parentNode === el) closeVideo();
         var fb = el.querySelector('[data-fold]');
         if (fb) {
-          fb.textContent = !has ? '' : shut[i] ? '\u25b8' : '\u25be';
-          fb.setAttribute('aria-expanded', has && !shut[i] ? 'true' : 'false');
+          fb.textContent = !has ? '' : closed ? '\u25b8' : '\u25be';
+          fb.setAttribute('aria-expanded', has && !closed ? 'true' : 'false');
         }
-        if (has && shut[i] && !off) hide = Math.max(hide, foldEndOf(i));
+        if (!only && has && shut[i] && !off) hide = Math.max(hide, ends[i]);
       });
       Array.prototype.forEach.call(app.querySelectorAll('[data-lv]'), function (el) { el.className = +el.getAttribute('data-lv') === depth ? 'on' : ''; });
       marks();
@@ -403,6 +482,23 @@
       };
       Array.prototype.forEach.call(app.querySelectorAll('[data-h]'), function (el) { var i = +el.getAttribute('data-h'); put(el.lastChild, i, !shut[i]); });
       Array.prototype.forEach.call(app.querySelectorAll('[data-to]'), function (el) { put(el.lastChild, +el.getAttribute('data-to'), false); });
+      unread();
+    };
+    /** 「まだの見出しへ」のボタン（映像・目次・検索を開いている間は、じゃまになるので出さない） */
+    var unread = function () {
+      var b = $('dUn'); if (!b) return;
+      var n = secs.filter(function (s) { return !secSeen(s); }).length;
+      b.style.display = n && !box && !find.w.length && $('dToc').style.display === 'none' ? '' : 'none';
+      b.textContent = 'まだの見出しへ（' + n + '）';
+    };
+    var went = { i: -2, y: -1 }; // 前に飛んだ所（一番下で画面がそれ以上動かないときも、次へ進めるように）
+    var goUnread = function () {
+      var line = $('dTop').offsetHeight + 12, here = -2;
+      doc.forEach(function (r, i) { var q = $('dr' + i).getBoundingClientRect(); if (q.height && q.top <= line) here = i; });
+      if (Math.abs(window.pageYOffset - went.y) < 2) here = Math.max(here, went.i);
+      var l = secs.filter(function (s) { return !secSeen(s); }), s = l.filter(function (x) { return x.i > here; })[0] || l[0]; if (!s) return;
+      var i = Math.max(0, s.i);
+      reveal(i, true); draw(); goTo($('dr' + i)); went = { i: s.i, y: window.pageYOffset };
     };
     /** 文章だけの見出し: 中を開いて（中がなければ見出しが）続けて3秒画面に出たら「見た」 */
     var shownFor = {}, last = Date.now(), page = $('dDoc');
@@ -421,6 +517,7 @@
     var watch = setInterval(function () {
       if ($('dDoc') !== page) { clearInterval(watch); return; }
       var now2 = Date.now(), d = Math.min(1000, now2 - last), hit = false; last = now2;
+      if (filtering()) { shownFor = {}; return; } // 検索で抜き出した行が見えただけでは「見た」にしない
       secs.forEach(function (s) {
         if (s.video || READ[s.keys[0]]) return;
         shownFor[s.id] = !document.hidden && $('dToc').style.display === 'none' && onScreen(s) ? (shownFor[s.id] || 0) + d : 0;
@@ -429,7 +526,59 @@
       if (hit) marks();
     }, 500);
     /** 画面の上の帯に隠れない所まで動かす */
-    var goTo = function (el) { window.scrollTo(0, el.getBoundingClientRect().top + window.pageYOffset - $('dTop').offsetHeight - 6); };
+    var goTo = function (el, pad) { window.scrollTo(0, el.getBoundingClientRect().top + window.pageYOffset - $('dTop').offsetHeight - (pad || 6)); };
+    // ---- 検索
+    var findBar = function () {
+      var n = find.hits.length, on = find.w.length > 0, note = $('dFnote');
+      $('dFindN').textContent = !on ? '' : n ? (find.at + 1) + ' / ' + n : '0件';
+      $('dFindX').style.display = $('dFind').value ? '' : 'none';
+      $('dFindP').style.display = $('dFindD').style.display = on ? '' : 'none';
+      $('dFindP').disabled = $('dFindD').disabled = !n;
+      note.style.display = on ? '' : 'none';
+      note.firstChild.textContent = !n ? '見つかりませんでした。別の言葉で探してください' : find.only ? '見つかった行だけを出しています' : '全部の行を出しています';
+      note.lastChild.style.display = n ? '' : 'none';
+      note.lastChild.textContent = find.only ? '前後も出す' : '見つかった行だけ';
+      if ($('dAll')) $('dAll').style.display = on ? 'none' : '';
+      doc.forEach(function (r, i) { $('dr' + i).className = 'p-dr' + (n && find.hits[find.at] === i ? ' now' : ''); });
+    };
+    /** 今の行（at）を画面に出す。畳んだ見出し・リストの中なら開く */
+    var showHit = function () {
+      var i = find.hits[find.at]; if (i == null) return;
+      if (!find.only) reveal(i, false);
+      draw(); findBar(); goTo($('dr' + i), 110); // 上の行も少し見せる
+    };
+    /** 行の文字を書き直す（色を付ける・消す） */
+    var repaint = function (i) {
+      var r = doc[i], el = $('dr' + i), t = el.querySelector('.p-ht, .p-pt');
+      if (t) t.innerHTML = body(r, i) || (r.t === 'p' ? '<br>' : '');
+      Array.prototype.forEach.call(el.querySelectorAll('.p-dv'), function (x) {
+        var name = refOf(x.getAttribute('data-v')).title || '映像'; x.querySelector('b').innerHTML = piece(name, 0, name.length, hitsIn(name));
+      });
+    };
+    var search = function (q) {
+      var w = findWords(q), old = find, back = old.hits[old.at];
+      if (w.join(' ') === old.w.join(' ')) { findBar(); return; }
+      find = { w: w, hits: [], at: 0, show: {}, only: w.length > 0 && (!old.w.length || old.only) };
+      if (w.length) doc.forEach(function (r, i) {
+        var texts = [r.t === 'v' ? r.title : r.text].concat((r.more || []).map(function (m) { return m.title; }));
+        var got = texts.map(function (t) { return findIn(t, w).got; });
+        if (!w.every(function (_, n) { return got.some(function (g) { return g[n]; }); })) return;
+        find.hits.push(i); find.show[i] = 1;
+        for (var k = 0; k < i; k++) if (ends[k] > i) find.show[k] = 1;
+      });
+      old.hits.concat(find.hits.filter(function (i) { return old.hits.indexOf(i) < 0; })).forEach(repaint);
+      if (!w.length && back != null) reveal(back, false); // 検索をやめても、見ていた行の所に残る
+      draw(); findBar();
+      if (!w.length) { if (back != null) goTo($('dr' + back), 110); } else if (find.only) window.scrollTo(0, 0); else showHit();
+    };
+    var step = function (d) { var n = find.hits.length; if (!n) return; find.at = (find.at + d + n) % n; showHit(); };
+    $('dFind').oninput = function () { search($('dFind').value); };
+    $('dFind').onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { $('dFind').blur(); showHit(); } }; // 変換の確定では動かさない
+    $('dFindX').onclick = function () { $('dFind').value = ''; search(''); };
+    $('dFindP').onclick = function () { step(-1); };
+    $('dFindD').onclick = function () { step(1); };
+    $('dFnote').lastChild.onclick = function () { find.only = !find.only; showHit(); };
+    $('dUn').onclick = goUnread;
     var openVideo = function (id) {
       var same = now === id; closeVideo(); if (same) return;
       var r = refOf(id), l = clipsOf(r), rows = [], el = $('dr' + id.split('.')[0]); if (!l.length) return;
@@ -442,21 +591,29 @@
         Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) { var c = clipsOf(refOf(x.getAttribute('data-v'))); x.lastChild.textContent = c.length && c.every(function (y) { return SEEN[y.it.key]; }) ? '✓' : ''; });
         marks();
       } }, box);
+      unread();
       P.touched = true; // 選手が押して始めた
       var a = box.getBoundingClientRect(); if (a.top + 300 > window.innerHeight || a.top < 60) goTo(el);
     };
     $('pBack').onclick = function () { setHash({}); };
-    if ($('dTocBtn')) $('dTocBtn').onclick = function () { var t = $('dToc'); t.style.display = t.style.display ? '' : 'none'; };
+    if ($('dTocBtn')) $('dTocBtn').onclick = function () { var t = $('dToc'); t.style.display = t.style.display ? '' : 'none'; unread(); };
     $('dToc').onclick = function (e) {
       var t = e.target.closest('[data-to]'); if (!t) return;
       var i = +t.getAttribute('data-to');
-      doc.forEach(function (r, k) { if (k <= i && r.t === 'h' && endOf(k) > i) { delete shut[k]; depth = -1; } }); // その見出しと、上の見出しを開く
-      $('dToc').style.display = 'none'; draw(); goTo($('dr' + i));
+      reveal(i, true); find.only = false; // その見出しと、上の見出しを開く
+      $('dToc').style.display = 'none'; draw(); findBar(); goTo($('dr' + i));
     };
     $('dDoc').onclick = function (e) {
       var lv = e.target.closest('[data-lv]'); if (lv) { setDepth(+lv.getAttribute('data-lv')); draw(); return; }
       if (box && box.contains(e.target)) return;
       var f = e.target.closest('[data-fold]');
+      var only = filtering() && !e.target.closest('[data-v]') && (f || e.target.closest('[data-h]'));
+      if (only) { // 見つかった行だけを出しているとき: 押した行の中身を、全部の行の中で見せる
+        var oi = +(only.getAttribute('data-fold') || only.getAttribute('data-h')), oh = find.hits.indexOf(oi);
+        find.only = false; if (oh >= 0) find.at = oh;
+        reveal(oi, true); draw(); findBar(); goTo($('dr' + oi));
+        return;
+      }
       if (f) {
         var fi = +f.getAttribute('data-fold'); if (foldEndOf(fi) === fi + 1) return;
         if (shut[fi]) delete shut[fi]; else shut[fi] = 1;
@@ -472,7 +629,7 @@
       depth = -1;
       draw();
     };
-    draw(); window.scrollTo(0, 0);
+    draw(); findBar(); window.scrollTo(0, 0);
   }
   function openTest() {
     startPlayer({ title: '再生テスト', message: '', items: [{ key: 'test', kind: 'game', title: 'テスト用の映像', note: '', src: H.v, s: 0, e: null }], back: false, diag: true });
@@ -481,10 +638,11 @@
   /** box: 映像を出す場所（なければ画面全体）。o.close: 文書の中で開いたときの「閉じる」 */
   function startPlayer(o, box) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: false, held: false, covPrev: null };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: false, held: false, covPrev: null, pend: null, posOk: false, posAt: 0 };
     (box || app).innerHTML =
       '<div class="p-top">' + (o.close ? '<button class="back" id="pClose">× 閉じる</button>' : '') + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><div class="cnt" id="pCnt"></div></div>' +
-      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div></div>' +
+      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">⏸ 止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div><div class="p-flash" id="pFlash" style="display:none"></div></div>' +
+      '<div class="p-cont" id="pCont" style="display:none"></div>' +
       '<div class="p-point"><div class="lbl">COACH\'S POINT</div><div class="it" id="pTitle"></div><div class="nt" id="pNote"></div></div>' +
       '<div class="p-bar"><input type="range" id="pSeek" min="0" max="1" step="0.05" value="0"><div class="p-time"><span id="pNow">0:00</span><span id="pLen">0:00</span></div></div>' +
       '<div class="p-ctl"><button id="pPrev" aria-label="前へ">⏮</button><button id="pBack3">↺ 3秒</button><button class="main" id="pPlay" aria-label="再生・停止">▶</button><button id="pLoop">ループ</button><button id="pNext" aria-label="次へ">⏭</button></div>' +
@@ -492,7 +650,7 @@
       (o.message ? '<div class="p-msgbox">' + esc(o.message) + '</div>' : '') +
       '<div id="pEnd"></div>' +
       (o.diag ? '<div class="p-diag" id="pDiag"></div>' : '') +
-      '<div class="p-items"' + (o.kind === 'game' || (o.close && o.items.length < 2) ? ' style="display:none"' : '') + '><div class="h">' + (o.kind === 'playlist' ? 'このプレイリスト' : 'このまとめ') + '（' + o.items.length + '本）</div><div id="pItems"></div></div>';
+      '<div class="p-items"' + (o.kind === 'game' || (o.close && o.items.length < 2) ? ' style="display:none"' : '') + '><div class="h">' + (o.kind === 'playlist' ? 'このプレイリスト' : 'このまとめ') + '（' + o.items.length + '本）<button class="p-un" id="pUn" style="display:none"></button></div><div id="pItems"></div></div>';
     var v = P.v = document.getElementById('pv');
     var $ = function (id) { return document.getElementById(id); };
     if (o.back) $('pBack').onclick = function () { setHash({}); };
@@ -503,14 +661,16 @@
     v.muted = !SOUND; soundBtn();
     v.addEventListener('volumechange', function () { if (P && P.v === v) soundBtn(); });
     $('pPlay').onclick = function () { if (v.paused) play(); else v.pause(); };
-    $('pBack3').onclick = function () { var it = cur(); v.currentTime = Math.max(it.s, v.currentTime - 3); };
-    $('pPrev').onclick = function () { if (v.currentTime - cur().s > 2 || P.i === 0) v.currentTime = cur().s; else setItem(P.i - 1, true); };
+    $('pBack3').onclick = function () { jump(-3); };
+    $('pUn').onclick = goUnseen;
+    doubleTap($('pFlash').parentNode);
+    $('pPrev').onclick = function () { P.pend = null; if (v.currentTime - cur().s > 2 || P.i === 0) v.currentTime = cur().s; else setItem(P.i - 1, true); };
     $('pNext').onclick = function () { if (P.i < P.items.length - 1) setItem(P.i + 1, true); };
     $('pLoop').onclick = function () { P.loop = !P.loop; $('pLoop').classList.toggle('on', P.loop); };
     $('pStop').onclick = function () { ls('kfrp.stop', stopOn() ? '0' : '1'); markStopBtn(); if (!stopOn() && !v.paused) markHide(); };
     $('pSpeed').onclick = function (e) { var b = e.target.closest('[data-r]'); if (!b) return; P.rate = +b.getAttribute('data-r'); ls('kfrp.rate', P.rate); applyRate(); };
     var seek = $('pSeek'); P.dragging = false;
-    seek.oninput = function () { P.dragging = true; v.currentTime = +seek.value; showTime(); };
+    seek.oninput = function () { P.dragging = true; P.pend = null; v.currentTime = +seek.value; showTime(); };
     seek.onchange = function () { P.dragging = false; };
     $('pItems').onclick = function (e) { var b = e.target.closest('[data-i]'); if (b) setItem(+b.getAttribute('data-i'), true); };
     var me = P; // 一覧に戻った後に、前の映像の知らせで画面を書き換えないように
@@ -521,6 +681,55 @@
     applyRate();
     setItem(0, !document.hidden && autoplayOk()); // 開いたら先頭を再生する
   }
+  /** 3秒戻す・送る */
+  function jump(d) {
+    var v = P.v, it = cur(), from = P.pend != null ? P.pend : v.currentTime; P.pend = null;
+    if (!P.held) P.ended = false;
+    v.currentTime = jumpTo(from, d, it.skip, it.s || 0, endOf(it));
+    showTime();
+  }
+  /** 映像の左・右を続けて2回触ると、3秒戻す・送る。ボタン（止める・続ける・▶・音・全画面）の上と、真ん中では何もしない */
+  function doubleTap(stage) {
+    var down = null, prev = null, hideT = 0;
+    stage.addEventListener('touchstart', function (e) {
+      var t = e.touches[0]; down = e.touches.length === 1 && !e.target.closest('button') ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+      if (!down) prev = null;
+    });
+    stage.addEventListener('touchcancel', function () { down = prev = null; });
+    stage.addEventListener('touchend', function (e) {
+      var t = e.changedTouches[0], a = down, q = stage.getBoundingClientRect(); down = null;
+      if (!a || e.touches.length || Date.now() - a.at > 300 || Math.abs(t.clientX - a.x) > 12 || Math.abs(t.clientY - a.y) > 12) { prev = null; return; } // 長押し・なぞった・2本指
+      var x = (t.clientX - q.left) / q.width, side = x < 0.4 ? -1 : x > 0.6 ? 1 : 0;
+      if (!side || !prev || prev.side !== side || Date.now() - prev.at > 350) { prev = { side: side, at: Date.now() }; return; }
+      prev = null;
+      if (!P || P.v.parentNode !== stage || P.v.readyState < 1) return;
+      if (e.cancelable) e.preventDefault(); // 画面の拡大をさせない
+      P.touched = true; jump(3 * side);
+      var f = document.getElementById('pFlash'); f.textContent = side < 0 ? '↺3秒' : '3秒↻'; f.className = 'p-flash ' + (side < 0 ? 'l' : 'r'); f.style.display = '';
+      clearTimeout(hideT); hideT = setTimeout(function () { f.style.display = 'none'; }, 600);
+    });
+  }
+  // 試合映像の続きから（選手サイトだけ。この端末に覚える。記録は送らない）
+  function keepsPos() { return isSite() && cur().kind === 'game'; }
+  function savePos() {
+    if (!P || !P.posOk || P.pend != null || !keepsPos()) return;
+    var it = cur(), t = P.v.currentTime, all = ls('kfrp.pos') || {};
+    P.posAt = t;
+    if (resumeAt(t, it.skip, endOf(it))) all[it.key] = Math.round(t * 10) / 10; else delete all[it.key];
+    ls('kfrp.pos', all);
+  }
+  function contNote(t) {
+    var c = document.getElementById('pCont'); c.style.display = t ? '' : 'none'; if (!t) return;
+    c.innerHTML = '<span>前回の続き（' + fmt(t) + '）から</span><button>最初から見る</button>';
+    c.lastChild.onclick = function () { P.pend = null; P.ended = false; P.v.currentTime = cur().s || 0; contNote(0); play(); };
+  }
+  /** 今のクリップより後ろ（なければ先頭から）の、まだ見ていないクリップ。なければ -1 */
+  function nextUnseen() {
+    var n = P.items.length;
+    for (var k = 1; k < n; k++) if (!SEEN[P.items[(P.i + k) % n].key]) return (P.i + k) % n;
+    return -1;
+  }
+  function goUnseen() { var i = nextUnseen(); if (i >= 0) setItem(i, true); }
   /** 省データと分かる端末では、自動で始めない */
   function autoplayOk() { return !(navigator.connection && navigator.connection.saveData); }
   function soundBtn() {
@@ -539,6 +748,7 @@
   }
   function stopPlayer() {
     if (!P) return;
+    savePos();
     var v = P.v; cancelAnimationFrame(P.raf); clearTimeout(P.waitT); clearTimeout(P.dogT); P = null;
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
   }
@@ -550,7 +760,7 @@
   }
   function play() {
     var me = P, v = P.v;
-    if (P.held) { P.held = false; P.ended = false; delete COV[cur().key]; v.currentTime = cur().s || 0; } // 触る前に1本終わっていた: 最初から見る
+    if (P.held) { P.held = false; P.ended = false; delete COV[cur().key]; v.currentTime = cur().s || 0; contNote(0); } // 触る前に1本終わっていた: 最初から見る
     var pr = v.play();
     if (pr && pr.catch) pr.catch(function (e) {
       diag('再生を始められません: ' + (e && e.name));
@@ -595,8 +805,12 @@
     document.getElementById('pNext').disabled = i >= P.items.length - 1;
     renderItems();
     var v = P.v;
+    P.pend = null; P.posOk = false; contNote(0);
     var go = function () {
-      v.currentTime = it.s || 0;
+      var back = keepsPos() ? resumeAt((ls('kfrp.pos') || {})[it.key], it.skip, endOf(it)) : 0;
+      // まだ再生が始まっていないときは、始まってから動かす（iPhone は、止まったまま位置を動かすと再生が始まらないことがある）
+      if (back && v.paused) { P.pend = back; v.currentTime = it.s || 0; } else v.currentTime = back || it.s || 0;
+      P.posOk = true; contNote(back);
       setupSeek();
       if (autoplay || P.started) play();
     };
@@ -624,6 +838,9 @@
   }
   function renderItems() {
     if (P.o.seen) P.o.seen();
+    var un = document.getElementById('pUn'), left = P.items.filter(function (x) { return !SEEN[x.key]; }).length;
+    un.style.display = isSite() && P.o.kind === 'playlist' && nextUnseen() >= 0 ? '' : 'none';
+    un.textContent = 'まだのクリップへ（' + left + '）';
     document.getElementById('pItems').innerHTML = P.items.map(function (x, i) {
       var len = x.e != null ? fmt(x.e - x.s) : '';
       var rows = P.o.rows || [], head = rows[x.r] && rows.length + (rows[0].name === 'クリップ' ? 0 : 1) > 1 && (!i || P.items[i - 1].r !== x.r); // 行の名前（1行だけで初めの名前のままなら出さない）
@@ -642,6 +859,7 @@
     if (P.touched && enough(it, t, len)) { clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); } }
     if (e && t >= e - 0.04 && !P.dragging && !P.ended) onEnd();
     showTime();
+    if (Math.abs(t - P.posAt) >= 5) savePos();
   }
   function loop() { if (!P) return; tick(); if (P && !P.v.paused) P.raf = requestAnimationFrame(loop); }
   /** クリップを最後近くまで見た（開いている間に1本につき1回だけ送る） */
@@ -654,8 +872,9 @@
     if (P.loop) { P.v.currentTime = it.s || 0; play(); return; }
     if (P.i < P.items.length - 1) { setItem(P.i + 1, true); return; }
     P.ended = true; P.v.pause();
-    document.getElementById('pEnd').innerHTML = '<div class="p-end">' + (isSite() && P.o.kind === 'playlist' && P.items.some(function (x) { return !SEEN[x.key]; }) ? '最後のクリップです。飛ばしたクリップには ● が付いています。' : '最後まで見ました。') + '<br><button class="p-btn red" id="pAgain">最初から</button>' + (P.o.back ? '<button class="p-btn" id="pList">一覧へ</button>' : '') + '</div>';
+    document.getElementById('pEnd').innerHTML = '<div class="p-end">' + (isSite() && P.o.kind === 'playlist' && P.items.some(function (x) { return !SEEN[x.key]; }) ? '最後のクリップです。飛ばしたクリップには ● が付いています。' : '最後まで見ました。') + '<br>' + (isSite() && P.o.kind === 'playlist' && nextUnseen() >= 0 ? '<button class="p-btn red" id="pEndUn">まだ見ていないクリップへ</button>' : '') + '<button class="p-btn red" id="pAgain">最初から</button>' + (P.o.back ? '<button class="p-btn" id="pList">一覧へ</button>' : '') + '</div>';
     document.getElementById('pAgain').onclick = function () { setItem(0, true); };
+    var u = document.getElementById('pEndUn'); if (u) u.onclick = goUnseen;
     var l = document.getElementById('pList'); if (l) l.onclick = function () { setHash({}); };
     renderItems();
   }
@@ -665,10 +884,11 @@
     if (ev !== 'seeking' && ev !== 'seeked') diag(ev + (ev === 'loadedmetadata' ? ' 長さ ' + fmt(v.duration) + ' ' + v.videoWidth + '×' + v.videoHeight : '') + (ev === 'error' && v.error ? ' code=' + v.error.code + ' ' + (v.error.message || '') : ''));
     var playBtn = document.getElementById('pPlay');
     if (ev === 'playing') {
+      if (P.pend != null) { v.currentTime = P.pend; P.pend = null; }
       P.started = true; clearTimeout(P.waitT); showCover(''); playBtn.textContent = '⏸';
       cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(loop);
     }
-    if (ev === 'pause') { playBtn.textContent = '▶'; cancelAnimationFrame(P.raf); }
+    if (ev === 'pause') { savePos(); playBtn.textContent = '▶'; cancelAnimationFrame(P.raf); }
     if (ev === 'playing' || ev === 'seeking') markHide();
     if (ev === 'seeked' || ev === 'playing') { P.mkPrev = v.currentTime; P.covPrev = v.currentTime; }
     if (ev === 'waiting' || ev === 'loadstart') { clearTimeout(P.waitT); P.waitT = setTimeout(function () { if (P && (P.v.readyState < 3)) showCover('wait'); }, 600); }
@@ -699,8 +919,9 @@
   });
   // 選手が再生の画面を触ったか（指でなぞって動かすだけのスクロールは数えない）
   ['click', 'input'].forEach(function (ev) { app.addEventListener(ev, function () { if (P) P.touched = true; }, true); });
-  document.addEventListener('visibilitychange', function () { if (document.hidden && P && P.v) P.v.pause(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && P && P.v) { savePos(); P.v.pause(); } });
+  window.addEventListener('pagehide', savePos);
   start();
 })();
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

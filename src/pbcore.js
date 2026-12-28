@@ -341,15 +341,44 @@
   function parentsOf(list, id) {
     const i = list.findIndex((b) => b.id === id), out = [];
     if (i < 0) return out;
-    if (isBody(list[i])) {
-      let ind = indentOf(list[i]);
-      for (let k = i - 1; k >= 0 && ind > 0 && !isHead(list[k]); k--) {
-        if (isBody(list[k]) && indentOf(list[k]) < ind) { out.push(list[k].id); ind = indentOf(list[k]); }
-      }
-    }
+    // 入れ子の中の映像の行も、親を畳むと一緒に隠れる（foldEndOf）。畳むときと同じ範囲で探す
+    if (!isHead(list[i])) for (let k = i - 1; k >= 0 && !isHead(list[k]); k--) if (isBody(list[k]) && foldEndOf(list, k) > i) out.push(list[k].id);
     let lv = isHead(list[i]) ? lvOf(list[i]) : MAX_LV + 1;
     for (let k = i - 1; k >= 0 && lv > 1; k--) if (isHead(list[k]) && lvOf(list[k]) < lv) { out.push(list[k].id); lv = lvOf(list[k]); }
     return out;
+  }
+
+  // ------------------------------------------------------------------ 探す・「（未定）」
+  const search = typeof module === 'object' && module.exports ? require('./gamesearch.js') : root.KFRGameSearch;
+  // 濁点が別の文字になっているもの（半角カナなど）は、前の文字と合わせて1つに数える
+  const LETTERS = /[^][\u3099\u309a\uff9e\uff9f\p{M}]*/gu;
+  /** 文字 text の中の、q と同じ所 → [{ s, e }]（元の文字での場所。重ならない）。全角・半角、大文字・小文字、かな・カナは区別しない */
+  function findIn(text, q) {
+    const w = search.norm(q).trim(), out = [];
+    if (!w || !search.norm(text).includes(w)) return out;
+    let hay = ''; const at = []; // hay の1文字ごとの、元の文字での場所（「㌔」→「きろ」のように長さが変わるため）
+    for (const m of text.matchAll(LETTERS)) { const n = search.norm(m[0]); for (let i = 0; i < n.length; i++) at.push([m.index, m.index + m[0].length]); hay += n; }
+    for (let i = hay.indexOf(w); i >= 0; i = hay.indexOf(w, i + w.length)) {
+      const s = at[i][0], e = at[i + w.length - 1][1];
+      if (!out.length || s >= out[out.length - 1].e) out.push({ s, e });
+    }
+    return out;
+  }
+  /** 文字 text の中の「（未定）」→ [{ s, e }] */
+  const undecidedIn = (text) => [...String(text || '').matchAll(/[（(]未定[）)]/g)].map((m) => ({ s: m.index, e: m.index + m[0].length }));
+  const textOf = (b) => (isText(b) ? b.text || '' : '');
+  /** 冊の中を探す → [{ id, s, e }]（上から順）。read: 行の文字（映像の行の題名も探すときは画面が渡す） */
+  const findAll = (list, q, read = textOf) => list.flatMap((b) => findIn(read(b), q).map((r) => ({ id: b.id, ...r })));
+  /** 冊の中の「（未定）」→ [{ id, s, e }]（上から順） */
+  const undecided = (list, read = textOf) => list.flatMap((b) => undecidedIn(read(b)).map((r) => ({ id: b.id, ...r })));
+  /** from（{ id, s }）の次（d: 1）・前（-1）の hits の番号。端まで来たら反対の端へ回る。なければ -1 */
+  function stepHit(list, hits, from, d) {
+    if (!hits.length) return -1;
+    const row = new Map(list.map((b, i) => [b.id, i])), r = row.has(from.id) ? row.get(from.id) : -1;
+    const side = (h) => row.get(h.id) - r || h.s - from.s;
+    if (d > 0) return Math.max(0, hits.findIndex((h) => side(h) > 0));
+    for (let i = hits.length - 1; i >= 0; i--) if (side(hits[i]) < 0) return i;
+    return hits.length - 1;
   }
 
   // ------------------------------------------------------------------ 貼り付け
@@ -501,9 +530,9 @@
   function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
 
   const KFRPlaybook = { isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
-    visible, parentsOf, linesFromText, linesFromHtml, propose };
+    visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

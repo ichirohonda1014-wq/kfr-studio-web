@@ -37,6 +37,76 @@ function applyRoleModes() {
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
   setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
 }
+/** 「選手に送る」の印: 選手サイトに、まだ選手に出していない変更がある（コーチ・管理者だけ） */
+let siteMarkTimer = 0;
+function siteMark() {
+  const b = $('#tabs button[data-tab="share"]'); if (!b) return;
+  let on = false;
+  try { on = isCoach() && S.views.share.siteChanged(); } catch (e) { console.warn('site mark', e); }
+  b.classList.toggle('has-news', on);
+  b.title = on ? '選手サイトに、まだ選手に出していない変更があります（「選手サイトを更新」を押すと反映されます）' : '';
+}
+/** 変更が続くときに何度も数えないよう、落ち着いてから */
+function siteMarkSoon() { clearTimeout(siteMarkTimer); siteMarkTimer = setTimeout(siteMark, 500); }
+
+/* ------------------------------------------------------------------ キーボード操作の早見表（?（Shift+/）か、右上の名前のメニューから） */
+/**
+ * 画面ごとの主なキー → [[見出し, [[キー, 説明], …]], …]。映像の操作は、今の割り当て（km = keymap()）から作る。
+ * 固定のキーを変えたら、ここと各画面の onKey を一緒に直す
+ */
+function keyGuide(tab, km, { player = false, web = false } = {}) {
+  const L = comboLabel, pair = (a, b) => `${L(a)} / ${L(b)}`;
+  const undo = [pair('Meta+z', 'Meta+Shift+z'), '元に戻す / やり直す'];
+  const video = (head, arrows = true) => [head, [
+    [arrows ? 'Space / ↑ / ↓' : 'Space', '再生・停止'],
+    ...km.filter((a) => ('key' in a ? a.key : a.back || a.fwd)).map((a) => ('key' in a ? [L(a.key), a.name]
+      : [pair(a.back, a.fwd), a.speed ? `${a.speed < 1 ? 'スロー戻し / スロー送り' : '早戻し / 早送り'}（${a.speed}倍・押している間）` : `${a.sec}秒 戻し / 送り`])),
+    [', / .', '少しだけ 戻す / 進める'],
+  ]];
+  const used = new Set(km.flatMap((a) => [a.key, a.back, a.fwd]).filter(Boolean)); // 映像の操作に割り当てたキーは、そちらが先に働く
+  const free = (rows) => rows.filter(([, , ...keys]) => !keys.some((k) => used.has(k))).map(([k, d]) => [k, d]);
+  const own = {
+    analyze: () => [['分析', [
+      ['コードのキー', 'コードボタンを押す（キーはボタンに出ています）'], ['ラベルのキー', '選んでいる・記録中のクリップにラベルを付ける / 外す'],
+      ...free([['1 / 2', 'フィルムスタディのチームのボタン', '1', '2']]),
+      [pair('Tab', 'Shift+Tab'), '次 / 前のクリップ'], ['Return', '選んでいるレーンの編集'], [L('Meta+e'), 'ラベルを選ぶ'], [L('Meta+a'), '全部選ぶ'],
+      [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んでいるクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
+      ...free([[pair('Shift+i', 'Shift+o'), '選んでいるクリップの開始 / 終了を、今の位置に', 'Shift+i', 'Shift+o'], ['P', '選んでいるクリップを再生', 'p'], ['J / K / L', '遅くする / 止める / 速くする', 'j', 'k', 'l']]),
+      [pair('Meta+Shift+,', 'Meta+Shift+.'), '映像とタイムラインの大きさを変える'],
+    ]], video('映像')],
+    clips: () => [['クリップ', [
+      ['↑ / ↓', '前 / 次のクリップを選んで再生'], [pair('Shift+ArrowUp', 'Shift+ArrowDown'), '続けていくつも選ぶ'], ['Return', '選んだクリップを再生'],
+      [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ'], ['X', '大きく表示する / 閉じる'], [L('Meta+a'), '全部選ぶ'], [L('Meta+e'), 'ラベルを選ぶ'],
+      [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んだクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
+    ]], video('映像', false)],
+    playlists: () => [['プレイリストの中', [
+      [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ（再生しているとき）'], ['Delete', '選んだクリップをプレイリストから外す'], undo, ['Esc', '一覧に戻る'],
+    ]], video('映像')],
+    playbook: () => [['プレーブックを書く', [
+      ['Return', '次の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
+      ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], undo, ['Esc', '書くのを終える・映像を閉じる'],
+    ]], video('映像（開いているとき）')],
+  }[tab];
+  return [...(own ? own() : []), ['どの画面でも', [
+    [`${L('Meta+1')} 〜 ${player ? 6 : 7}${web ? `（または ${L('Alt+1')} 〜）` : ''}`, `試合映像・分析・クリップ・プレイリスト・設定・ライブコーディング${player ? '' : '・プレーブック'}`],
+    [L('Meta+o'), '試合映像を追加'], ['?（⇧/）', 'この早見表'],
+  ]]];
+}
+async function openKeyGuide() {
+  const b = $(`#tabs button[data-tab="${S.tab}"]`);
+  const name = S.tab === 'settings' ? '設定' : b ? b.textContent : '';
+  const r = await modal(`キーボード操作の早見表${name ? `（${name}）` : ''}`, `<div class="kguide">${keyGuide(S.tab, keymap(), { player: S.role === 'player', web: !!window.KFR_WEB })
+    .map(([h, rows]) => `<section><h4>${esc(h)}</h4><dl>${rows.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></section>`).join('')}</div>
+    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーバインド」で変えられます。</p>`,
+  [['set', 'キーを変える…', 'sec'], ['ok', '閉じる', '']], { width: 820 });
+  if (r.act === 'set') S.views.settings.open('keys');
+}
+/** ?（Shift+/）。日本語入力がオンでも効く。チームが「?」をコード・ラベルのキーにしていれば、分析・ライブコーディングではそちらを使う */
+function isGuideKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || !(e.key === '?' || e.key === '？' || (e.shiftKey && e.code === 'Slash'))) return false;
+  return !(['analyze', 'live'].includes(S.tab) && [...S.db.codes, ...S.db.labels].some((x) => x.key === '?'));
+}
+
 function renderAccount() {
   $('#account').innerHTML = `<span class="who">${esc(S.myName || S.me)}<small>${ROLE_NAME[S.role] || ''}</small><i class="caret">▾</i></span>`;
   renderAcctMenu();
@@ -48,6 +118,7 @@ function renderAcctMenu() {
   m.innerHTML = `
     <div class="am-head"><b>${esc(S.myName || S.me)}</b><small>${esc(S.me)} ・ ${ROLE_NAME[S.role] || ''}</small></div>
     <button data-am="profile">プロフィールを編集</button>
+    ${window.KFR_PHONE ? '' : '<button data-am="keys"><span>キーボード操作の早見表</span><small>今の画面で使えるキー（? でも開きます）</small></button>'}
     <div class="am-sep"></div>
     <div class="am-lbl">設定</div>
     ${items.map(([k, n, d]) => `<button data-am="st:${k}"><span>${esc(n)}</span><small>${esc(d)}</small></button>`).join('')}
@@ -122,6 +193,7 @@ function boot(data) {
     wrap.classList.remove('open'); b.blur();
     const v = b.dataset.am;
     if (v === 'profile') return editProfile();
+    if (v === 'keys') return openKeyGuide();
     if (v.startsWith('st:')) return S.views.settings.open(v.slice(3));
     if (v === 'finder') return api.openPath(S.team.dir);
     if (v === 'web') { const u = await api.teamWebUrl().catch(() => ''); if (u) api.openExternal(u); else toast('Google ドライブの中のフォルダではないか、まだ同期されていません', 'err'); return; }
@@ -136,13 +208,14 @@ function boot(data) {
     if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
     // Space・Tab でボタンを押したり移ったりしない決まりと、映像の操作を最優先にする決まりは core.js（一番先に動く）。
     // マウスで押した後にフォーカスが残っているだけなら、Return もショートカット
+    if (isGuideKey(e) && !$('.pop')) { e.preventDefault(); if (!e.repeat) openKeyGuide(); return; }
     const ae = document.activeElement;
     const onCtl = ae && ae !== document.body && ae.matches && ae.matches('button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
     if (onCtl && e.key === 'Enter') { e.preventDefault(); ae.blur(); }
     const v = S.views[S.tab];
     if (v && v.onKey) v.onKey(e);
   });
-  onChange((w) => { if (w === 'role') { renderAccount(); applyRoleModes(); } });
+  onChange((w) => { if (w === 'role') { renderAccount(); applyRoleModes(); } siteMarkSoon(); });
 
   startSync(data, () => {
     renderAccount();
@@ -157,10 +230,11 @@ function boot(data) {
     applyRoleModes();
     initMembers();
     if (S.views.live) S.views.live.restore(); // 記録中のまま閉じていたら知らせる
+    siteMarkSoon();
     window.S_READY = true;
   });
 }
 
 startTeam();
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

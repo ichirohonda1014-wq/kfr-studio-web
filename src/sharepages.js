@@ -619,7 +619,13 @@ S.views.share = (() => {
   const SITE = createSiteAdmin({ cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, cutting: Z.cutting, canCut, render,
     open: () => { Z.page = KFRSite.PAGE; render(); } });
 
-  return { show: render, hide() {}, republishGame, sendClips, site: SITE };
+  /** 選手サイトに、まだ選手に出していない変更があるか（上のモードの印。src/app.js）。まだ公開していなければ false */
+  function siteChanged() {
+    const s = KFRSite.siteOf(S.db);
+    return !!s.fileId && hashOf(KFRSite.build(S.db, { clipTitle, track: trackCfg() }).payload) !== s.pubHash;
+  }
+
+  return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged };
 })();
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

@@ -23,6 +23,7 @@
     links: [], linkText: '', // 書いている行の文字に付けた映像と、それが合っている文字
     vid: null,         // 開いている映像 { row, m, q: クリップの並び, i }
     drag: null, justDragged: false, rows: new Map(),
+    find: { q: '', id: '', s: -1 }, // 冊の中を探す文字と、今見ている所
   };
   let el, doc, toc;
 
@@ -106,7 +107,16 @@
   const vis = () => PB.visible(blocks(), look.depth, look.folded);
   const shown = () => vis().map((v) => v.b);
   const mark = (text) => esc(text).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
-  const inkOf = (text, links = []) => (links.length ? PB.pieces(text, links).map((x) => (x.l ? `<span class="pb-link" data-u="${esc(x.l.u)}">${mark(x.text)}</span>` : mark(x.text))).join('') : mark(text)) || '<br>';
+  /** ranges の所だけ wrap で包む。包む・包まないどちらの文字も inner で描く（下線・「（未定）」・探した文字を重ねる） */
+  const layer = (ranges, wrap, inner) => (s, e) => {
+    let h = '', i = s;
+    for (const r of ranges) { const a = Math.max(r.s, i), b = Math.min(r.e, e); if (b > a) { h += inner(i, a) + wrap(inner(a, b), r); i = b; } }
+    return h + inner(i, e);
+  };
+  /** 探した文字に印を付ける描き方。id: その行 */
+  const hitInk = (text, id) => layer(V.find.q ? PB.findIn(text, V.find.q) : [], (h, r) => `<span class="pb-hit${id === V.find.id && r.s === V.find.s ? ' on' : ''}">${h}</span>`, (s, e) => esc(text.slice(s, e)));
+  const inkOf = (text, links, id) => layer(PB.locate(text, links).on, (h, r) => `<span class="pb-link" data-u="${esc(r.l.u)}">${h}</span>`,
+    layer(PB.undecidedIn(text), (h) => `<mark>${h}</mark>`, hitInk(text, id)))(0, text.length) || '<br>';
   /** 書いている行の links を、打った文字に合わせたもの */
   const liveLinks = () => PB.moveLinks(V.links, V.linkText, V.ta.value);
   const syncLinks = (b) => { V.links = PB.linksOf(b); V.linkText = b.text || ''; };
@@ -125,6 +135,8 @@
           <button class="btn sm sec" data-pb="preview">選手の見え方</button>
           <span class="muted small" id="pbSite"></span>
           <div class="hspacer"></div>
+          <button class="btn sm sec hidden" data-pb="und" id="pbUnd" title="押すたびに、次の「（未定）」の行へ移ります（「コーチだけ」の行も数えます）"></button>
+          <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span><button class="btn sm sec" data-pb="f-prev">前へ</button><button class="btn sm sec" data-pb="f-next">次へ</button></span>
           <div class="seg sm" id="pbDepth" title="どの段まで出すか">${DEPTHS.map(([d, n]) => `<button data-depth="${d}">${n}</button>`).join('')}</div>
         </div>
         <div class="pb-tools" id="pbTools">
@@ -146,7 +158,16 @@
     attachSplitter($('#pbSplit'), toc, { key: 'kfr.split.pbToc', min: 150, max: () => Math.min(480, innerWidth * 0.45) });
     applyTocVis();
     // ボタンを押しても、書いている入力欄から離れない
-    for (const t of ['mousedown', 'pointerdown']) $('#pbTools').addEventListener(t, (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    for (const t of ['mousedown', 'pointerdown']) for (const q of ['#pbTools', '#pbFind', '#pbUnd']) $(q).addEventListener(t, (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    const box = $('#pbQ');
+    box.addEventListener('input', (e) => { if (!e.isComposing) setFind(box.value); });
+    box.addEventListener('compositionend', () => setFind(box.value));
+    box.addEventListener('keydown', (e) => {
+      if (inIME(e)) return; // 変換を決める Return では動かさない
+      const c = comboOf(e);
+      if (c === 'Enter' || c === 'Shift+Enter') { e.preventDefault(); e.stopPropagation(); goFind(c === 'Enter' ? 1 : -1); }
+      if (c === 'Escape') { e.preventDefault(); e.stopPropagation(); box.value = ''; setFind(''); box.blur(); }
+    });
     el.addEventListener('click', onClick);
     $('#pbBook').addEventListener('change', (e) => openBook(e.target.value));
     toc.addEventListener('pointerdown', dragStart);
@@ -172,7 +193,7 @@
     $('#pbBook').innerHTML = bs.map((b) => `<option value="${esc(b.id)}"${b.id === V.book ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('');
     $$('#pbDepth button').forEach((b) => b.classList.toggle('on', +b.dataset.depth === look.depth));
     $('#pbSite').textContent = S.views.share.site.menuItem('book', V.book).checked ? '選手サイトに見せる冊' : '選手には見せていません';
-    renderDoc(); renderToc(); renderTools();
+    renderDoc(); renderToc(); renderTools(); renderFind();
   }
 
   function rowClass({ b, under }, hid) {
@@ -205,7 +226,7 @@
       const mk = markers.get(v.b.id) || ''; if (mk !== r.mk) r.m.textContent = r.mk = mk;
       const links = PB.isText(v.b) ? linksNow(v.b) : [];
       if (!(V.ta && V.now === v.b.id)) {
-        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b)) : 'この版では表示できない行です';
+        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links, v.b.id) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b), v.b.id) : 'この版では表示できない行です';
         if (html !== r.html) r.t.innerHTML = r.html = html;
       } else paint(v.b.id, V.ta.value);
       renderLost(r, PB.locate(V.ta && V.now === v.b.id ? V.ta.value : v.b.text || '', links).lost);
@@ -273,10 +294,53 @@
     renderTools();
   }
 
+  // ------------------------------------------------------------------ 冊の中を探す・「（未定）」へ移る
+  /** 探す文字: 書いている行は入力欄の文字、映像の行は画面に出ている題名 */
+  const readRow = (b) => {
+    if (PB.isMedia(b)) { const m = PB.mediaOf(b); return (infoOf(m) || m).title; }
+    return !PB.isText(b) ? '' : V.ta && V.now === b.id ? V.ta.value : b.text || '';
+  };
+  const readText = (b) => (PB.isText(b) ? readRow(b) : '');
+  const findHits = () => (V.find.q ? PB.findAll(blocks(), V.find.q, readRow) : []);
+  function setFind(q) {
+    q = q.trim(); if (q === V.find.q) return;
+    V.find = { q, id: '', s: -1 };
+    render();
+  }
+  /** 件数とボタンだけを描く。探す欄の文字には触らない（日本語の変換を守る） */
+  function renderFind() {
+    const f = V.find, hits = findHits(), i = hits.findIndex((h) => h.id === f.id && h.s === f.s), n = PB.undecided(blocks(), readText).length;
+    $('#pbHits').textContent = !f.q ? '' : !hits.length ? '見つかりません' : i < 0 ? `${hits.length}件` : `${i + 1} / ${hits.length}件`;
+    $$('#pbFind button').forEach((b) => { b.disabled = !hits.length; });
+    $('#pbUnd').textContent = `未定 ${n}か所`; $('#pbUnd').classList.toggle('hidden', !n);
+  }
+  function goFind(d) {
+    const q = $('#pbQ').value.trim(); if (q !== V.find.q) setFind(q);
+    const f = V.find, hits = findHits(), h = hits[PB.stepHit(blocks(), hits, { id: V.now, s: f.id === V.now ? f.s : -1 }, d)];
+    if (!h) return;
+    f.id = h.id; f.s = h.s;
+    goRow(h.id);
+  }
+  function goUndecided() {
+    const hits = PB.undecided(blocks(), readText), h = hits[PB.stepHit(blocks(), hits, { id: V.now, s: Infinity }, 1)]; // 同じ行の2つ目は飛ばし、次の行へ
+    if (h) goRow(h.id);
+  }
+  /** その行を今の行にして、畳んだ中なら開いて見せる。入力欄は開かない（探す欄のカーソルを残す。書くときは押すか Return） */
+  function goRow(id) {
+    close(true);
+    V.sel = new Set(); V.now = V.anchor = id;
+    reveal(id); render();
+    const r = V.rows.get(id); if (!r) return;
+    const a = doc.getBoundingClientRect(), x = ($('.pb-hit.on', r.t) || r.t).getBoundingClientRect(), vv = window.visualViewport;
+    const bottom = Math.min(a.bottom, vv ? vv.offsetTop + vv.height : a.bottom);
+    if (x.top < a.top + 8 || x.bottom > bottom - 40) doc.scrollTop += x.top - a.top - (bottom - a.top) / 3;
+    const t = $('.pb-ti.pb-now', toc); if (t) t.scrollIntoView({ block: 'nearest' });
+  }
+
   // ------------------------------------------------------------------ 書いている行
   function paint(id, text) {
     const r = V.rows.get(id), b = block(id); if (!r) return;
-    const html = inkOf(text, V.ta && V.now === id ? liveLinks() : PB.linksOf(b));
+    const html = inkOf(text, V.ta && V.now === id ? liveLinks() : PB.linksOf(b), id);
     if (html !== r.html) r.t.innerHTML = r.html = html;
   }
   /** この行が隠れていたら、出るように開く */
@@ -677,6 +741,8 @@
       if (a === 'edit') return bookMenu(b);
       if (a === 'preview') return preview();
       if (a === 'start') return startAtEnd();
+      if (a === 'und') return goUndecided();
+      if (a === 'f-prev' || a === 'f-next') return goFind(a === 'f-next' ? 1 : -1);
       if (a.startsWith('v-')) return videoAct(a.slice(2));
       if (a === 'lost') { const l = PB.linksOf(block(row.dataset.id)).find((x) => x.u === b.dataset.u); return l && openVideo(row.dataset.id, l); }
       return act(a);
@@ -821,10 +887,10 @@
   };
   const KIND = { clip: 'クリップ', playlist: 'プレイリスト' };
   const GONE = '見られません（消されたか、「自分だけ」に変わりました）';
-  const stripHtml = (m) => {
-    const o = infoOf(m);
-    return o ? `<i class="pb-play">▶</i><b>${esc(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
-      : `<i class="pb-play pb-gone">–</i><b class="muted">${esc(m.title || KIND[m.k])}</b><small>${GONE}</small>`;
+  const stripHtml = (m, id) => {
+    const o = infoOf(m), ink = (t) => hitInk(t, id)(0, t.length);
+    return o ? `<i class="pb-play">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
+      : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${GONE}</small>`;
   };
   /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
   function renderLost(r, lost) {
@@ -1075,4 +1141,4 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* kfr-build:2.18.0-web-20261228-140326 */

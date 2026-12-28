@@ -1289,4 +1289,57 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-pr.pb-i1 > span { padding-left: 80px; }
 .pb-pr.pb-i2 > span { padding-left: 96px; }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* ---- 分析タブの「止める印・描画」の数・プレーブックの中を探す（feature/ux-analyze-playbook） ---- */
+.an-nmark { margin-left: 5px; padding: 0 6px; border-radius: 99px; background: var(--navy); color: #fff; font-size: 10.5px; }
+.pb-find { display: inline-flex; align-items: center; gap: 6px; }
+.pb-find .inp { width: 170px; }
+#pbHits { min-width: 5.5em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pbHits:empty { display: none; }
+/* 文字の幅は変えない（書いている行では、上に重ねた入力欄とずれるため） */
+.pb-hit { background: rgba(80, 150, 240, .38); border-radius: 3px; }
+.pb-hit.on { background: #FF9F2E; color: #1B1B1B; }
+
+/* ================================================================ 保存の状態・未公開の印・キーボード操作の早見表（ux-status） */
+.savest { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; white-space: nowrap; -webkit-app-region: no-drag; }
+.savest:empty { display: none; }
+.savest i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.savest b { font-weight: 600; }
+.savest small { font-size: inherit; margin-left: -6px; }
+.savest.ok i { background: var(--ok); }
+.savest.off i { background: var(--gold); }
+.savest.err { color: var(--dangerfg); }
+.savest.err i { background: var(--red); }
+/* せまい画面では短く。進み具合が出ている間は、印だけ残す（ウェブ版の web.css の「隠す」より強くする） */
+@media (max-width: 1000px) {
+  .savest small { display: none; }
+  html.web .hdr #saveState:not(:empty) { display: inline-flex; margin-right: 0; }
+  html.web:not(.phone) .jobs:not(:empty) + #saveState:not(.err) b { display: none; }
+}
+html.phone .hdr #saveState { flex: 0 1 auto; min-width: 7px; max-width: none; overflow: hidden; font-size: 10.5px; gap: 4px; }
+html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 340px) { html.phone .hdr { gap: 4px; } }
+
+.tabs button.has-news { position: relative; }
+.tabs button.has-news::after { content: ""; position: absolute; top: 4px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--panel); }
+
+.kguide { columns: 2; column-gap: 28px; }
+.kguide section { margin-bottom: 14px; }
+.kguide h4 { margin: 0 0 6px; break-after: avoid; }
+.kguide dl { margin: 0; display: grid; grid-template-columns: minmax(96px, max-content) 1fr; gap: 5px 12px; font-size: 12.5px; }
+.kguide dt { font-weight: 700; white-space: nowrap; }
+.kguide dd { margin: 0; color: var(--text2); }
+@media (max-width: 700px) { .kguide { columns: 1; } }
+
+/* ===== クリップ一覧の段階表示・プレイリストの検索と移動のボタン（feature/ux-clips-playlists） ===== */
+.cl-more { padding: 10px; text-align: center; }
+#plIdxTools { display: contents; }
+#plQ { width: 240px; }
+.prow { grid-template-columns: 44px minmax(110px, 180px) 42px minmax(0, 1fr) 52px 60px; }
+.prow .c-x { display: flex; justify-content: flex-end; }
+.plpick { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 8px 6px; min-height: 34px; }
+.plpick > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.plpick .btn { flex: none; }
+.prow .c-x [data-a="rowmenu"] { color: var(--text); font-weight: 800; }
+.prow .c-x [data-a="rowmenu"]:hover { color: var(--text); background: var(--soft2); border-radius: 6px; }
+
+/* kfr-build:2.18.0-web-20261228-140326 */

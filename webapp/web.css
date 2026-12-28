@@ -305,4 +305,30 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
 }
 @media (max-width: 1000px) { html.web .pb-toc { width: 200px; } }
 
-/* kfr-build:2.17.1-web-20261228-022723 */
+/* ===== プレイリストの検索と移動のボタン（feature/ux-clips-playlists） ===== */
+/* iPad: 指で押しやすく。ブロックは高く・細すぎないように */
+@media (pointer: coarse) {
+  html.web:not(.phone) .prow:not(.head) { min-height: 46px; }
+  html.web:not(.phone) .prow { grid-template-columns: 40px minmax(90px, 150px) 46px minmax(0, 1fr) 44px 84px; }
+  html.web:not(.phone) .prow .c-x button { min-width: 40px; min-height: 40px; font-size: 16px; }
+  html.web:not(.phone) .prow .aa { width: 40px; height: 34px; }
+  html.web:not(.phone) .blk { height: 34px; min-width: 30px; }
+  html.web:not(.phone) .plpick { flex-wrap: wrap; }
+  html.web:not(.phone) .plpick > span { flex: 1 1 100%; }
+}
+/* スマホ: 並べ替えなどの編集は出さない（iPad・Mac で） */
+html.phone .plpick, html.phone #plMarks { display: none; }
+html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: 16px; }
+/* iPad の縦向き: 横に並べるとブロックを置く幅がなくなるので、行名の下の段いっぱいにブロックを出す */
+@media (max-width: 1000px) {
+  html.web:not(.phone) .prow { grid-template-columns: 40px minmax(0, 1fr) 46px 44px 84px; }
+  html.web:not(.phone) .prow > .c-num { grid-area: 1 / 1; }
+  html.web:not(.phone) .prow > .c-name { grid-area: 1 / 2; }
+  html.web:not(.phone) .prow > .c-aa { grid-area: 1 / 3; }
+  html.web:not(.phone) .prow > .c-count { grid-area: 1 / 4; }
+  html.web:not(.phone) .prow > .c-x { grid-area: 1 / 5; }
+  html.web:not(.phone) .prow > .c-clips { grid-area: 2 / 1 / auto / -1; min-height: 44px; }
+  html.web:not(.phone) .prow.head > .c-clips { grid-area: 1 / 2; min-height: 0; }
+}
+
+/* kfr-build:2.18.0-web-20261228-140326 */
