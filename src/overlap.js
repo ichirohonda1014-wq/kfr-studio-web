@@ -8,7 +8,10 @@
   /** 見る項目と、画面での呼び名（続けて同じ呼び名の項目は1つにまとめる） */
   const NAME = { name: '名前' };
   const WATCH = { clips: { title: '名前', note: 'キャプション' }, playlists: { name: '名前', rows: '並び', items: '並び' }, games: { title: '名前' },
-    panels: { name: '名前', items: '位置や見た目' }, teams: NAME, codeLists: NAME, codes: NAME, labelSets: NAME, labelGroups: NAME, labels: NAME };
+    panels: { name: '名前', items: '位置や見た目' }, teams: NAME, codeLists: NAME, codes: NAME, labelSets: NAME, labelGroups: NAME, labels: NAME,
+    plays: { title: '名前', note: 'メモ', order: 'フレームの並び' } };
+  /** プレーボードのフレームは1枚ずつ別の項目（f_○○）なので、名前の決まった項目のほかに見る */
+  const isFrame = (coll, f) => coll === 'plays' && f.startsWith('f_');
   const WINDOW = 5 * 60 * 1000; // 自分の変更が相手に届くまでの間とみなす長さ
   const same = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
   const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
@@ -23,7 +26,7 @@
 
     /** 自分が直した（old: 直す前の記録、patch: 変えた項目、t: 記録の時刻、offline: まだ送れていない） */
     function note(coll, id, patch, old, t, offline = false) {
-      for (const f of Object.keys(WATCH[coll] || {})) {
+      for (const f of [...Object.keys(WATCH[coll] || {}), ...Object.keys(patch).filter((x) => isFrame(coll, x))]) {
         if (patch[f] === undefined) continue;
         const k = `${coll}/${id} ${f}`, was = mine.get(k);
         // 続けて直している間は、最初に直す前の形を覚えておく
@@ -81,11 +84,11 @@
     return { note, online, check, back };
   }
   /** 直した所の呼び名（例: 名前・並び） */
-  const fieldNames = (h) => [...new Set(h.fields.map((f) => WATCH[h.coll][f]))].join('・');
+  const fieldNames = (h) => [...new Set(h.fields.map((f) => (isFrame(h.coll, f) ? '同じフレーム' : WATCH[h.coll][f])))].join('・');
 
   const KFROverlap = { createOverlap, fieldNames, WINDOW };
   if (typeof module === 'object' && module.exports) module.exports = KFROverlap;
   else root.KFROverlap = KFROverlap;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

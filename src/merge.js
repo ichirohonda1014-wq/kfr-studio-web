@@ -16,7 +16,7 @@
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
  *   - 試合映像の「トリミング」（games の cuts）は管理者の記録だけ
  *   - クリップの「止める印」（clips の marks）はコーチ・管理者の記録だけ
- *   - プレーブック（playbooks / pbBlocks）はコーチ・管理者の記録だけ
+ *   - プレーブック（playbooks / pbBlocks）とプレーボード（plays）はコーチ・管理者の記録だけ
  *   - 選手ページ・まとめ・選手サイト（sharePages / shares / playerSite / siteItems）はコーチ・管理者の記録だけ。選手への共有の設定（shareConfig）は管理者の記録だけ
  *   - 「作った人」（createdBy）は、その人自身が書いたものだけ有効（他の人が書き換えても無視）。一番早いものを使う
  *   - 権限を下げる・管理者を引き継ぐときは、無効になる記録を先に管理者の記録へ写す（carry。書いた人の「今の」権限で決めるため）
@@ -27,9 +27,9 @@
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
     'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig', 'panels',
-    'playerSite', 'siteItems', 'playbooks', 'pbBlocks'];
+    'playerSite', 'siteItems', 'playbooks', 'pbBlocks', 'plays'];
   const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config',
-    'sharePages', 'shares', 'panels', 'playerSite', 'siteItems', 'playbooks', 'pbBlocks']);
+    'sharePages', 'shares', 'panels', 'playerSite', 'siteItems', 'playbooks', 'pbBlocks', 'plays']);
   /** 管理者だけが書けるコレクション（members は権限の計算で別に扱う） */
   const ADMIN_COLLS = new Set(['shareConfig']);
   const coachRole = (r) => r === 'coach' || r === 'admin';
@@ -319,4 +319,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

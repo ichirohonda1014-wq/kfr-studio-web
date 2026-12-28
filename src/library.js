@@ -698,4 +698,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

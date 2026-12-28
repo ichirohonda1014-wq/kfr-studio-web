@@ -1,7 +1,7 @@
 'use strict';
 /*
- * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリスト・プレーブックと、設定のコード・ラベルで共通（画面とテストで共有）。
- * - core.js の put / del が、クリップ・プレイリスト・プレーブックの「変える前・変えた後」をここに渡す。
+ * 元に戻す（⌘Z）・やり直す（⌘⇧Z）。分析・クリップ・プレイリスト・プレーブック・プレーボードと、設定のコード・ラベルで共通（画面とテストで共有）。
+ * - core.js の put / del が、クリップ・プレイリスト・プレーブック・プレーボードの「変える前・変えた後」をここに渡す。
  *   1回の操作（同じ瞬間の変更）は、まとめて1回で戻る。
  * - 戻すのは、その操作で変わった項目だけ。その後に別の人（や自分の別の操作）が同じ項目を変えていたら、上書きしない。
  * - 覚えているのはアプリを開いている間だけ（自分の操作だけ）。
@@ -133,6 +133,17 @@
     return { record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget };
   }
 
+  /** プレーボード。フレームは1枚ずつ別の項目（f_○○）で、消したフレームは null */
+  function describePlay(rows) {
+    const c = rows[0], many = rows.length > 1 ? `${rows.length}件` : '';
+    if (!c.before) return `プレー${many}の作成`;
+    if (!c.after) return `プレー${many}の削除`;
+    const f = changedFields(c.before, c.after), frames = f.filter((x) => x.startsWith('f_'));
+    if (frames.some((x) => !c.before[x])) return 'フレームの追加';
+    if (frames.some((x) => !c.after[x])) return 'フレームの削除';
+    return frames.length ? 'コートの図の変更' : f.includes('order') ? 'フレームの並べ替え' : f.join() === 'note' ? 'メモの変更' : 'プレーの設定の変更';
+  }
+
   /** 知らせの文（例: クリップ3本の削除） */
   function describe(step) {
     const book = step.changes.find((c) => c.coll === 'playbooks');
@@ -144,6 +155,8 @@
       return made && gone ? '行の入れ替え' : made ? `行の追加${made > 1 ? `（${made}行）` : ''}` : gone ? `行の削除${gone > 1 ? `（${gone}行）` : ''}`
         : only('text') ? '文字の変更' : only('order') ? '並べ替え' : only('links') ? '文字に付けた映像の変更' : '行の変更';
     }
+    const plays = step.changes.filter((c) => c.coll === 'plays');
+    if (plays.length) return describePlay(plays);
     const cfg = step.changes.filter((c) => CONFIG.includes(c.coll));
     if (cfg.length) {
       const gone = cfg.filter((c) => !c.after), made = cfg.filter((c) => !c.before);
@@ -165,4 +178,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

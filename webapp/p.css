@@ -239,4 +239,4 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   .p-stage video { max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); }
 }
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

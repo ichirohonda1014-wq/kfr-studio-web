@@ -1068,6 +1068,7 @@ button.thumb-err:hover { text-decoration: underline; }
 :root[data-accent="rainbow"] .tabs button[data-tab="playlists"].on { background: #7B4FD6; }
 :root[data-accent="rainbow"] .tabs button[data-tab="share"].on { background: #B85F0E; }
 :root[data-accent="rainbow"] .tabs button[data-tab="playbook"].on { background: #0D7683; }
+:root[data-accent="rainbow"] .tabs button[data-tab="playboard"].on { background: #5D7A12; }
 :root[data-accent="rainbow"] .tabs button[data-tab="live"].on { background: #BD3474; }
 :root[data-accent="rainbow"] .hdr::after { background: linear-gradient(90deg, #2F6FD6, #D0334B, #F2C811, #1F9A5A, #7B4FD6); opacity: .9; }
 
@@ -1494,4 +1495,56 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .padwin-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .padwin-head .rec { color: #FF3B30; font-weight: 700; white-space: nowrap; }
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* ------------------------------------------------------------ プレーボード（src/playboard.js） */
+.bo-index { padding-bottom: 30px; }
+.bo-tbl { margin: 8px 20px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.bo-tr { display: grid; grid-template-columns: 84px minmax(160px, 2.2fr) minmax(90px, 1fr) minmax(120px, 1.4fr) minmax(80px, .8fr) 110px 34px; align-items: center; gap: 12px; padding: 6px 12px; border-top: 1px solid var(--line); cursor: pointer; }
+.bo-tr:hover { background: var(--hover); }
+.bo-tr > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bo-tr small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
+.bo-tr.bo-th { border-top: 0; background: var(--panel2); cursor: default; }
+.bo-th button { border: 0; background: none; padding: 2px 0; text-align: left; color: var(--muted); font-size: 11.5px; font-weight: 700; }
+.bo-th button.on { color: var(--text); }
+.bo-pic { height: 66px; display: flex; align-items: center; justify-content: center; }
+.bo-pic canvas { max-width: 100%; max-height: 100%; border-radius: 4px; }
+.bo-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.bo-tags i { font-style: normal; }
+.bo-ed { height: 100%; display: flex; flex-direction: column; }
+.bo-top, .bo-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+#boQ { width: 250px; }
+#boTitle { flex: 0 1 320px; min-width: 120px; font-weight: 700; }
+.bo-body { flex: 1; min-height: 0; display: flex; }
+.bo-side { flex: none; width: 212px; overflow-y: auto; padding: 10px; border-right: 1px solid var(--line); background: var(--panel); }
+.bo-side h4 { margin: 10px 0 5px; font-size: 11.5px; color: var(--muted); }
+.bo-half { display: flex; }
+.bo-half button { flex: 1; }
+.bo-tools, .bo-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.bo-t { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; padding: 3px 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--card2); color: var(--text2); font-size: 11px; line-height: 1.2; }
+.bo-t:hover { background: var(--hover); }
+.bo-t svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bo-t.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.bo-cols { display: flex; gap: 6px; }
+.bo-c { width: 34px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card2); }
+.bo-c i { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .55); }
+.bo-c.on { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
+.bo-ck { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 12.5px; }
+.bo-tab { flex: none; width: 16px; padding: 0; border: 0; border-right: 1px solid var(--line); background: var(--panel2); color: var(--muted); font-size: 9px; }
+.bo-tab:hover { background: var(--hover); }
+.bo-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; }
+.bo-ctx { flex: none; min-height: 34px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bo-ctx .sel { width: auto; }
+#boText { width: 200px; }
+.bo-court { position: relative; flex: 1; min-height: 0; }
+#boCv { position: absolute; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+.bo-memo { flex: none; width: 100%; }
+.bo-foot { border-bottom: 0; border-top: 1px solid var(--line); background: var(--panel); }
+.bo-pl { flex: none; display: flex; align-items: center; gap: 4px; }
+.bo-play { min-width: 76px; }
+.bo-strip { flex: 1; min-width: 0; position: relative; display: flex; gap: 8px; overflow-x: auto; padding: 3px; }
+.bo-f { flex: none; position: relative; height: 68px; min-width: 44px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--card2); box-shadow: 0 0 0 1px var(--line); }
+.bo-f canvas { display: block; height: 100%; width: auto; }
+.bo-f i { position: absolute; left: 3px; top: 3px; min-width: 16px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .65); color: #fff; font-style: normal; font-weight: 700; font-size: 10.5px; line-height: 16px; text-align: center; }
+.bo-f.on { box-shadow: 0 0 0 3px var(--link); }
+.bo-n { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* kfr-build:2.23.0-web-20261228-234444 */

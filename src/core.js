@@ -310,7 +310,7 @@ function newestTs(k, flds) {
 
 function permissionDenied(coll) {
   if (COACH_ONLY.has(coll) && !isCoach()) {
-    toast(['playbooks', 'pbBlocks'].includes(coll) ? 'プレーブックを書けるのはコーチ・管理者だけです' : coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
+    toast(['playbooks', 'pbBlocks'].includes(coll) ? 'プレーブックを書けるのはコーチ・管理者だけです' : coll === 'plays' ? 'プレーボードを書けるのはコーチ・管理者だけです' : coll === 'panels' ? 'ボタンの配置はコーチ・管理者だけが変えられます' : ['codeLists', 'codes', 'labelSets', 'labels', 'labelGroups'].includes(coll) ? 'コード・ラベルの設定はコーチだけが変更できます'
       : ['sharePages', 'shares', 'playerSite', 'siteItems'].includes(coll) ? '選手に送るのはコーチ・管理者だけができます' : 'FILM ROOM の編集はコーチ・管理者だけができます', 'err', 5000);
     return true;
   }
@@ -369,9 +369,9 @@ function put(coll, items, { silent = false, history = true } = {}) {
   return out;
 }
 
-// ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト・プレーブック共通。src/history.js）
-const HISTORY_TABS = ['analyze', 'clips', 'playlists', 'playbook', 'settings']; // ここでした操作だけを覚える
-const undoable = (coll) => (['playbooks', 'pbBlocks'].includes(coll) ? S.tab === 'playbook' : (coll === 'clips' || coll === 'playlists' || KFRHistory.CONFIG.includes(coll)) && HISTORY_TABS.includes(S.tab));
+// ------------------------------------------------------------------ 元に戻す・やり直す（分析・クリップ・プレイリスト・プレーブック・プレーボード共通。src/history.js）
+const HISTORY_TABS = ['analyze', 'clips', 'playlists', 'playbook', 'playboard', 'settings']; // ここでした操作だけを覚える
+const undoable = (coll) => (['playbooks', 'pbBlocks'].includes(coll) ? S.tab === 'playbook' : coll === 'plays' ? S.tab === 'playboard' : (coll === 'clips' || coll === 'playlists' || KFRHistory.CONFIG.includes(coll)) && HISTORY_TABS.includes(S.tab));
 /** 設定での操作は設定でだけ、ほかの画面の操作はほかの画面でだけ戻す（見えていない所が変わらないように） */
 const historyHere = (tag) => (tag === 'settings') === (S.tab === 'settings');
 const HISTORY = KFRHistory.createHistory({
@@ -1303,7 +1303,7 @@ document.addEventListener('click', async (e) => {
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
-  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行' };
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行', plays: 'プレーボードのプレー' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', opened: 'プレーブックに入れて公開', coachOnly: 'コーチだけ', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
   codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
@@ -1340,7 +1340,7 @@ function auditWhat(x) {
   const coll = x.k.slice(0, x.k.indexOf('/'));
   const del = x.flds.find(([f]) => f === '_del');
   const act = del ? (del[1] ? '削除' : '削除の取り消し') : x.flds.some(([f]) => f === 'createdBy') ? '追加' : '変更';
-  const fl = act === '変更' ? [...new Set(x.flds.map(([f]) => FIELD_NAME[f]).filter(Boolean))].join('・') : '';
+  const fl = act === '変更' ? [...new Set(x.flds.map(([f]) => (coll === 'plays' && KFRPlayCore.isFrameKey(f) ? 'フレーム' : FIELD_NAME[f])).filter(Boolean))].join('・') : '';
   return `${COLL_NAME[coll] || coll}「${esc(auditItemName(x.k))}」を${act}${fl ? `（${esc(fl)}）` : ''}`;
 }
 
@@ -1401,4 +1401,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

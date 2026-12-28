@@ -1,0 +1,854 @@
+'use strict';
+/*
+ * プレーボード（コート図を描いて動かす画面）。コーチ・管理者の Mac 版と iPad・パソコンのウェブ版だけに出す（src/app.js）。
+ * 計算は src/playcore.js、絵は src/playdraw.js、記録の形は docs/データ仕様書.md 5.15
+ *
+ *   - 触っている間は下書き（V.draft）だけを動かし、指を離したときに1回だけ書く。1回の操作＝⌘Z 1回分
+ *   - 書くのはフレーム1枚の項目（f_○○）だけ。別の人が別のフレームを直していても、両方残る
+ *   - コートに居ない選手は、下の点線の外に並べる。引っぱってコートに置く・戻す
+ */
+(() => {
+  const C = window.KFRPlayCore, D = window.KFRPlayDraw;
+  const STRIP = 1.5;       // コートの下の、選手を置いておく所の高さ（m）
+  const HOLD = 0.35;       // 再生でフレームごとに止まる長さ（秒）
+  const MIN_ZONE = 0.6;    // エリアのいちばん小さい辺（m）
+  const TYPE_MS = 800;     // 打つのを止めてから保存するまで
+  const TOOLS = [
+    ['select', '選択・移動', '選手を引っぱって動かします。線・文字・エリアは押すと選べます'],
+    ['draw', '矢印を描く', '選手からなぞると線が引けます。動いた先からも続けて描けます'],
+    ['erase', '消しゴム', '消したい線・文字・エリアを押します。選手を押すとコートの外に出ます'],
+    ['ball', 'ボール所有権', 'ボールを持たせる選手を押します。もう一度押すと外れます'],
+    ['text', '文字', '文字を置きたい所を押します'],
+    ['zone', 'エリア', 'なぞった範囲に色を付けます'],
+  ];
+  const ACTIONS = [['cut', 'カット（移動）'], ['pass', 'パス'], ['dribble', 'ドリブル'], ['screen', 'スクリーン'], ['handoff', 'ハンドオフ'], ['shot', 'シュート']];
+  const LINE = [['', '黒', D.COLORS.line], ['red', '赤', D.LINE_COLORS.red], ['blue', '青', D.LINE_COLORS.blue], ['gray', '灰', D.LINE_COLORS.gray]];
+  const ZONE = [['amber', '黄'], ['cyan', '水色'], ['red', '赤'], ['green', '緑']];
+  const COLS = [['title', 'プレー'], ['series', 'シリーズ'], ['tags', 'タグ'], ['author', '作成者'], ['at', '更新']];
+
+  const V = {
+    id: '', fid: '',                      // 開いているプレー・フレーム（id が空なら一覧）
+    q: '', sort: 'at', desc: true,        // 一覧
+    tool: 'select', act: 'cut', color: '', shape: 'ellipse',
+    lines: true, order: true,             // 表示
+    sel: null,                            // 選んでいるもの { kind: 'token'|'arrow'|'text'|'zone', id }
+    draft: null,                          // 触っている間のフレーム
+    drag: null,
+    play: null,                           // 再生中 { data, p, hold, last, raf }
+    typed: null,                          // 書きかけの文字 { id, fid, key, value, timer }
+  };
+  let el, cv, tf = null, board = null;
+
+  const store = (k, v) => { try { localStorage.setItem('kfr.bo.' + k, v); } catch (_) {} };
+  const stored = (k) => { try { return localStorage.getItem('kfr.bo.' + k) || ''; } catch (_) { return ''; } };
+  const rec = () => get('plays', V.id);
+  const idx = () => Math.max(0, board.ids.indexOf(V.fid));
+  const cur = () => V.draft || board.data.steps[idx()];
+  const authorOf = (r) => r.author || userName(r.createdBy);
+  const titleOf = (r) => r.title || '名前のないプレー';
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  // ------------------------------------------------------------------ 書く
+  const save = (fields) => put('plays', { id: V.id, ...fields, updatedAt: Date.now() });
+
+  /** 今のフレームを書く。変わっていなければ何もしない */
+  function saveStep(step, more = {}) {
+    const r = rec(); if (!r) return;
+    const v = C.pack(step);
+    if (eq(v, C.pack(board.data.steps[idx()])) && !Object.keys(more).length) return;
+    if (!C.frameIds(r).includes(V.fid)) more = { ...more, order: board.ids }; // 中身が空だったプレーの1枚目
+    save({ [C.frameKey(V.fid)]: v, ...more });
+  }
+  /** 今のフレームを1回だけ直す。fn が false を返したら何もしない */
+  function edit(fn) {
+    stop(); flush();
+    const s = C.clone(board.data.steps[idx()]);
+    if (fn(s) !== false) saveStep(s);
+  }
+
+  /** 打っている文字は、少し待ってから書く（1文字ごとに記録を増やさない）。欄を離れる・画面を変えるときはすぐ */
+  function type(key, value) {
+    const t = V.typed;
+    if (t && (t.id !== V.id || t.fid !== V.fid || t.key !== key)) flush();
+    if (V.typed) clearTimeout(V.typed.timer);
+    V.typed = { id: V.id, fid: V.fid, key, value, timer: setTimeout(flush, TYPE_MS) };
+  }
+  function flush() {
+    const t = V.typed; if (!t) return;
+    V.typed = null; clearTimeout(t.timer);
+    const r = get('plays', t.id); if (!r) return;
+    if (t.key === 'title') {
+      if ((r.title || '') !== t.value) put('plays', { id: t.id, title: t.value, updatedAt: Date.now() });
+      return;
+    }
+    const k = C.frameKey(t.fid), was = r[k];
+    if (!was && C.frameIds(r).length) return; // ほかの人が消したフレーム
+    const s = was ? C.clone(was) : C.emptyStep();
+    if (t.key === 'notes') {
+      if ((s.notes || '') === t.value) return;
+      if (t.value) s.notes = t.value; else delete s.notes;
+    } else {
+      const x = (s.texts || []).find((m) => m.id === t.key);
+      if (!x || x.text === t.value || !t.value.trim()) return;
+      x.text = t.value;
+    }
+    put('plays', { id: t.id, [k]: C.pack(s), ...(was ? {} : { order: [t.fid] }), updatedAt: Date.now() });
+  }
+
+  // ------------------------------------------------------------------ 画面の枠
+  const ICON = {
+    select: '<path d="M5 3l13 8-5.6 1.4L9.5 18z"/>',
+    draw: '<path d="M4 19C7 9 12 7 19 6M14.5 2.8L19.4 6l-3 5"/>',
+    erase: '<path d="M8.5 19.5L3.8 14.8a1.5 1.5 0 0 1 0-2.1l8-8a1.5 1.5 0 0 1 2.1 0l5.4 5.4a1.5 1.5 0 0 1 0 2.1l-7.3 7.3zM8 8.6l7.6 7.6M12 19.5h8"/>',
+    ball: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M3.5 12h17M6 6c3.4 3.3 3.4 8.7 0 12M18 6c-3.4 3.3-3.4 8.7 0 12"/>',
+    text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+    zone: '<ellipse cx="12" cy="12" rx="9" ry="6.5" stroke-dasharray="3.2 2.6"/>',
+    cut: '<path d="M3 17L20 7M14.5 6.5L20 7l-2.3 5"/>',
+    pass: '<path d="M3 17L20 7" stroke-dasharray="3.5 3"/><path d="M14.5 6.5L20 7l-2.3 5"/>',
+    dribble: '<path d="M3 17c1-4 3-4 4-1s3 1 4-2 3-3 4 0l5-6"/><path d="M15.5 7.5L20 8l-.5 4.5"/>',
+    screen: '<path d="M4 18L16 8M12.5 4l7 8"/>',
+    handoff: '<path d="M3 18L16 8.5"/><circle cx="18.2" cy="6.8" r="2.6"/>',
+    shot: '<path d="M4 19C6 9 11 5 16 9" stroke-dasharray="3.5 3"/><ellipse cx="17" cy="12" rx="4" ry="1.6"/><path d="M14 13.5l1 4.5h4l1-4.5"/>',
+  };
+  const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const toolBtn = (act, k, l) => `<button class="bo-t" data-bo="${act}:${k}">${icon(k)}<span>${l}</span></button>`;
+
+  function build() {
+    el = $('#tab-playboard');
+    const s = stored('sort').split(':');
+    if (COLS.some(([k]) => k === s[0])) { V.sort = s[0]; V.desc = s[1] === 'desc'; }
+    V.lines = stored('lines') !== '0'; V.order = stored('order') !== '0';
+    el.innerHTML = `
+      <div class="bo-index" id="boIndex">
+        <div class="pagebar">
+          <h2>プレーボード</h2>
+          <input class="inp" id="boQ" type="search" placeholder="名前・シリーズ・タグで探す" aria-label="プレーを探す">
+          <span class="muted small" id="boCount"></span>
+          <div class="hspacer"></div>
+          <button class="btn sec" data-bo="import">Play Board から読み込む</button>
+          <button class="btn" data-bo="new">＋ 新しいプレー</button>
+          <input type="file" id="boFile" accept=".json,application/json" hidden>
+        </div>
+        <div id="boList"></div>
+      </div>
+      <div class="bo-ed hidden" id="boEd">
+        <div class="bo-top">
+          <button class="btn sm sec" data-bo="list">‹ 一覧</button>
+          <input class="inp" id="boTitle" type="text" placeholder="プレーの名前" aria-label="プレーの名前" autocomplete="off">
+          <button class="btn sm sec" data-bo="undo" title="元に戻す（${comboLabel('Meta+z')}）">元に戻す</button>
+          <button class="btn sm sec" data-bo="redo" title="やり直す（${comboLabel('Meta+Shift+z')}）">やり直す</button>
+          <div class="hspacer"></div>
+          <button class="btn sm" data-bo="new">＋ 新規</button>
+          <button class="ib" data-bo="menu" title="このプレーの操作" aria-label="このプレーの操作">⋯</button>
+        </div>
+        <div class="bo-body">
+          <aside class="bo-side" id="boSide">
+            <div class="seg sm bo-half"><button data-bo="region:forecourt">ハーフ</button><button data-bo="region:full">フル</button></div>
+            <h4>ツール</h4>
+            <div class="bo-tools">${TOOLS.map(([k, l]) => toolBtn('tool', k, l)).join('')}</div>
+            <h4>アクション</h4>
+            <div class="bo-acts">${ACTIONS.map(([k, l]) => toolBtn('act', k, l)).join('')}</div>
+            <h4>線の色</h4>
+            <div class="bo-cols">${LINE.map(([k, l, c]) => `<button class="bo-c" data-bo="color:${k}" title="${l}" aria-label="${l}"><i style="background:${c}"></i></button>`).join('')}</div>
+            <h4>表示</h4>
+            <label class="bo-ck"><input type="checkbox" id="boLines"> 動きの線</label>
+            <label class="bo-ck"><input type="checkbox" id="boOrder"> 順番の番号</label>
+          </aside>
+          <button class="bo-tab" data-bo="side" id="boTab" title="ツールを隠す・出す" aria-label="ツールを隠す・出す"></button>
+          <div class="bo-main">
+            <div class="bo-ctx" id="boCtx"></div>
+            <div class="bo-court" id="boCourt"><canvas id="boCv" aria-label="コート図"></canvas></div>
+            <input class="inp bo-memo" id="boMemo" type="text" placeholder="このフレームの解説メモ" aria-label="このフレームの解説メモ" autocomplete="off">
+          </div>
+        </div>
+        <div class="bo-foot">
+          <button class="btn sm" data-bo="add" title="動いた後の形で、次のフレームを足す">＋ 追加</button>
+          <div class="bo-pl">
+            <button class="ib" data-bo="prev" title="前のフレーム（←）" aria-label="前のフレーム">‹</button>
+            <button class="btn sm bo-play" data-bo="play" id="boPlay" title="再生・停止（Space）">▶ 再生</button>
+            <button class="ib" data-bo="next" title="次のフレーム（→）" aria-label="次のフレーム">›</button>
+          </div>
+          <div class="bo-strip" id="boStrip"></div>
+          <span class="bo-n" id="boN"></span>
+          <button class="ib" data-bo="fmenu" title="このフレームの操作" aria-label="このフレームの操作">⋯</button>
+        </div>
+      </div>`;
+    cv = $('#boCv');
+    applySide();
+    el.addEventListener('click', onClick);
+    el.addEventListener('contextmenu', onContext);
+    const q = $('#boQ');
+    q.addEventListener('input', (e) => { if (!e.isComposing) { V.q = q.value; renderList(); } });
+    q.addEventListener('compositionend', () => { V.q = q.value; renderList(); });
+    $('#boFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
+    const blurOnReturn = (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) e.target.blur(); };
+    for (const [id, key] of [['#boTitle', 'title'], ['#boMemo', 'notes']]) {
+      const i = $(id);
+      i.addEventListener('input', () => type(key, i.value));
+      i.addEventListener('blur', flush);
+      i.addEventListener('keydown', blurOnReturn);
+    }
+    for (const [id, key] of [['#boLines', 'lines'], ['#boOrder', 'order']]) {
+      $(id).addEventListener('change', (e) => { V[key] = e.target.checked; store(key, V[key] ? '1' : '0'); draw(); renderFoot(true); });
+    }
+    const ctx = $('#boCtx');
+    ctx.addEventListener('input', (e) => { if (e.target.id === 'boText' && V.sel) { type(V.sel.id, e.target.value); draw(); } });
+    ctx.addEventListener('focusout', (e) => { if (e.target.id === 'boText') flush(); });
+    ctx.addEventListener('keydown', (e) => { if (e.target.id === 'boText') blurOnReturn(e); });
+    ctx.addEventListener('change', (e) => { if (e.target.id === 'boType') { const t = e.target.value; editArrow((a, st) => changeType(st, a, t)); } });
+    cv.addEventListener('pointerdown', onDown);
+    cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp);
+    cv.addEventListener('pointercancel', () => { V.drag = V.draft = null; draw(); });
+    new ResizeObserver(() => draw()).observe($('#boCourt'));
+  }
+
+  function applySide() {
+    const off = stored('sideOff') === '1';
+    $('#boSide').classList.toggle('hidden', off);
+    $('#boTab').textContent = off ? '▶' : '◀';
+  }
+
+  // ------------------------------------------------------------------ 一覧
+  const sortVal = (r) => ({ at: r.updatedAt || 0, author: authorOf(r), tags: (r.tags || []).join(' '), title: titleOf(r) }[V.sort] ?? (r[V.sort] || ''));
+  function compare(a, b) {
+    const x = sortVal(a), y = sortVal(b), tie = a.id < b.id ? -1 : 1;
+    if (typeof x === 'number') return (V.desc ? y - x : x - y) || tie;
+    if (!x || !y) return (x ? -1 : y ? 1 : 0) || tie; // 空の欄は、どちら向きでも下
+    const d = x.localeCompare(y, 'ja', { numeric: true });
+    return (V.desc ? -d : d) || tie;
+  }
+  function listed() {
+    const norm = window.KFRGameSearch.norm;
+    const words = V.q.split(/[\s　]+/).map(norm).filter(Boolean);
+    const hay = (r) => norm([r.title, r.series, r.team, r.season, authorOf(r), ...(r.tags || [])].filter(Boolean).join('\n'));
+    return S.db.plays.filter((r) => { const h = words.length ? hay(r) : ''; return words.every((w) => h.includes(w)); }).sort(compare);
+  }
+
+  let seen = null; // 見えた行だけ図を描く
+  function renderList() {
+    const rows = listed(), all = S.db.plays.length, list = $('#boList');
+    $('#boCount').textContent = all ? (rows.length === all ? `${all}件` : `${rows.length} / ${all}件`) : '';
+    if (seen) seen.disconnect();
+    if (!all) {
+      list.innerHTML = '<div class="empty big"><h3>プレーがまだありません</h3><p>「＋ 新しいプレー」で白紙から描くか、Play Board 3D の書き出し（JSON）を読み込みます。</p></div>';
+      return;
+    }
+    const head = COLS.map(([k, l]) => `<button data-bo="sort:${k}" class="${V.sort === k ? 'on' : ''}">${l}${V.sort === k ? (V.desc ? ' ▼' : ' ▲') : ''}</button>`).join('');
+    list.innerHTML = `<div class="bo-tbl">
+      <div class="bo-tr bo-th"><span></span>${head}<span></span></div>
+      ${rows.map((r) => `<div class="bo-tr" data-id="${esc(r.id)}">
+        <span class="bo-pic"><canvas></canvas></span>
+        <b>${esc(titleOf(r))}<small>${C.frameIds(r).length || 1}フレーム</small></b>
+        <span>${esc(r.series || '')}</span>
+        <span class="bo-tags">${(r.tags || []).map((t) => `<i class="bdg sub">${esc(t)}</i>`).join('')}</span>
+        <span>${esc(authorOf(r))}</span>
+        <span class="muted">${esc(fmtWhen(r.updatedAt))}</span>
+        <button class="ib" data-bo="item" title="操作" aria-label="操作">⋯</button>
+      </div>`).join('') || '<div class="empty"><p>条件に合うプレーが見つかりません。</p></div>'}
+    </div>`;
+    seen = new IntersectionObserver((es) => {
+      for (const e of es) {
+        if (!e.isIntersecting) continue;
+        seen.unobserve(e.target);
+        const r = get('plays', e.target.dataset.id); if (!r) continue;
+        const b = C.toBoard(r);
+        D.renderToCanvas(C.sceneFromStep(b.data, 0), b.settings, b.settings.region === 'full' ? 110 : 160, {}, $('canvas', e.target));
+      }
+    }, { root: el, rootMargin: '300px' });
+    $$('.bo-tr[data-id]', list).forEach((x) => seen.observe(x));
+  }
+
+  // ------------------------------------------------------------------ プレーを開く・作る
+  function open(id, focusTitle = false) {
+    flush(); stop();
+    Object.assign(V, { id, fid: '', sel: null, draft: null, drag: null, tool: 'select' });
+    render();
+    if (focusTitle) $('#boTitle').focus();
+  }
+  function close() { flush(); stop(); V.id = ''; V.sel = V.draft = V.drag = null; render(); }
+  function create() {
+    flush();
+    const [r] = put('plays', { title: '', ...C.newPlay({ region: stored('region') === 'full' ? 'full' : 'forecourt' }), updatedAt: Date.now() });
+    if (r) open(r.id, true);
+  }
+  function copy(id) {
+    flush();
+    const r = get('plays', id); if (!r) return;
+    const [n] = put('plays', { ...C.copyPlay(r), title: titleOf(r) + ' のコピー', updatedAt: Date.now() });
+    if (!n) return;
+    undoToast(`「${titleOf(r)}」を複製しました`);
+    if (V.id) open(n.id);
+  }
+  function remove(id) {
+    flush();
+    const r = get('plays', id); if (!r) return;
+    if (V.id === id) close();
+    del('plays', [id]);
+    undoToast(`「${titleOf(r)}」を消しました`);
+  }
+  async function settings(id) {
+    flush();
+    const r = get('plays', id); if (!r) return;
+    const court = C.toBoard(r).settings;
+    const f = (k, l, v, ph = '') => `<label class="fld"><span>${l}</span><input type="text" name="${k}" value="${esc(v || '')}" placeholder="${esc(ph)}"></label>`;
+    const { act, vals } = await modal('プレーの設定', `
+      ${f('title', '名前', r.title)}${f('series', 'シリーズ', r.series)}${f('tags', 'タグ（「、」か空白で区切る）', (r.tags || []).join('、'))}
+      ${f('author', '作成者', r.author, userName(r.createdBy))}${f('team', 'チーム', r.team)}${f('season', 'シーズン', r.season)}
+      <label class="fld"><span>コートの規格</span><select name="courtType" class="sel">${Object.entries(C.COURT_LABEL).map(([k, l]) => `<option value="${k}"${k === court.courtType ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']]);
+    const now = get('plays', id);
+    if (act !== 'ok' || !now) return;
+    const out = {};
+    for (const k of ['title', 'series', 'author', 'team', 'season']) { const v = String(vals[k] || '').trim(); if (v !== (r[k] || '')) out[k] = v; }
+    const tags = [...new Set(String(vals.tags || '').split(/[、,，\s　]+/).filter(Boolean))];
+    if (!eq(tags, r.tags || [])) out.tags = tags;
+    if (vals.courtType && vals.courtType !== court.courtType) out.court = { ...now.court, courtType: vals.courtType };
+    if (Object.keys(out).length) put('plays', { id, ...out, updatedAt: Date.now() });
+  }
+  async function itemMenu(anchor, id) {
+    const v = await popMenu(anchor, [...(V.id ? [] : [{ label: '開く', value: 'open' }]), { label: 'プレーの設定…', value: 'set' }, { label: '複製', value: 'copy' }, { sep: true }, { label: '削除', value: 'del' }]);
+    if (v === 'open') open(id); else if (v === 'set') settings(id); else if (v === 'copy') copy(id); else if (v === 'del') remove(id);
+  }
+
+  /** Play Board 3D の「JSON書出」を読み込む。前に読み込んだプレーは飛ばす */
+  async function importFile(file) {
+    let items;
+    try { items = C.parseBoardFile(await file.text()); } catch (e) { return toast(`読み込めませんでした。${e.message}`, 'err', 7000); }
+    const have = new Set(S.db.plays.map((r) => r.src).filter(Boolean));
+    const add = items.filter((r) => !have.has(r.src) && have.add(r.src));
+    const skip = items.length - add.length;
+    if (!add.length) return toast(items.length ? 'すべて読み込み済みです' : 'プレーが入っていないファイルです');
+    if (!await confirmBox('Play Board から読み込む', `${add.length}件を読み込みます。${skip ? `読み込み済みの${skip}件は飛ばします。` : ''}コーチ・管理者の全員に見えるようになります。`, '読み込む', '')) return;
+    const now = Date.now();
+    const made = put('plays', add.map((r) => ({ ...r, updatedAt: now })));
+    if (made.length) undoToast(`${made.length}件を読み込みました`);
+  }
+
+  // ------------------------------------------------------------------ フレーム
+  function goFrame(i) {
+    flush(); stop();
+    V.fid = board.ids[clamp(i, 0, board.ids.length - 1)]; V.sel = null;
+    renderEditor();
+  }
+  function insertFrame(step, at) {
+    const id = C.newFrameId(), order = board.ids.slice();
+    order.splice(at, 0, id);
+    const first = C.frameIds(rec()).length ? {} : { [C.frameKey(board.ids[0])]: C.pack(board.data.steps[0]) }; // 中身が空だったプレー
+    V.fid = id; V.sel = null;
+    save({ ...first, order, [C.frameKey(id)]: C.pack(step) });
+  }
+  function frameAct(a) {
+    flush(); stop();
+    const i = idx(), s = board.data.steps[i], n = board.ids.length, name = `フレーム${n + 1}`;
+    if (a === 'add') return insertFrame(C.advanceStep(s, name), i + 1);
+    if (a === 'copy') return insertFrame(C.duplicateStep(s, name), i + 1);
+    if (a === 'mirror') return saveStep(C.mirrorStep(s));
+    if (a === 'left' || a === 'right') {
+      const j = i + (a === 'left' ? -1 : 1), order = board.ids.slice();
+      if (j < 0 || j >= n) return;
+      [order[i], order[j]] = [order[j], order[i]];
+      return save({ order });
+    }
+    if (a !== 'del' || n < 2) return;
+    const gone = V.fid;
+    V.fid = board.ids[i + 1] || board.ids[i - 1]; V.sel = null;
+    save({ order: board.ids.filter((x) => x !== gone), [C.frameKey(gone)]: null });
+    undoToast('フレームを消しました');
+  }
+  async function frameMenu(anchor) {
+    const i = idx(), n = board.ids.length;
+    const v = await popMenu(anchor, [
+      { label: '複製', value: 'copy' }, { label: '左右を反転', value: 'mirror' },
+      ...(i ? [{ label: '前へ移す', value: 'left' }] : []), ...(i < n - 1 ? [{ label: '後ろへ移す', value: 'right' }] : []),
+      ...(n > 1 ? [{ sep: true }, { label: '削除', value: 'del' }] : []),
+    ]);
+    if (v && board) frameAct(v);
+  }
+
+  // ------------------------------------------------------------------ 再生
+  function start() {
+    flush(); V.sel = V.draft = V.drag = null;
+    const d = board.data, last = d.steps[d.steps.length - 1];
+    // 最後のフレームに線があれば、その動きも見せる（次のフレームを足していなくても動く）
+    const data = last.arrows.length ? { ...d, steps: [...d.steps, C.advanceStep(last, '')] } : d;
+    if (data.steps.length < 2) return toast('線を引くか、フレームを足すと再生できます');
+    const i = idx();
+    V.play = { data, p: i >= data.steps.length - 1 ? 0 : i, hold: 0, last: performance.now(), raf: requestAnimationFrame(tick) };
+    renderCtx(); renderPlay();
+  }
+  function tick(now) {
+    const P = V.play; if (!P) return;
+    const end = P.data.steps.length - 1, dt = clamp((now - P.last) / 1000, 0, 0.1);
+    P.last = now;
+    if (P.hold > 0) {
+      P.hold -= dt;
+      if (P.hold <= 0 && P.p >= end) return stop();
+    } else {
+      const i = Math.floor(P.p), np = P.p + dt / C.transitionSeconds(P.data.steps[i]);
+      if (np >= i + 1) { P.p = i + 1; P.hold = P.p >= end ? HOLD * 2 : HOLD; } else P.p = np;
+    }
+    draw(); renderPlay();
+    P.raf = requestAnimationFrame(tick);
+  }
+  /** 止める。そのとき見えていたフレームを開く */
+  function stop() {
+    const P = V.play; if (!P) return;
+    cancelAnimationFrame(P.raf); V.play = null;
+    V.fid = board.ids[Math.min(board.ids.length - 1, Math.floor(P.p))];
+    if (V.id && S.tab === 'playboard' && rec()) renderEditor();
+  }
+  function renderPlay() {
+    const b = $('#boPlay'), on = !!V.play, t = on ? '■ 停止' : '▶ 再生';
+    if (b.textContent !== t) b.textContent = t;
+    const n = board.ids.length, i = on ? Math.min(n - 1, Math.floor(V.play.p)) : idx();
+    $('#boN').textContent = `${i + 1} / ${n}`;
+    $$('#boStrip .bo-f').forEach((x, k) => x.classList.toggle('on', k === i));
+  }
+
+  // ------------------------------------------------------------------ 描く
+  /** コートの外に並べる選手。攻撃・守備の5人ずつは、一度も使っていなくても出す */
+  function parked(step) {
+    const toks = board.data.tokens, seats = [];
+    for (const kind of ['O', 'X']) for (let n = 1; n <= 5; n++) seats.push(toks.find((t) => t.kind === kind && t.num === n) || { id: kind + n, kind, num: n });
+    for (const t of toks) if (!seats.includes(t)) seats.push(t);
+    const y = C.viewBounds(board.settings).y1 + 0.82, gap = Math.min(1.45, 14.4 / seats.length);
+    return seats.map((tok, i) => ({ tok, pos: { x: C.COURT_W / 2 + (i - (seats.length - 1) / 2) * gap, y } })).filter((s) => !step.positions[s.tok.id]);
+  }
+
+  function draw() {
+    if (!cv || !V.id || !board || S.tab !== 'playboard') return;
+    const box = $('#boCourt'), W = box.clientWidth, H = box.clientHeight;
+    if (W < 20 || H < 20) return;
+    const dpr = window.devicePixelRatio || 1, pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
+    const st = board.settings, b = C.viewBounds(st), g = cv.getContext('2d');
+    tf = D.fitTransform(W, H, { ...b, y1: b.y1 + STRIP });
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, ph);
+    g.setTransform(tf.scale * dpr, 0, 0, tf.scale * dpr, tf.ox * dpr, tf.oy * dpr);
+
+    const P = V.play, d = V.drag, sel = P ? null : V.sel;
+    const step = P ? P.data.steps[Math.floor(P.p)] : cur();
+    const scene = P ? C.sceneAt(P.data, P.p) : C.sceneFromStep({ ...board.data, steps: [step] }, 0);
+    if (V.typed && scene.texts.some((t) => t.id === V.typed.key)) scene.texts = scene.texts.map((t) => (t.id === V.typed.key ? { ...t, text: V.typed.value } : t));
+    D.renderScene(g, scene, st, {
+      hideArrows: !V.lines, showOrder: V.order, arrowAlpha: P && P.p % 1 ? 0.35 : 1,
+      highlightArrow: sel && sel.kind === 'arrow' ? sel.id : '', highlightToken: sel && sel.kind === 'token' ? sel.id : '',
+    });
+
+    // 点線の外（コートに居ない選手）
+    g.fillStyle = D.THEME.outside; g.fillRect(b.x0, b.y1 - 0.02, b.x1 - b.x0, STRIP + 0.02);
+    g.save();
+    g.strokeStyle = D.THEME.line; g.globalAlpha = 0.55; g.lineWidth = 0.04; g.setLineDash([0.2, 0.16]);
+    g.beginPath(); g.moveTo(b.x0 + 0.2, b.y1 + 0.08); g.lineTo(b.x1 - 0.2, b.y1 + 0.08); g.stroke();
+    g.restore();
+    const held = d && d.t === 'token' ? d.tok.id : '';
+    for (const s of parked(step)) if (s.tok.id !== held) D.drawToken(g, { ...s, alpha: 0.7 });
+    if (held && !step.positions[held]) D.drawToken(g, { tok: d.tok, pos: d.at });
+    if (P) return;
+    drawSelection(g, step);
+    if (d && d.t === 'line') {
+      g.save();
+      g.strokeStyle = D.COLORS.select; g.lineWidth = 0.08; g.lineCap = g.lineJoin = 'round'; g.setLineDash([0.18, 0.14]);
+      g.beginPath(); d.pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.stroke();
+      g.restore();
+    }
+    if (d && d.t === 'zone-new' && d.moved) D.drawZone(g, { ...zoneOf(d.from, d.at), shape: V.shape, color: 'amber' });
+  }
+
+  const zoneOf = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  /** 四隅。i 番目の向かいは 3 - i 番目 */
+  const cornersOf = (z) => [-1, 1].flatMap((sx) => [-1, 1].map((sy) => ({ x: z.x + (sx * z.w) / 2, y: z.y + (sy * z.h) / 2 })));
+  const geomOf = (step, id) => C.arrowGeoms(step.arrows, step.positions).find((g) => g.arrow.id === id);
+  const markOf = (step, s) => (s.kind === 'text' ? step.texts || [] : s.kind === 'zone' ? step.zones || [] : []).find((x) => x.id === s.id);
+
+  /** 選んだ線の、つまむ所。シュートはゴールへ決まっているので無し */
+  function handlesOf(g) {
+    const a = g.arrow;
+    if (a.type === 'shot') return [];
+    const out = [{ h: 'to', pos: a.to, color: D.COLORS.select }, { h: 'bend', pos: a.bend || C.pointAt(g.poly, g.poly.length / 2), color: '#d39b00' }];
+    if (a.ctrl2) out.push({ h: 'ctrl2', pos: a.ctrl2, color: '#d39b00' });
+    if (a.type === 'screen') out.push({ h: 'angle', pos: C.add(a.to, C.mul(C.perp(D.screenDir(g)), 0.72)), color: '#e67e22' });
+    return out;
+  }
+  function dot(g, p, color, r) {
+    g.save();
+    g.fillStyle = color; g.strokeStyle = '#fff'; g.lineWidth = 0.05;
+    g.beginPath(); g.arc(p.x, p.y, r, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.restore();
+  }
+  function drawSelection(g, step) {
+    const s = V.sel; if (!s || s.kind === 'token') return;
+    if (s.kind === 'arrow') {
+      const gm = V.lines && geomOf(step, s.id);
+      if (gm) for (const h of handlesOf(gm)) dot(g, h.pos, h.color, 0.17);
+      return;
+    }
+    const m = markOf(step, s); if (!m) return;
+    const { w, h } = s.kind === 'text' ? D.textBox(V.typed && V.typed.key === m.id ? { ...m, text: V.typed.value } : m) : m;
+    g.save();
+    g.strokeStyle = D.COLORS.select; g.lineWidth = 0.05; g.setLineDash([0.16, 0.1]);
+    g.strokeRect(m.x - w / 2, m.y - h / 2, w, h);
+    g.restore();
+    if (s.kind === 'zone') for (const c of cornersOf(m)) dot(g, c, D.COLORS.select, 0.15);
+  }
+
+  // ------------------------------------------------------------------ 触った所に何があるか
+  function world(e) {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left - tf.ox) / tf.scale, y: (e.clientY - r.top - tf.oy) / tf.scale };
+  }
+  function inCourt(p) {
+    const b = C.viewBounds(board.settings);
+    return { x: clamp(p.x, b.x0 + 0.2, b.x1 - 0.2), y: clamp(p.y, b.y0 + 0.2, b.y1 - 0.2) };
+  }
+  /** 指でも触れるよう、図が小さいときは当たりを広げる（m と px の大きい方） */
+  const reach = (m, px) => Math.max(m, px / tf.scale);
+  function hitToken(step, p) {
+    let best = null, bd = reach(C.TOKEN_HIT_R, 18);
+    const on = board.data.tokens.filter((t) => step.positions[t.id]).map((tok) => ({ tok, pos: step.positions[tok.id], off: false }));
+    for (const s of [...on, ...parked(step).map((x) => ({ ...x, off: true }))]) {
+      const d = C.dist(s.pos, p);
+      if (d <= bd) { bd = d; best = { ...s, d }; }
+    }
+    return best;
+  }
+  function hitArrow(step, p) {
+    if (!V.lines) return null;
+    let best = null, bd = reach(0.28, 12);
+    for (const g of C.arrowGeoms(step.arrows, step.positions)) { const d = C.distToPoly(g.poly, p); if (d <= bd) { bd = d; best = g.arrow; } }
+    return best;
+  }
+  const hitText = (step, p) => (step.texts || []).slice().reverse().find((t) => { const b = D.textBox(t); return Math.abs(p.x - t.x) <= b.w / 2 + 0.1 && Math.abs(p.y - t.y) <= b.h / 2 + 0.05; });
+  const hitZone = (step, p) => (step.zones || []).slice().reverse().find((z) => {
+    const x = (p.x - z.x) / (z.w / 2 || 1), y = (p.y - z.y) / (z.h / 2 || 1);
+    return z.shape === 'ellipse' ? x * x + y * y <= 1 : Math.abs(x) <= 1 && Math.abs(y) <= 1;
+  });
+
+  /** 押した所のもの。選手の真ん中 → 線 → 選手のふち → コーン → 文字 → エリア の順 */
+  function hit(step, p) {
+    const t = hitToken(step, p);
+    if (t && t.d <= C.TOKEN_R) return { kind: 'token', ...t };
+    const a = hitArrow(step, p); if (a) return { kind: 'arrow', id: a.id };
+    if (t) return { kind: 'token', ...t };
+    const c = (step.cones || []).findIndex((x) => C.dist(x, p) < reach(0.35, 16)); if (c >= 0) return { kind: 'cone', i: c };
+    const x = hitText(step, p); if (x) return { kind: 'text', id: x.id, m: x };
+    const z = hitZone(step, p); if (z) return { kind: 'zone', id: z.id, m: z };
+    return null;
+  }
+
+  // ------------------------------------------------------------------ 触る
+  function onDown(e) {
+    if (e.button || V.drag || !tf) return;
+    e.preventDefault();
+    const act = document.activeElement;
+    if (act && act !== document.body) act.blur(); // 書きかけの文字を先に保存する
+    if (V.play) return stop();
+    flush();
+    const p = world(e), step = board.data.steps[idx()];
+    const begin = (d) => { V.drag = { x0: e.clientX, y0: e.clientY, p0: p, base: step, moved: false, ...d }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} };
+    if (V.tool === 'draw') return downDraw(step, p, begin);
+    if (V.tool === 'zone') return begin({ t: 'zone-new', from: inCourt(p), at: inCourt(p) });
+    if (V.tool !== 'select') return begin({ t: V.tool });
+
+    const near = (list) => list.map((h) => ({ ...h, d: C.dist(h.pos, p) })).filter((h) => h.d < reach(0.32, 18)).sort((a, b) => a.d - b.d)[0];
+    if (V.sel && V.sel.kind === 'arrow' && V.lines) {
+      const g = geomOf(step, V.sel.id), h = g && near(handlesOf(g));
+      if (h) return begin({ t: 'handle', h: h.h, id: V.sel.id });
+    }
+    if (V.sel && V.sel.kind === 'zone') {
+      const z = markOf(step, V.sel), cs = z ? cornersOf(z) : [], c = near(cs.map((pos, i) => ({ pos, i })));
+      if (c) return begin({ t: 'zone-size', id: z.id, anchor: cs[3 - c.i] });
+    }
+    const h = hit(step, p);
+    if (!h || h.kind === 'cone') select(null);
+    else if (h.kind === 'token') select(h.off ? null : { kind: 'token', id: h.tok.id });
+    else select({ kind: h.kind, id: h.id });
+    if (!h || h.kind === 'arrow') return begin({ t: 'none' });
+    if (h.kind === 'cone') return begin({ t: 'cone', i: h.i });
+    if (h.kind === 'token') return begin({ t: 'token', tok: h.tok, was: h.off ? null : h.pos, at: h.pos, grab: C.sub(h.pos, p) });
+    begin({ t: 'mark', kind: h.kind, id: h.id, grab: C.sub(h.m, p) });
+  }
+
+  /** 線は、選手か、その選手の動いた先から描き始める（近い方） */
+  function downDraw(step, p, begin) {
+    const t = hitToken(step, p);
+    if (t && t.off) return toast('先に「選択・移動」で、選手をコートに置いてください');
+    let from = t && { id: t.tok.id, d: t.d, after: false };
+    if (V.lines) for (const id of Object.keys(step.positions)) {
+      const m = C.moveEnd(step, id), d = m ? C.dist(m, p) : Infinity;
+      if (d < reach(0.45, 18) && (!from || d < from.d)) from = { id, d, after: true };
+    }
+    if (!from) return;
+    const moves = C.movesPlayer({ type: V.act });
+    const at = (moves || from.after ? C.moveEnd(step, from.id) : null) || step.positions[from.id];
+    begin({ t: 'line', id: from.id, after: from.after && !moves, pts: [at] });
+  }
+
+  function onMove(e) {
+    const d = V.drag;
+    if (!d) return cursor(e);
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return; // 押しただけで動かないように
+    d.moved = true;
+    const p = world(e), q = inCourt(p);
+    if (d.t === 'line') { if (C.dist(d.pts[d.pts.length - 1], q) > 0.06) d.pts.push(q); return draw(); }
+    if (d.t === 'zone-new') { d.at = q; return draw(); }
+    if (!['token', 'cone', 'mark', 'zone-size', 'handle'].includes(d.t)) return;
+    const s = C.clone(d.base); // 毎回はじめの形から作り直す（コートの外へ出してから戻しても、線は元のまま）
+    if (d.t === 'token') {
+      d.at = C.add(p, d.grab);
+      if (p.y > C.viewBounds(board.settings).y1 + 0.1) C.takeOff(s, d.tok.id);
+      else {
+        const to = inCourt(d.at);
+        if (d.was) C.follow(s, d.tok.id, d.was, to);
+        s.positions[d.tok.id] = to;
+      }
+    } else if (d.t === 'cone') s.cones[d.i] = q;
+    else if (d.t === 'mark') Object.assign(markOf(s, d), inCourt(C.add(p, d.grab)));
+    else if (d.t === 'zone-size') {
+      const z = zoneOf(d.anchor, q);
+      Object.assign(markOf(s, { kind: 'zone', id: d.id }), { ...z, w: Math.max(MIN_ZONE, z.w), h: Math.max(MIN_ZONE, z.h) });
+    } else {
+      const a = s.arrows.find((x) => x.id === d.id);
+      if (d.h === 'angle') a.angle = C.vecToAngle({ x: q.y - a.to.y, y: a.to.x - q.x });
+      else if (d.h === 'to') { if (C.movesPlayer(a)) C.follow(s, a.tokenId, a.to, q); a.to = q; } else a[d.h] = q;
+    }
+    V.draft = s; draw();
+  }
+
+  function onUp(e) {
+    const d = V.drag, s = V.draft; if (!d) return;
+    V.drag = V.draft = null;
+    const p = inCourt(world(e));
+    if (d.t === 'erase') return erase(d.p0);
+    if (d.t === 'ball') {
+      const t = hitToken(d.base, d.p0);
+      if (t && !t.off) edit((x) => { x.ball = x.ball === t.tok.id ? null : t.tok.id; });
+      return;
+    }
+    if (d.t === 'text') {
+      addMark('text', 'texts', { ...p, text: '文字', size: 'm' });
+      const i = $('#boText'); if (i) { i.focus(); i.select(); }
+      return;
+    }
+    if (d.t === 'zone-new') {
+      const z = zoneOf(d.from, p);
+      const ok = z.w >= MIN_ZONE && z.h >= MIN_ZONE; // 押しただけなら、決まった大きさで置く
+      return addMark('zone', 'zones', { shape: V.shape, ...(ok ? z : { ...p, w: 3, h: 3 }), color: 'amber' });
+    }
+    if (d.t === 'line') {
+      const fit = V.act === 'shot' ? {} : d.moved ? C.fitFreehand(d.pts) : null;
+      if (!fit) return draw();
+      return edit((x) => (C.addLine(x, d.id, V.act, fit, { color: V.color, afterMove: d.after }) ? undefined : false));
+    }
+    if (!s) return draw();
+    if (d.t === 'handle' && d.h === 'to') C.snapReceiver(s, s.arrows.find((x) => x.id === d.id));
+    if (d.t !== 'token') { saveStep(s); return draw(); }
+    const on = !!s.positions[d.tok.id];
+    saveStep(s, on && !board.data.tokens.some((t) => t.id === d.tok.id) ? { tokens: [...board.data.tokens, d.tok] } : {});
+    select(on ? { kind: 'token', id: d.tok.id } : null);
+    draw();
+  }
+
+  /** 文字・エリアを置いて、そのまま選ぶ */
+  function addMark(kind, field, m) {
+    const id = C.uid(kind[0]);
+    edit((x) => { (x[field] = x[field] || []).push({ id, ...m }); });
+    setTool('select'); select({ kind, id });
+  }
+  function erase(p) {
+    const h = hit(board.data.steps[idx()], p);
+    if (!h || h.off) return;
+    if (h.kind === 'cone') return edit((s) => { s.cones.splice(h.i, 1); });
+    drop(h.kind === 'token' ? { kind: 'token', id: h.tok.id } : h);
+  }
+  /** 消す（選手はコートの外へ） */
+  function drop(x) {
+    V.sel = null;
+    edit((s) => {
+      if (x.kind === 'token') C.takeOff(s, x.id);
+      else if (x.kind === 'arrow') s.arrows = s.arrows.filter((a) => a.id !== x.id);
+      else if (x.kind === 'text') s.texts = s.texts.filter((t) => t.id !== x.id);
+      else s.zones = s.zones.filter((z) => z.id !== x.id);
+    });
+  }
+
+  function cursor(e) {
+    if (e.pointerType === 'touch' || !tf || V.play) return;
+    const p = world(e), s = cur();
+    let c = 'default';
+    if (V.tool === 'draw') c = hitToken(s, p) ? 'crosshair' : 'default';
+    else if (V.tool === 'zone') c = 'crosshair';
+    else if (V.tool === 'text') c = 'text';
+    else { const h = hit(s, p); if (h) c = V.tool === 'select' && h.kind !== 'arrow' ? 'move' : 'pointer'; }
+    if (cv.style.cursor !== c) cv.style.cursor = c;
+  }
+
+  // ------------------------------------------------------------------ ツールと、選んだものの操作
+  function select(s) { if (!eq(s, V.sel)) { V.sel = s; renderCtx(); draw(); } }
+  function setTool(t) { stop(); V.tool = t; if (t !== 'select') V.sel = null; renderCtx(); draw(); }
+
+  function renderSide() {
+    const on = (k, v) => $$(`#boSide [data-bo^="${k}:"]`).forEach((b) => { const x = b.dataset.bo === `${k}:${v}`; b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
+    const a = V.sel && V.sel.kind === 'arrow' ? cur().arrows.find((x) => x.id === V.sel.id) : null;
+    on('region', board.settings.region === 'full' ? 'full' : 'forecourt');
+    on('tool', V.tool); on('act', V.tool === 'draw' ? V.act : '-'); on('color', a ? a.color || '' : V.color);
+    $('#boLines').checked = V.lines; $('#boOrder').checked = V.order;
+  }
+
+  const seg = (key, items, now) => `<div class="seg sm">${items.map(([v, l]) => `<button data-bo="${key}:${v}" class="${String(v) === String(now) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const SHAPES = [['ellipse', '丸'], ['rect', '四角']];
+  function ctxHtml() {
+    const s = V.sel, step = cur();
+    const del = (l = '削除') => `<button class="btn sm sec" data-bo="drop">${l}</button>`;
+    if (V.play) return '';
+    if (!s) return `${V.tool === 'zone' ? seg('shape', SHAPES, V.shape) : ''}<span class="muted small">${TOOLS.find(([k]) => k === V.tool)[2]}</span>`;
+    if (s.kind === 'token') {
+      const t = board.data.tokens.find((x) => x.id === s.id);
+      return `<b>${esc(t ? C.tokenLabel(t) : '')}</b><button class="btn sm sec" data-bo="give">${step.ball === s.id ? 'ボールを外す' : 'ボールを持たせる'}</button>${del('コートの外へ')}`;
+    }
+    if (s.kind === 'arrow') {
+      const a = step.arrows.find((x) => x.id === s.id); if (!a) return '';
+      return `<select class="sel" id="boType" aria-label="線の種類">${ACTIONS.map(([k, l]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <span class="small muted">順番</span>${seg('ord', [[0, 'なし'], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], a.order || 0)}${del()}`;
+    }
+    const m = markOf(step, s); if (!m) return '';
+    if (s.kind === 'text') return `<input class="inp" id="boText" type="text" value="${esc(m.text)}" aria-label="文字" autocomplete="off">${seg('size', [['s', '小'], ['m', '中'], ['l', '大']], m.size || 'm')}${del()}`;
+    return `${seg('zshape', SHAPES, m.shape)}<div class="bo-cols">${ZONE.map(([k, l]) => `<button class="bo-c${m.color === k ? ' on' : ''}" data-bo="zcol:${k}" title="${l}" aria-label="${l}"><i style="background:${D.ZONE_COLORS[k]}"></i></button>`).join('')}</div>${del()}`;
+  }
+  /** コートの上の帯。何も選んでいなければ使い方、選んでいればその操作 */
+  let ctxWas = null;
+  function renderCtx() {
+    const i = $('#boText'), writing = i && i === document.activeElement && V.sel && i.dataset.id === V.sel.id;
+    const html = ctxHtml();
+    if (!writing && html !== ctxWas) { // 書いている欄は作り直さない
+      $('#boCtx').innerHTML = ctxWas = html;
+      const n = $('#boText'); if (n) n.dataset.id = V.sel.id;
+    }
+    renderSide();
+  }
+  function editArrow(fn) { const id = V.sel.id; edit((s) => { const a = s.arrows.find((x) => x.id === id); return a ? fn(a, s) : false; }); }
+  function editMark(fn) { const s = V.sel; edit((st) => { const m = markOf(st, s); return m ? fn(m) : false; }); }
+  /** 種類を変える。新しい種類に合わない印（渡す相手・壁の向き・移動の後から）は付け直す */
+  function changeType(step, a, type) {
+    a.type = type;
+    delete a.angle;
+    if (C.movesPlayer(a)) delete a.afterMove;
+    if (type === 'shot') { a.to = C.shotTarget(geomOf(step, a.id).from); delete a.bend; delete a.ctrl2; }
+    if (type === 'screen') a.angle = C.vecToAngle(D.screenDir(geomOf(step, a.id)));
+    C.snapReceiver(step, a);
+  }
+
+  // ------------------------------------------------------------------ フレームの帯
+  let shown = [];
+  function renderFoot(all = false) {
+    const box = $('#boStrip'), ids = board.ids;
+    if (box.children.length !== ids.length || $$('.bo-f', box).some((x, i) => x.dataset.f !== ids[i])) {
+      box.innerHTML = ids.map((id, i) => `<button class="bo-f" data-bo="frame" data-f="${esc(id)}" aria-label="フレーム${i + 1}"><canvas></canvas><i>${i + 1}</i></button>`).join('');
+      shown = [];
+    }
+    const court = JSON.stringify(board.settings);
+    $$('.bo-f', box).forEach((x, i) => {
+      const s = board.data.steps[i];
+      if (!all && shown[i] && shown[i].s === s && shown[i].court === court) return;
+      shown[i] = { s, court };
+      D.renderToCanvas(C.sceneFromStep(board.data, i), board.settings, board.settings.region === 'full' ? 100 : 160, { hideArrows: !V.lines }, $('canvas', x));
+    });
+    renderPlay();
+    const on = $('.bo-f.on', box);
+    if (on && (on.offsetLeft < box.scrollLeft || on.offsetLeft + on.offsetWidth > box.scrollLeft + box.clientWidth)) box.scrollLeft = on.offsetLeft - 20;
+  }
+
+  const setVal = (i, v) => { if (document.activeElement !== i && i.value !== v) i.value = v; }; // 書いている欄は、ほかの人の変更で書き換えない
+  function renderEditor() {
+    const r = rec(); if (!r) return;
+    board = C.toBoard(r);
+    if (!board.ids.includes(V.fid)) { V.fid = board.ids[0]; V.sel = V.draft = V.drag = null; }
+    const step = cur(), s = V.sel;
+    if (s && !(s.kind === 'token' ? step.positions[s.id] : s.kind === 'arrow' ? step.arrows.some((a) => a.id === s.id) : markOf(step, s))) V.sel = null;
+    setVal($('#boTitle'), r.title || '');
+    setVal($('#boMemo'), step.notes || '');
+    renderCtx(); renderFoot(); draw();
+  }
+
+  function render() {
+    if (!el || S.tab !== 'playboard') return;
+    if (V.id && !rec()) { // ほかの人が消した
+      if (V.play) cancelAnimationFrame(V.play.raf);
+      V.id = ''; V.play = V.typed = V.draft = V.drag = V.sel = null;
+    }
+    $('#boIndex').classList.toggle('hidden', !!V.id);
+    $('#boEd').classList.toggle('hidden', !V.id);
+    if (V.id) renderEditor(); else renderList();
+  }
+
+  // ------------------------------------------------------------------ 操作
+  const LIST_ACT = {
+    new: create,
+    import: () => $('#boFile').click(),
+    item: (v, b) => itemMenu(b, b.closest('[data-id]').dataset.id),
+    sort(v) { V.desc = V.sort === v ? !V.desc : v === 'at'; V.sort = v; store('sort', `${v}:${V.desc ? 'desc' : 'asc'}`); renderList(); },
+  };
+  const back = (undo) => { flush(); stop(); HISTORY.commit(); runHistory(undo); };
+  const EDIT_ACT = {
+    list: close,
+    undo: () => back(true),
+    redo: () => back(false),
+    menu: (v, b) => itemMenu(b, V.id),
+    side() { store('sideOff', stored('sideOff') === '1' ? '' : '1'); applySide(); draw(); },
+    region(v) { flush(); stop(); store('region', v); if (board.settings.region !== v) save({ court: { ...rec().court, region: v } }); },
+    tool: setTool,
+    act(v) { V.act = v; setTool('draw'); },
+    color(v) {
+      V.color = v;
+      if (V.sel && V.sel.kind === 'arrow') editArrow((x) => { if (v) x.color = v; else delete x.color; });
+      renderSide();
+    },
+    shape(v) { V.shape = v; renderCtx(); },
+    give() { const id = V.sel.id; edit((s) => { s.ball = s.ball === id ? null : id; }); },
+    drop: () => drop(V.sel),
+    ord: (v) => editArrow((x) => { if (+v) x.order = +v; else delete x.order; }),
+    size: (v) => editMark((m) => { m.size = v; }),
+    zshape: (v) => editMark((m) => { m.shape = v; }),
+    zcol: (v) => editMark((m) => { m.color = v; }),
+    add: () => frameAct('add'),
+    prev: () => goFrame(idx() - 1),
+    next: () => goFrame(idx() + 1),
+    play: () => (V.play ? stop() : start()),
+    frame: (v, b) => goFrame(board.ids.indexOf(b.dataset.f)),
+    fmenu(v, b) { flush(); stop(); frameMenu(b); },
+  };
+  function onClick(e) {
+    const b = e.target.closest('[data-bo]');
+    if (!b) { const r = e.target.closest('.bo-tr[data-id]'); if (r) open(r.dataset.id); return; }
+    const [a, v] = b.dataset.bo.split(':');
+    const fn = LIST_ACT[a] || (V.id && EDIT_ACT[a]);
+    if (fn) fn(v, b);
+  }
+  function onContext(e) {
+    const f = e.target.closest('.bo-f'), r = e.target.closest('.bo-tr[data-id]');
+    if (f) { e.preventDefault(); goFrame(board.ids.indexOf(f.dataset.f)); frameMenu(f); }
+    if (r) { e.preventDefault(); itemMenu($('.ib', r), r.dataset.id); }
+  }
+
+  S.views.playboard = {
+    show() { if (!el) build(); render(); },
+    hide() { flush(); V.draft = V.drag = null; stop(); },
+    /** 入力欄の外でのキー（src/app.js から） */
+    onKey(e) {
+      if (!V.id || !board || $('.pop')) return;
+      const c = comboOf(e);
+      if (c === ' ') { e.preventDefault(); if (!e.repeat) EDIT_ACT.play(); }
+      else if (c === 'ArrowLeft' || c === 'ArrowRight') { e.preventDefault(); goFrame(idx() + (c === 'ArrowLeft' ? -1 : 1)); }
+      else if ((c === 'Backspace' || c === 'Delete') && V.sel) { e.preventDefault(); drop(V.sel); }
+      else if (c === 'Escape') { e.preventDefault(); if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); }
+    },
+  };
+  onChange((w) => { if (!w || w === 'plays' || w === 'members') render(); });
+  // アプリを閉じる・ページを離れるとき: 書きかけの文字を保存する
+  for (const t of ['pagehide', 'beforeunload']) window.addEventListener(t, flush, true);
+  const keep = window.KFR_KEEP; // Mac 版を閉じるとき（main.js）。プレーブックの分（src/playbook.js）の前に、こちらの書きかけを渡す
+  window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
+})();
+
+/* kfr-build:2.23.0-web-20261228-234444 */

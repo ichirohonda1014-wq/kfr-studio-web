@@ -4,7 +4,7 @@
 function setTab(tab) {
   if (!S.views[tab]) return;
   if (['analyze', 'live'].includes(tab) && window.KFR_PHONE) tab = 'library'; // スマホでは分析・ライブコーディングを使わない（webapp/phone.js）
-  if (tab === 'playbook' && (window.KFR_PHONE || S.role === 'player')) tab = 'library'; // プレーブックを書くのは、コーチ・管理者の Mac と iPad だけ
+  if (['playbook', 'playboard'].includes(tab) && (window.KFR_PHONE || S.role === 'player')) tab = 'library'; // プレーブック・プレーボードを書くのは、コーチ・管理者の Mac と iPad だけ
   const prev = S.tab;
   if (tab === 'settings' && prev && prev !== 'settings') S.prevTab = prev;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
@@ -26,16 +26,16 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  * 権限ごとの「モード」の並び（利用者の指定）
  * - 選手: 試合映像・プレイリストを主に。クリップは「ついで」に見たい人向けに、右の端に小さく。分析のボタンは出さない
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
- * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js。スマホでは出さない）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
+ * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js）・「プレーボード」（src/playboard.js）。どちらもスマホでは出さない＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
 // ライブコーディング（live）: 選手は上のモードから、コーチ・管理者は分析の画面から。スマホでは出さない
-const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'share'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live', 'playbook'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live', 'playbook', 'playboard'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips) btns.clips.title = player ? '作ったクリップを1本ずつ見たいときに' : '';
   setTab(player && S.tab === 'share' ? 'library' : S.tab || 'library'); // 「選手に送る」はコーチ・管理者だけ
@@ -96,9 +96,12 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
       ['Return', '次の行'], [L('Shift+Enter'), '見出しのすぐ下に本文の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
       ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], undo, ['Esc', '書くのを終える・映像を閉じる'],
     ]], video('映像（開いているとき）')],
+    playboard: () => [['プレーボード（プレーを開いているとき）', [
+      ['Space', '再生・停止'], ['← / →', '前 / 次のフレーム'], ['Delete', '選んだ線・文字・エリアを消す（選手はコートの外へ）'], undo, ['Esc', '選ぶのをやめる'],
+    ]]],
   }[tab];
   return [...(own ? own() : []), ['どの画面でも', [
-    [`${L('Meta+1')} 〜 ${player ? 6 : 7}${web ? `（または ${L('Alt+1')} 〜）` : ''}`, `試合映像・分析・クリップ・プレイリスト・設定・ライブコーディング${player ? '' : '・プレーブック'}`],
+    [`${L('Meta+1')} 〜 ${player ? 6 : 8}${web ? `（または ${L('Alt+1')} 〜）` : ''}`, `試合映像・分析・クリップ・プレイリスト・設定・ライブコーディング${player ? '' : '・プレーブック・プレーボード'}`],
     [L('Meta+o'), '試合映像を追加'], ['?（⇧/）', 'この早見表'], ['↑ / ↓ ・ Return ・ Esc', 'メニューを開いているとき: 選ぶ・決定・閉じる'],
   ]]];
 }
@@ -252,4 +255,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */

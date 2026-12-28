@@ -340,5 +340,14 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: 16p
   html.web:not(.phone) .prow > .c-clips { grid-area: 2 / 1 / auto / -1; min-height: 44px; }
   html.web:not(.phone) .prow.head > .c-clips { grid-area: 1 / 2; min-height: 0; }
 }
+/* プレーボード: 指で押しやすい大きさ */
+@media (pointer: coarse) {
+  html.web .bo-t { min-height: 58px; }
+  html.web .bo-c { width: 42px; height: 40px; }
+  html.web .bo-ck { padding: 9px 0; }
+  html.web .bo-tab { width: 24px; }
+  html.web .bo-ctx { min-height: 42px; }
+  html.web .bo-ctx .seg button { min-width: 38px; min-height: 34px; }
+}
 
-/* kfr-build:2.22.0-web-20261228-230240 */
+/* kfr-build:2.23.0-web-20261228-234444 */
