@@ -556,10 +556,72 @@
   /** 見出しのすぐ下の本文の終わり（次の見出しの前）。ほかの画面から映像を入れる所 */
   function bodyEnd(list, i) { let j = i + 1; while (j < list.length && !isHead(list[j])) j++; return j; }
 
-  const KFRPlaybook = { parseReelUrl, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
+  /**
+   * 画面の上端付近にある行 topId が属する見出しの ID（目次で「いま見ている章」を光らせる）。
+   * 見出しそのものならその ID、最初の見出しより前・見つからないときは ''
+   */
+  function activeHeadingId(list, topId) {
+    if (!topId || !Array.isArray(list)) return '';
+    const idx = list.findIndex((b) => b.id === topId);
+    if (idx < 0) return '';
+    for (let i = idx; i >= 0; i--) if (isHead(list[i])) return list[i].id;
+    return '';
+  }
+
+  /**
+   * 選んだ行 ids の「コーチだけ」状態と、継承元の上位見出しを求める。
+   * → { state: 'none' | 'direct' | 'inherited' | 'mixed', parent: { id, text } | null, directCount, hiddenCount }
+   */
+  function coachStateOf(list, ids) {
+    const arr = Array.isArray(list) ? list : [];
+    const targetIds = Array.isArray(ids) ? ids : [];
+    if (!targetIds.length) return { state: 'none', parent: null, directCount: 0, hiddenCount: 0 };
+    const hid = hiddenIds(arr);
+    const byId = new Map(arr.map((b, i) => [b.id, { b, i }]));
+    let directCount = 0, hiddenCount = 0, inheritedCount = 0, parent = null;
+    for (const id of targetIds) {
+      const hit = byId.get(id);
+      if (!hit) continue;
+      if (hid.has(id)) {
+        hiddenCount++;
+        if (hit.b.coachOnly) directCount++;
+        else {
+          inheritedCount++;
+          if (!parent) {
+            for (const pid of parentsOf(arr, id)) {
+              const p = byId.get(pid);
+              if (p && isHead(p.b) && p.b.coachOnly) { parent = { id: p.b.id, text: p.b.text || '（名前のない見出し）' }; break; }
+            }
+          }
+        }
+      }
+    }
+    if (!hiddenCount) return { state: 'none', parent: null, directCount: 0, hiddenCount: 0 };
+    if (hiddenCount < targetIds.length) return { state: 'mixed', parent, directCount, hiddenCount };
+    if (inheritedCount > 0 && directCount === 0) return { state: 'inherited', parent, directCount, hiddenCount };
+    if (directCount === hiddenCount) return { state: 'direct', parent: null, directCount, hiddenCount };
+    return { state: 'mixed', parent, directCount, hiddenCount };
+  }
+
+  const defaultBookRead = (b) => (isText(b) ? b.text || '' : isMedia(b) ? mediaOf(b).title || '' : '');
+  /**
+   * 一覧画面で、冊の名前と中身（見出し・本文・映像の題名）から検索文字 q に合うか判定する。
+   * → { matched, inName, inBody, hitCount }
+   */
+  function matchBook(book, blocks, q, read = defaultBookRead) {
+    const query = String(q || '').trim();
+    if (!query) return { matched: true, inName: false, inBody: false, hitCount: 0 };
+    const inName = findIn((book && book.name) || '', query).length > 0;
+    let hitCount = 0;
+    for (const b of blocks || []) hitCount += findIn(read(b), query).length;
+    const inBody = hitCount > 0;
+    return { matched: inName || inBody, inName, inBody, hitCount };
+  }
+
+  const KFRPlaybook = { parseReelUrl, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

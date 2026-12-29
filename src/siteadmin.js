@@ -11,7 +11,7 @@
  */
 function createSiteAdmin(h) {
   const SH = window.KFRShare; const ST = window.KFRSite;
-  const W = { run: null, tab: 'items', todo: false, col: '', q: '', hidden: null };
+  const W = { run: null, tab: 'items', todo: false, sort: 'roster', col: '', q: '', hidden: null };
   window.addEventListener('beforeunload', (e) => { if (W.starting || W.run) { e.preventDefault(); e.returnValue = ''; } });
   const KIND = { book: 'プレーブック', playlist: 'プレイリスト', game: '試合映像' };
   const nameIn = (kind, x) => (kind === 'game' ? x.title : x.name) || '（名前なし）';
@@ -228,9 +228,27 @@ function createSiteAdmin(h) {
     const sub = pubBadgeState(!site().fileId ? 'siteWait' : changedSince() ? 'sitePending' : 'site');
     return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>常設リンクで全員に見せる</small><small>${n}件 ・ ${sub}</small></button>`;
   }
+  function readyHtml() {
+    if (blockedText() || W.run) return '';
+    const ck = ST.publishChecklist(S.db, { clipTitle, track: h.trackCfg() });
+    const need = !site().fileId || changedSince() || ck.issues.length > 0;
+    if (!need || (!ck.selected.total && !changedSince())) return '';
+    const parts = [
+      ck.counts.book ? `プレーブック ${ck.counts.book}冊` : '',
+      ck.counts.playlist ? `プレイリスト ${ck.counts.playlist}件` : '',
+      ck.counts.game ? `試合映像 ${ck.counts.game}本` : '',
+    ].filter(Boolean);
+    const summary = parts.length ? parts.join(' ・ ') : '選手に出るもの 0件';
+    return `<div class="site-ready${ck.issues.length ? ' warn' : ''}">
+      <div class="site-ready-h"><b>反映前の確認</b><span class="small muted">選手に出る中身：${esc(summary)}</span></div>
+      ${ck.issues.length
+        ? `<ul class="site-ready-list">${ck.issues.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>`
+        : `<div class="small site-ready-ok">✓ 準備ができています。「${upLabel()}」を押すと、今の内容が選手の画面に反映されます。</div>`}
+    </div>`;
+  }
   function html() {
     const st = state();
-    const body = () => (W.tab === 'views' ? viewsHtml() : W.tab === 'names' ? h.ui.names('site', site().roster) : ST.KINDS.map(listHtml).join(''));
+    const body = () => (W.tab === 'views' ? viewsHtml() : W.tab === 'names' ? h.ui.names('site', site().roster) : readyHtml() + ST.KINDS.map(listHtml).join(''));
     return `${h.ui.head({ act: 'site', name: nameOf(), status: st.t, warn: st.k, main: 'update', label: W.starting ? '更新中…' : W.run ? '準備中…' : upLabel(), strong: st.changed || !site().fileId, disabled: W.starting || W.run })}
       <p class="muted small" style="margin:0 0 10px">いつも同じリンクを選手全員に渡しておく使い方です。見せるものを決めて「選手に反映する」を押すと、選手の画面が変わります。</p>
       ${h.ui.keyNote()}
@@ -280,20 +298,37 @@ function createSiteAdmin(h) {
     if (ci < 0) W.col = '';
     const shownCols = ci >= 0 ? [{ c: t.cols[ci], i: ci }] : t.cols.map((c, i) => ({ c, i }));
     const findName = KFRGameSearch.finder(W.q || '');
-    const rows = t.names.filter((n) => (!W.todo || !doneInView(n, ci)) && (!findName || findName([n.name])));
+    const sorted = ST.sortTableNames(t.names, ci, W.sort);
+    const rows = sorted.filter((n) => (!W.todo || !doneInView(n, ci)) && (!findName || findName([n.name])));
+    const sum = ST.tableSummary(t, ci);
+    const leftCount = sum.mid + sum.unopened;
+    const loading = !!(h.viewsLoading && h.viewsLoading());
     const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
-    const anyLeft = v.recs && t.names.some((n) => !doneInView(n, ci));
+    const anyLeft = v.recs && leftCount > 0;
+    const okPct = sum.total ? Math.round((sum.done / sum.total) * 100) : 0;
+    const midPct = sum.total ? Math.min(100 - okPct, Math.round((sum.mid / sum.total) * 100)) : 0;
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
       ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ選手に出していない変更があります（「選手に反映する」を押すまで、選手の画面には出ません）。</p>' : ''}
+      ${v.recs ? `<div class="site-vsum">
+        <div class="site-vsum-row">
+          <span><b>${sum.done}</b> / ${sum.total}人 が確認済み（${sum.pct}%）</span>
+          <span class="site-vsum-stat"><b class="mid">途中 ${sum.mid}人</b> ・ <b class="no">未開封 ${sum.unopened}人</b></span>
+        </div>
+        <div class="site-vprog" aria-hidden="true"><i class="ok" style="width:${okPct}%"></i><i class="mid" style="width:${midPct}%"></i></div>
+      </div>` : ''}
       <div class="sp-bar site-vbar">
         <input type="search" class="inp sm" data-site-q value="${esc(W.q || '')}" placeholder="選手の名前で検索" aria-label="選手の名前で検索" autocomplete="off">
         <select class="sel sm" data-site-col aria-label="対象で絞り込む">
           <option value="">すべて（${t.cols.length}件）</option>
           ${t.cols.map((c) => `<option value="${esc(c.id)}"${c.id === W.col ? ' selected' : ''}>${esc(c.title || '（名前なし）')}</option>`).join('')}
         </select>
+        <select class="sel sm" data-site-sort aria-label="並べ替え">
+          <option value="roster"${W.sort !== 'unseen' ? ' selected' : ''}>名簿の順</option>
+          <option value="unseen"${W.sort === 'unseen' ? ' selected' : ''}>未確認を先に</option>
+        </select>
         <label class="ck sm"><input type="checkbox" data-site-todo${W.todo ? ' checked' : ''}> まだの人だけ</label>
-        ${anyLeft ? '<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー</button>' : ''}
-        <button class="btn sec sm" data-site="reload">読み直す</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button>
+        ${anyLeft ? `<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー（${leftCount}人）</button>` : ''}
+        <button class="btn sec sm" data-site="reload"${loading ? ' disabled' : ''}>${loading ? '読み込み中…' : '読み直す'}</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button>
         ${v.at ? `<span class="muted small">取得 ${esc(fmtClock(v.at))}</span>` : ''}
       </div>
       ${!v.recs ? '' : rows.length ? `<div class="site-tblw site-tblw-main"><table class="site-tbl"><thead><tr><th>名前</th>${shownCols.map(({ c, i }) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${i}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[i].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
@@ -336,10 +371,30 @@ function createSiteAdmin(h) {
 
   // ------------------------------------------------------------ 名前の一覧・サイトの名前・URL
   async function editRoster() {
+    const sources = (h.rosterSources ? h.rosterSources(ST.PAGE) : []);
+    const cur = SH.cleanRoster(site().roster);
     const r = await modal('選手サイトの名前の一覧', `
       <p class="muted small" style="margin-top:0">選手の名前を、1行に1人ずつ入れてください。選手は初めて開いたときに、この一覧から自分の名前を選びます（その端末が覚えます）。<br>この一覧は、選手サイトのリンクを知っている人には見えます。</p>
-      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(SH.cleanRoster(site().roster).join('\n'))}</textarea>`,
-    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
+      ${sources.length ? `<div class="sp-rtools"><span class="small muted">ほかの名簿から取り込む：</span>${sources.map((s, i) => `<button type="button" class="btn sec sm" data-rsrc="${i}">${esc(s.label)}（${s.names.length}人）</button>`).join('')}</div>` : ''}
+      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(cur.join('\n'))}</textarea>
+      <div class="sp-rstat small muted" id="spRstat"></div>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 500, onOpen: (ov) => {
+      const ta = ov.querySelector('textarea[name="roster"]');
+      const st = ov.querySelector('#spRstat');
+      const sync = () => {
+        const info = SH.rosterStats(ta.value);
+        st.textContent = `現在 ${info.count}人` + (info.dups ? `（重複 ${info.dups}件は保存時に自動で1つにまとまります）` : '');
+      };
+      ta.addEventListener('input', sync);
+      ov.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-rsrc]'); if (!b) return;
+        const src = sources[+b.dataset.rsrc]; if (!src) return;
+        const merged = SH.cleanRoster([...SH.cleanRoster(ta.value), ...src.names]);
+        ta.value = merged.join('\n');
+        sync();
+      });
+      sync();
+    } });
     if (r.act !== 'ok') return;
     put('playerSite', { id: 'main', roster: SH.cleanRoster(r.vals.roster) });
     toast(`名前の一覧を保存しました。「${upLabel()}」を押すと選手の画面に反映されます`, 'ok', 7000);
@@ -392,6 +447,7 @@ function createSiteAdmin(h) {
   }
   function change(t) {
     if (t && 'siteCol' in t.dataset) { W.col = t.value; h.render(); return true; }
+    if (t && 'siteSort' in t.dataset) { W.sort = t.value; h.render(); return true; }
     return false;
   }
   function input(t) {
@@ -407,4 +463,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

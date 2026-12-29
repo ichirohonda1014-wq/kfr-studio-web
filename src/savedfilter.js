@@ -34,9 +34,31 @@
   function read(text) {
     try { const l = JSON.parse(text); return Array.isArray(l) ? l.filter((x) => x && x.id && x.name && x.cond && typeof x.cond === 'object') : []; } catch (_) { return []; }
   }
-  const KFRSavedFilter = { MAX, pack, empty, same, clean, add, read };
+  /** 今の条件がいくつ付いているか数える */
+  function count(o) {
+    if (!o) return 0;
+    return (o.vis ? 1 : 0) + (o.q ? 1 : 0) + SETS.reduce((s, k) => s + (Array.isArray(o[k]) ? o[k].length : 0), 0);
+  }
+  /** 今の絞り込み条件を、外せるチップの並びにする（resolve は画面側の名前・色の解決関数） */
+  function activeChips(o, resolve = {}) {
+    if (!o) return [];
+    const out = [];
+    const item = (v, fn) => {
+      const r = typeof fn === 'function' ? fn(v) : v;
+      return r && typeof r === 'object' ? { label: String(r.label || ''), color: r.color || '' } : { label: String(r || ''), color: '' };
+    };
+    if (o.vis) out.push({ kind: 'vis', value: o.vis, group: '公開', label: o.vis === 'private' ? '🔒 自分だけ' : '全員に公開', color: '' });
+    for (const v of o.owners || []) { const r = item(v, resolve.owner); out.push({ kind: 'owners', value: v, group: '作成者', ...r }); }
+    for (const v of o.games || []) { const r = item(v, resolve.game); out.push({ kind: 'games', value: v, group: '試合', ...r }); }
+    for (const v of o.codes || []) { const r = item(v, resolve.code); out.push({ kind: 'codes', value: v, group: 'コード', ...r }); }
+    for (const v of o.teams || []) { const r = item(v, resolve.team); out.push({ kind: 'teams', value: v, group: 'チーム', ...r }); }
+    for (const v of o.labels || []) { const r = item(v, resolve.label); out.push({ kind: 'labels', value: v, group: 'ラベル', ...r }); }
+    if (o.q) out.push({ kind: 'q', value: o.q, group: '検索', label: o.q, color: '' });
+    return out;
+  }
+  const KFRSavedFilter = { MAX, pack, empty, same, clean, add, read, count, activeChips };
   if (typeof module === 'object' && module.exports) module.exports = KFRSavedFilter;
   else root.KFRSavedFilter = KFRSavedFilter;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

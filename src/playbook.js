@@ -33,6 +33,7 @@
     vid: null,         // 開いている映像 { row, m, q: クリップの並び, i }
     drag: null, justDragged: false, rows: new Map(),
     find: { q: '', id: '', s: -1 }, // 冊の中を探す文字と、今見ている所
+    here: '', scrollRaf: 0, // スクロールで見えている先頭の見出し ID
   };
   let el, doc, toc;
 
@@ -52,7 +53,7 @@
 
   function openBook(id) {
     close(); closeVideo();
-    V.mode = 'edit'; V.book = id; V.now = ''; V.sel = new Set(); V.anchor = ''; V.find = { q: '', id: '', s: -1 };
+    V.mode = 'edit'; V.book = id; V.now = ''; V.sel = new Set(); V.anchor = ''; V.find = { q: '', id: '', s: -1 }; V.here = '';
     const q = $('#pbQ'); if (q) q.value = '';
     store('kfr.pb.book', id);
     loadLook(); render();
@@ -186,6 +187,7 @@
     el.addEventListener('click', onClick);
     $('#pbBook').addEventListener('change', (e) => openBook(e.target.value));
     toc.addEventListener('pointerdown', dragStart);
+    doc.addEventListener('scroll', scheduleActiveToc, { passive: true });
   }
   function applyTocVis() {
     if (!toc) return;
@@ -196,8 +198,8 @@
   }
 
   /** 冊の統計（一覧カード用） */
-  function bookStats(b) {
-    const all = PB.blocksOf(S.db.pbBlocks, b.id);
+  function bookStats(b, all) {
+    all = all || PB.blocksOf(S.db.pbBlocks, b.id);
     let heads = 0, vids = 0, und = 0, updated = b.updatedAt || b.createdAt || 0;
     for (const x of all) {
       if (PB.isHead(x)) heads++;
@@ -209,9 +211,11 @@
       const u = x.updatedAt || x.createdAt || 0;
       if (u > updated) updated = u;
     }
+    const coach = PB.hiddenIds(all).size;
     const pub = S.views.share.site.menuItem('book', b.id).checked;
-    return { heads, vids, und, rows: all.length, updated, pub };
+    return { heads, vids, und, coach, rows: all.length, updated, pub };
   }
+  const readBookRow = (x) => (PB.isText(x) ? x.text || '' : PB.isMedia(x) ? ((infoOf(PB.mediaOf(x)) || {}).title || PB.mediaOf(x).title || '') : '');
   function fmtDateShort(ms) {
     if (!ms) return '';
     const d = new Date(ms);
@@ -220,16 +224,32 @@
   function renderList() {
     const wrap = $('#pbIndex'); if (!wrap) return;
     const bs = books();
-    const q = KFRGameSearch.norm(V.listQ);
-    const match = (b) => (!q || KFRGameSearch.norm(b.name || '').includes(q));
-    const filtered = bs.filter((b) => (V.filter === 'all' || bookKind(b) === V.filter) && match(b));
+    const byBook = new Map(bs.map((b) => [b.id, PB.blocksOf(S.db.pbBlocks, b.id)]));
+    const hits = new Map();
+    const qRaw = V.listQ.trim();
+    const filtered = bs.filter((b) => {
+      if (V.filter !== 'all' && bookKind(b) !== V.filter) return false;
+      const m = PB.matchBook(b, byBook.get(b.id), qRaw, readBookRow);
+      hits.set(b.id, m);
+      return m.matched;
+    });
     const counts = {
       all: bs.length,
       base: bs.filter((b) => bookKind(b) === 'base').length,
       stock: bs.filter((b) => bookKind(b) === 'stock').length,
     };
+    const metaBadges = (b, st) => {
+      const m = hits.get(b.id);
+      return [
+        st.rows ? `<span>見出し ${st.heads}</span>` : '<span class="pb-card-empty">まだ中身がありません</span>',
+        st.vids ? `<span>映像 ${st.vids}</span>` : '',
+        st.coach ? `<span class="pb-card-co" title="選手サイトに出さない行">🔒 コーチだけ ${st.coach}</span>` : '',
+        st.und ? `<span class="pb-card-und">未定 ${st.und}</span>` : '',
+        qRaw && m && m.inBody ? `<span class="pb-card-hit">本文で ${m.hitCount}件一致</span>` : '',
+      ].filter(Boolean);
+    };
     const card = (b) => {
-      const st = bookStats(b), k = bookKind(b);
+      const st = bookStats(b, byBook.get(b.id)), k = bookKind(b);
       return `<div class="pb-card" data-open-book="${esc(b.id)}">
         <div class="pb-card-top">
           <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
@@ -239,20 +259,18 @@
         </div>
         <div class="pb-card-name">${esc(b.name || '名前のない冊')}</div>
         <div class="pb-card-meta">
-          <span>見出し ${st.heads}</span>
-          <span>映像 ${st.vids}</span>
-          ${st.und ? `<span class="pb-card-und">未定 ${st.und}</span>` : ''}
+          ${metaBadges(b, st).join('')}
           ${st.updated ? `<span class="pb-card-date">更新 ${fmtDateShort(st.updated)}</span>` : ''}
         </div>
       </div>`;
     };
     const listRow = (b) => {
-      const st = bookStats(b), k = bookKind(b);
+      const st = bookStats(b, byBook.get(b.id)), k = bookKind(b);
       return `<div class="pb-lrow" data-open-book="${esc(b.id)}">
         <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
         <b class="pb-lrow-name">${esc(b.name || '名前のない冊')}</b>
         ${pubBadge('book', b)}
-        <span class="muted small">見出し ${st.heads} ・ 映像 ${st.vids}${st.und ? ` ・ <em class="pb-card-und">未定 ${st.und}</em>` : ''}</span>
+        <span class="muted small pb-lrow-meta">${metaBadges(b, st).join(' ・ ')}</span>
         <span class="muted small pb-lrow-date">${st.updated ? fmtDateShort(st.updated) : ''}</span>
         <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
       </div>`;
@@ -261,7 +279,7 @@
     const section = (k, title, desc) => {
       if (V.filter !== 'all' && V.filter !== k) return '';
       const list = filtered.filter((b) => bookKind(b) === k);
-      if (!list.length && V.filter === 'all' && q) return '';
+      if (!list.length && qRaw) return '';
       return `<section class="pb-sec">
         <div class="pb-sec-h"><h3>${esc(title)}</h3><small class="muted">${esc(desc)}</small><span class="bdg sub">${list.length}冊</span></div>
         ${list.length ? (isList ? `<div class="pb-list-rows">${list.map(listRow).join('')}</div>` : `<div class="pb-grid">${list.map(card).join('')}</div>`) : `<div class="pb-sec-empty muted small">まだ冊がありません。上の「＋ 新しい冊」から作れます（種類を選べます）。</div>`}
@@ -279,7 +297,7 @@
           <button data-pb="cat:base" class="${V.filter === 'base' ? 'on' : ''}">基本のプレーブック (${counts.base})</button>
           <button data-pb="cat:stock" class="${V.filter === 'stock' ? 'on' : ''}">スペシャル・ストック (${counts.stock})</button>
         </div>
-        <input type="search" class="inp pb-list-q" id="pbListQ" value="${esc(V.listQ)}" placeholder="冊の名前で探す" aria-label="冊の名前で探す">
+        <input type="search" class="inp pb-list-q" id="pbListQ" value="${esc(V.listQ)}" placeholder="冊の名前・中身で探す" aria-label="冊の名前・中身で探す" title="冊の名前だけでなく、見出し・本文・映像の題名も探せます（Esc で消去）">
         <div class="seg sm" aria-label="表示形式">
           <button data-pb="view:card" class="${!isList ? 'on' : ''}">カード</button>
           <button data-pb="view:list" class="${isList ? 'on' : ''}">リスト</button>
@@ -287,12 +305,16 @@
         <button class="btn" data-pb="new">＋ 新しい冊</button>
       </div>
       ${bs.length
-        ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><h3>条件に合う冊がありません</h3><p>検索の言葉を変えてください。</p><button class="btn sm sec" data-pb="clearq">検索を消す</button></div>'}</div>`
+        ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><h3>条件に合う冊がありません</h3><p>検索の言葉を変えるか、絞り込みを「すべて」に戻してください。</p><button class="btn sm sec" data-pb="clearq">検索を消す</button></div>'}</div>`
         : `<div class="empty big"><h3>プレーブックがありません</h3><p>シーズンの「基本のプレーブック」や「スペシャル・ストック」に分けて、見出し・本文・映像でチームの決まりごとをまとめられます。上の「＋ 新しい冊」から作ってください。</p></div>`}`;
     const qIn = $('#pbListQ', wrap);
     if (qIn) {
       qIn.addEventListener('input', (e) => { if (!e.isComposing) { V.listQ = e.target.value; renderList(); } });
       qIn.addEventListener('compositionend', (e) => { V.listQ = e.target.value; renderList(); });
+      qIn.addEventListener('keydown', (e) => {
+        if (inIME(e)) return;
+        if (e.key === 'Escape' && V.listQ) { e.preventDefault(); e.stopPropagation(); V.listQ = ''; renderList(); }
+      });
       if (focusQ) { qIn.focus(); if (selPos) qIn.setSelectionRange(selPos[0], selPos[1]); }
     }
   }
@@ -383,21 +405,67 @@
     return () => { const s = spots.find(([x]) => x.isConnected); if (s) doc.scrollTop += s[0].getBoundingClientRect().top - s[1]; };
   }
 
+  function scheduleActiveToc() {
+    if (V.scrollRaf) return;
+    V.scrollRaf = requestAnimationFrame(() => { V.scrollRaf = 0; syncActiveToc(); });
+  }
+  function syncActiveToc() {
+    if (!doc || !toc || V.mode !== 'edit' || V.drag) return;
+    const top = doc.getBoundingClientRect().top + 18;
+    const kids = [...doc.children];
+    let topId = '';
+    for (const k of kids) {
+      if (!k.dataset || !k.dataset.id) continue;
+      if (k.getBoundingClientRect().bottom > top) { topId = k.dataset.id; break; }
+    }
+    const hid = PB.activeHeadingId(blocks(), topId);
+    if (hid === V.here) return;
+    V.here = hid;
+    $$('.pb-ti', toc).forEach((x) => {
+      const on = !!hid && x.dataset.id === hid;
+      x.classList.toggle('pb-here', on);
+      if (on && !toc.classList.contains('hidden')) {
+        const tb = toc.getBoundingClientRect(), xr = x.getBoundingClientRect();
+        if (xr.top < tb.top + 32 || xr.bottom > tb.bottom - 8) x.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+  function foldableHeadIds(all) {
+    return all.filter((b, i) => PB.isHead(b) && PB.endOf(all, i) > i + 1).map((b) => b.id);
+  }
+  function toggleFoldAll() {
+    flush();
+    const ids = foldableHeadIds(blocks());
+    if (!ids.length) return;
+    const allShut = ids.every((id) => look.folded.has(id));
+    if (allShut) for (const id of ids) look.folded.delete(id);
+    else for (const id of ids) look.folded.add(id);
+    saveLook(); render();
+  }
   function renderToc() {
     if (V.drag) return;
     const all = blocks(), list = PB.visible(all, PB.MAX_LV, look.folded), markers = PB.listMarkers(all);
-    const has = new Set(all.filter((b, i) => PB.endOf(all, i) > i + 1).map((b) => b.id)), hid = PB.hiddenIds(all);
-    toc.innerHTML = list.map(({ b }) => {
-      const shut = look.folded.has(b.id), mk = markers.get(b.id);
-      return `<div class="pb-ti pb-t${PB.lvOf(b)}${hid.has(b.id) ? ' pb-co' : ''}${V.sel.has(b.id) || b.id === V.now ? ' pb-now' : ''}" data-id="${esc(b.id)}"><i class="pb-grip" title="つかんで動かす（中身ごと移ります）">⠿</i>`
-        + `<button class="pb-fold${has.has(b.id) ? '' : ' pb-none'}" data-pb="fold" aria-label="${shut ? '開く' : '畳む'}">${shut ? '▸' : '▾'}</button><span>${mk ? `<b class="pb-tmk">${esc(mk)}</b> ` : ''}${esc(b.text || '（名前のない見出し）')}</span>${hid.has(b.id) ? '<small title="選手サイトに出しません">コーチ</small>' : ''}</div>`;
-    }).join('') || '<p class="muted small pad">見出しを書くと、ここに一覧が出ます。</p>';
+    const hiddenCounts = new Map();
+    const foldIds = foldableHeadIds(all), has = new Set(foldIds);
+    all.forEach((b, i) => { if (has.has(b.id)) hiddenCounts.set(b.id, PB.endOf(all, i) - i - 1); });
+    const hid = PB.hiddenIds(all);
+    const allHeads = all.filter(PB.isHead).length;
+    const allShut = foldIds.length > 0 && foldIds.every((id) => look.folded.has(id));
+    const headBar = allHeads
+      ? `<div class="pb-toc-head"><b>見出し ${allHeads}</b><button class="btn xs sec" data-pb="fold-all"${foldIds.length ? '' : ' disabled'}>${allShut ? 'すべて開く' : 'すべて畳む'}</button></div>`
+      : '';
+    toc.innerHTML = headBar + (list.map(({ b }) => {
+      const shut = look.folded.has(b.id), mk = markers.get(b.id), cnt = shut ? (hiddenCounts.get(b.id) || 0) : 0;
+      return `<div class="pb-ti pb-t${PB.lvOf(b)}${hid.has(b.id) ? ' pb-co' : ''}${V.sel.has(b.id) || b.id === V.now ? ' pb-now' : ''}${b.id === V.here ? ' pb-here' : ''}" data-id="${esc(b.id)}"><i class="pb-grip" title="つかんで動かす（中身ごと移ります）">⠿</i>`
+        + `<button class="pb-fold${has.has(b.id) ? '' : ' pb-none'}" data-pb="fold" aria-label="${shut ? '開く' : '畳む'}">${shut ? '▸' : '▾'}</button><span>${mk ? `<b class="pb-tmk">${esc(mk)}</b> ` : ''}${esc(b.text || '（名前のない見出し）')}</span>${cnt ? `<em class="pb-fcnt" title="畳んでいる行 ${cnt}行">+${cnt}</em>` : ''}${hid.has(b.id) ? '<small title="選手サイトに出しません">コーチ</small>' : ''}</div>`;
+    }).join('') || '<p class="muted small pad">見出しを書くと、ここに一覧が出ます。</p>');
   }
   function targets() { return V.sel.size ? blocks().filter((b) => V.sel.has(b.id)).map((b) => b.id) : V.now && block(V.now) ? [V.now] : []; }
   function renderTools() {
-    const ids = targets(), one = ids.length === 1 ? block(ids[0]) : null, hid = PB.hiddenIds(blocks());
+    const all = blocks(), ids = targets(), one = ids.length === 1 ? block(ids[0]) : null, hid = PB.hiddenIds(all);
     const lv = !one ? -1 : PB.isHead(one) ? PB.lvOf(one) : PB.isBody(one) ? 0 : -1;
     const textIds = ids.filter((id) => PB.isText(block(id)));
+    const cs = PB.coachStateOf(all, ids);
     $$('#pbTools [data-pb]').forEach((b) => {
       const a = b.dataset.pb;
       if (a !== 'pick' && a !== 'video') b.disabled = !ids.length;
@@ -406,13 +474,31 @@
       if (a === 'coach') b.classList.toggle('on', ids.length > 0 && ids.every((id) => hid.has(id)));
       if (a === 'pick') { b.textContent = V.picking ? '選ぶのをやめる' : '選ぶ'; b.classList.toggle('on', V.picking); }
     });
-    $('#pbSel').textContent = V.sel.size ? `${V.sel.size}行を選んでいます` : V.picking ? '最初の行と最後の行を押すと、続いた行をまとめて選べます' : ids.length ? '' : '行を押すと、道具が使えます';
+    const selEl = $('#pbSel');
+    let msg = '', warn = false;
+    if (V.sel.size) {
+      msg = `${V.sel.size}行を選んでいます` + (cs.hiddenCount ? `（うち ${cs.hiddenCount}行は「コーチだけ」）` : '');
+      warn = cs.hiddenCount > 0;
+    } else if (V.picking) {
+      msg = '最初の行と最後の行を押すと、続いた行をまとめて選べます';
+    } else if (one) {
+      if (cs.state === 'inherited' && cs.parent) { msg = `🔒 上の見出し「${cs.parent.text}」が「コーチだけ」のため選手に出ません`; warn = true; }
+      else if (cs.state === 'direct') { msg = '🔒 この行は「コーチだけ」（選手に出ません）'; warn = true; }
+      else if (PB.isText(one)) msg = '文字を選んで「＋ 映像・図」で文中に付けられます';
+    } else {
+      msg = '行を押すと、道具が使えます';
+    }
+    selEl.textContent = msg;
+    selEl.classList.toggle('pb-sel-co', warn);
   }
   /** 選んだ行・今の行の印だけを描き直す */
   function renderMarks() {
     const hid = PB.hiddenIds(blocks());
     for (const v of vis()) { const r = V.rows.get(v.b.id); if (r) { const cls = rowClass(v, hid); if (cls !== r.cls) r.el.className = r.cls = cls; } }
-    $$('.pb-ti', toc).forEach((x) => x.classList.toggle('pb-now', x.dataset.id === V.now || V.sel.has(x.dataset.id)));
+    $$('.pb-ti', toc).forEach((x) => {
+      x.classList.toggle('pb-now', x.dataset.id === V.now || V.sel.has(x.dataset.id));
+      x.classList.toggle('pb-here', !!V.here && x.dataset.id === V.here);
+    });
     renderTools();
   }
 
@@ -721,14 +807,20 @@
   /** 「コーチだけ」を付ける・外す。外すときは、上の見出しで隠れている行は変わらない */
   function setCoach(list, ids) {
     const hid = PB.hiddenIds(list), off = ids.every((id) => hid.has(id));
-    if (!off) return void saveAs(ids.filter((id) => !hid.has(id)).map((id) => ({ id, coachOnly: true })));
+    if (!off) {
+      const toOn = ids.filter((id) => !hid.has(id));
+      if (!toOn.length) return;
+      const step = saveAs(toOn.map((id) => ({ id, coachOnly: true })));
+      return undoToast(`${toOn.length}行を「コーチだけ」にしました（選手サイトに出ません）`, step);
+    }
     const inside = new Set(PB.withInside(list, ids)); // 見出しを外したら、その中の「コーチだけ」はそのまま残す
     const on = ids.filter((id) => block(id).coachOnly), after = list.map((b) => (on.includes(b.id) ? { ...b, coachOnly: false } : b));
-    if (on.length) saveAs(on.map((id) => ({ id, coachOnly: false })));
+    const step = on.length ? saveAs(on.map((id) => ({ id, coachOnly: false }))) : null;
     const left = PB.hiddenIds(after);
     if (ids.some((id) => left.has(id))) return toast('上の見出しが「コーチだけ」なので、この行も選手には出ません。出すには、上の見出しの「コーチだけ」を外してください', '', 8000);
     const n = [...inside].filter((id) => left.has(id)).length;
-    if (n) toast(`中に「コーチだけ」の行が、あと${n}行あります`, '', 5000);
+    if (n) return undoToast(`「コーチだけ」を外しました（中に「コーチだけ」の行が、あと${n}行あります）`, step);
+    if (on.length) undoToast(`${on.length}行の「コーチだけ」を外しました`, step);
   }
   /** 選手サイトでの見え方（見せる設定でない冊も）。公開用のファイルと同じ中身から作る */
   function preview() {
@@ -750,6 +842,7 @@
       }
       return i + 1;
     };
+    const foldable = rows.map((_, i) => i).filter((i) => foldEnd(i) > i + 1);
     const vid = (r) => `<div class="pbv-v">▶ ${esc(r.title || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? '<small>Instagram リール</small>' : r.k === 'play' ? '<small>プレーの図</small>' : ''}</div>`;
     const body = (r) => { let i = 0, h = ''; for (const l of r.links || []) { h += mark(r.text.slice(i, l.s)) + `<u>${mark(r.text.slice(l.s, l.e))}</u>`; i = l.e; } return h + mark(r.text.slice(i)); };
     const mk = (r) => { const m = r.lm || (r.li ? '•' : ''); return m ? `<span class="pbv-lm">${esc(m)}</span>` : ''; };
@@ -764,14 +857,22 @@
         : `<div class="pbv-p${u >= 2 ? ` pbv-u${u}` : ''} pbv-i${r.i || 0}">${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`;
       return `<div class="pbv-r" data-ri="${i}">${inner}${(r.more || []).map(vid).join('')}</div>`;
     };
-    const facts = [`選手に出る行 ${info.rows}行`, info.coach ? `「コーチだけ」${info.coach}行は出ません` : '', info.undecided ? `「（未定）」が${info.undecided}か所あります` : '', out ? `見られない映像 ${out}本は出ません（「自分だけ」・消えたもの）` : ''].filter(Boolean);
-    modal('選手の見え方', `<p class="small${info.undecided || out ? ' sp-warn' : ' muted'}">${facts.join(' ・ ')}</p>
-      <div class="pbv"><div class="pbv-n">${esc(b.name || '')}</div>${rows.length ? rows.map(row).join('') : '<p>選手に出る行がありません。</p>'}</div>
+    const chips = [
+      `<span class="pbv-chip">選手に出る行 ${info.rows}行</span>`,
+      info.coach ? `<span class="pbv-chip">🔒 コーチだけ ${info.coach}行は出ません</span>` : '',
+      info.undecided ? `<span class="pbv-chip warn">（未定）が ${info.undecided}か所</span>` : '',
+      out ? `<span class="pbv-chip warn">見られない映像 ${out}本は出ません</span>` : '',
+    ].filter(Boolean).join('');
+    const emptyMsg = info.coach
+      ? 'すべての行が「コーチだけ」に設定されているため、選手には表示されません。'
+      : 'まだ中身が書かれていないため、選手に出る行はありません。';
+    modal('選手の見え方', `<div class="pbv-stats">${pubBadge('book', b)}${chips}</div>
+      <div class="pbv-bar"><button type="button" class="btn sec xs" data-pbv="wide">広く表示</button>${foldable.length ? '<button type="button" class="btn sec xs" data-pbv="fold-all">すべて畳む</button>' : ''}</div>
+      <div class="pbv"><div class="pbv-n">${esc(b.name || '')}</div>${rows.length ? rows.map(row).join('') : `<p class="pbv-empty muted small">${emptyMsg}</p>`}</div>
       <p class="muted small">三角ボタンや見出しを押して開いたり畳んだりできます。選手の画面では ▶ や下線の文字を押すと映像が流れます（ここでは流れません）。</p>`, [['ok', '閉じる', '']], {
       width: 460, onOpen: (ov) => {
         const box = $('.pbv', ov), shut = new Set();
-        const wide = document.createElement('button'); wide.type = 'button'; wide.className = 'btn sec xs'; wide.textContent = '広く表示';
-        box.before(wide);
+        const wide = $('[data-pbv="wide"]', ov), foldAll = $('[data-pbv="fold-all"]', ov);
         wide.addEventListener('click', () => { const on = ov.classList.toggle('pbv-wide'); wide.textContent = on ? 'スマホの幅にする' : '広く表示'; });
         const draw = () => {
           let hide = 0;
@@ -781,7 +882,14 @@
             const f = $(`[data-f="${i}"]`, el);
             if (f) { f.textContent = shut.has(i) ? '▸' : '▾'; if (!off && shut.has(i)) hide = Math.max(hide, foldEnd(i)); }
           });
+          if (foldAll) foldAll.textContent = foldable.every((i) => shut.has(i)) ? 'すべて開く' : 'すべて畳む';
         };
+        if (foldAll) foldAll.addEventListener('click', () => {
+          const allShut = foldable.every((i) => shut.has(i));
+          shut.clear();
+          if (!allShut) for (const i of foldable) shut.add(i);
+          draw();
+        });
         box.addEventListener('click', (e) => {
           const t = e.target.closest('[data-f], [data-fh]'); if (!t) return;
           const i = +(t.dataset.f ?? t.dataset.fh);
@@ -1030,6 +1138,7 @@ ${tocHtml}
       if (a === 'card-menu') { e.stopPropagation(); return bookMenu(b, b.dataset.book); }
       if (a === 'new:base' || a === 'new:stock') return newBook(a.slice(4));
       if (a === 'toc') { store('kfr.pb.tocOff', stored('kfr.pb.tocOff') === '1' ? '' : '1'); return applyTocVis(); }
+      if (a === 'fold-all') return toggleFoldAll();
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
       if (a === 'fold') return toggleFold(row.dataset.id);
       if (a === 'new') return newBook();
@@ -1055,7 +1164,7 @@ ${tocHtml}
     const id = row.dataset.id;
     if (row.matches('.pb-ti')) { // 一覧の見出しを押す: その見出しへ移る
       if (V.justDragged) return;
-      close(true); V.sel = new Set(); V.now = V.anchor = id;
+      close(true); V.sel = new Set(); V.now = V.anchor = V.here = id;
       const r = V.rows.get(id); if (r) doc.scrollTop += r.el.getBoundingClientRect().top - doc.getBoundingClientRect().top - 8;
       return renderMarks();
     }
@@ -1351,8 +1460,13 @@ ${tocHtml}
       playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: pubBadge('playlist', p, { compact: true }), hay: [p.name] })),
     };
     for (const l of Object.values(all)) for (const x of l) x.hay = KFRGameSearch.norm(x.hay.filter(Boolean).join('\n'));
+    const PLACEHOLDER = {
+      clip: 'クリップ名・試合・ラベルで探す',
+      playlist: 'プレイリスト名で探す',
+      play: 'プレー名・シリーズ・タグで探す',
+    };
     const r = await modal(title, `<p class="muted small">${esc(hint)}</p>
-      <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ</button><button data-k="playlist">プレイリスト</button><button data-k="reel">Instagram リール</button><button data-k="play">プレー</button></div><input type="text" class="inp pb-pkq" autocomplete="off" placeholder="名前・試合・ラベルで探す" aria-label="探す"></div>
+      <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ (${all.clip.length})</button><button data-k="playlist">プレイリスト (${all.playlist.length})</button><button data-k="reel">Instagram リール</button><button data-k="play">プレー (${all.play.length})</button></div><input type="text" class="inp pb-pkq" autocomplete="off" placeholder="${PLACEHOLDER.clip}" aria-label="${PLACEHOLDER.clip}"></div>
       <div class="pb-pl"></div>
       <div class="pb-reel-in hidden">
         <label class="fld"><span>Instagram リールのリンク（URL）</span><input type="url" class="inp" id="pbReelUrl" autocomplete="off" placeholder="https://www.instagram.com/reel/..."></label>
@@ -1361,13 +1475,14 @@ ${tocHtml}
         <p class="muted small">公開アカウントのリール動画は、プレーブックと選手サイトの中でそのまま再生できます（再生できないときは「Instagram で開く」から見られます）。</p>
       </div>
       <p class="muted small pb-pn"></p>`, [['cancel', 'キャンセル', 'sec'], ['ok', one ? '付ける' : '入れる', '']], {
-      width: 640, onOpen: (ov) => {
+      width: 680, onOpen: (ov) => {
         const box = $('.pb-pl', ov), reelBox = $('.pb-reel-in', ov), qIn = $('.pb-pkq', ov), ok = $('[data-act="ok"]', ov);
         const urlIn = $('#pbReelUrl', ov), ttlIn = $('#pbReelTitle', ov), rMsg = $('.pb-reel-msg', ov);
         const draw = () => {
           $$('.pb-pk [data-k]', ov).forEach((b) => b.classList.toggle('on', b.dataset.k === q.k));
           const isReel = q.k === 'reel';
           qIn.classList.toggle('hidden', isReel);
+          if (!isReel) { qIn.placeholder = PLACEHOLDER[q.k] || '探す'; qIn.setAttribute('aria-label', qIn.placeholder); }
           box.classList.toggle('hidden', isReel);
           reelBox.classList.toggle('hidden', !isReel);
           if (isReel) {
@@ -1380,7 +1495,8 @@ ${tocHtml}
           }
           const ws = KFRGameSearch.norm(q.text).split(/\s+/).filter(Boolean), hit = all[q.k].filter((x) => ws.every((w) => x.hay.includes(w)));
           box.innerHTML = hit.slice(0, LIMIT).map((x) => `<button class="pb-pi${on.has(x.k + x.id) ? ' on' : ''}" data-i="${esc(x.id)}"><i>${on.has(x.k + x.id) ? '✓' : ''}</i><b>${x.lock}${esc(x.title)}</b><small>${esc(x.sub)}</small></button>`).join('') || `<p class="muted small pad">${all[q.k].length ? '見つかりません' : `${KIND[q.k]}がまだありません`}</p>`;
-          $('.pb-pn', ov).textContent = [on.size ? `${on.size}件を選んでいます` : '', hit.length > LIMIT ? `${hit.length}件のうち ${LIMIT}件を出しています。文字を入れて絞り込めます` : ''].filter(Boolean).join(' ・ ');
+          const hintPick = on.size ? `${on.size}件を選んでいます` : one ? 'リストから1つ選んでください' : '複数選ぶとまとめて入ります';
+          $('.pb-pn', ov).textContent = [hintPick, hit.length > LIMIT ? `${hit.length}件のうち ${LIMIT}件を出しています。文字を入れて絞り込めます` : ''].filter(Boolean).join(' ・ ');
           ok.disabled = !on.size;
         };
         ov.addEventListener('click', (e) => {
@@ -1528,4 +1644,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

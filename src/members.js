@@ -83,13 +83,21 @@ function handoverItems() {
   if (!m || lc(m.handoverOk) === S.owner) return [];
   return [{ kind: 'info', html: `<b>${esc(userName(S.owner))}さんから、チームの「一番の管理者」を引き継いでほしいと頼まれています。</b>`, btns: '<button class="btn sm" data-handover="take">内容を見る</button>' }];
 }
+function handoverStepsHTML(step) {
+  const items = [['1. 依頼済み', step > 1 ? 'done' : 'cur'], ['2. 相手の引き受け', step > 2 ? 'done' : step === 2 ? 'cur' : ''], ['3. 仕上げ', step > 3 ? 'done' : step === 3 ? 'cur' : '']];
+  return `<div class="ho-steps" role="list" aria-label="引き継ぎの進み具合">${items.map(([label, cls]) => `<span class="ho-step${cls ? ' ' + cls : ''}" role="listitem">${cls === 'done' ? '✓ ' : ''}${label}</span>`).join('')}</div>`;
+}
 function handoverHTML() {
   const m = handoverTo();
-  if (m && m.id === S.me) return `<div class="note-ro">${lc(m.handoverOk) === S.owner ? `引き受けました。${esc(userName(S.owner))}さんが仕上げると、あなたが一番の管理者になります。` : `${esc(userName(S.owner))}さんから、一番の管理者の引き継ぎを頼まれています。 <button class="btn sm" data-mact="take">内容を見る</button>`}</div>`;
+  if (m && m.id === S.me) {
+    const accepted = lc(m.handoverOk) === S.owner;
+    return `<div class="note-ro">${handoverStepsHTML(accepted ? 3 : 2)}${accepted ? `引き受けました。${esc(userName(S.owner))}さんが仕上げると、あなたが一番の管理者になります（まだ変わっていません）。` : `${esc(userName(S.owner))}さんから、一番の管理者の引き継ぎを頼まれています。 <button class="btn sm" data-mact="take">内容を見る</button>`}</div>`;
+  }
   if (S.me !== S.owner) return '';
   if (!m) return '<div class="addrow"><button class="btn sm sec" data-mact="hand">一番の管理者を引き継ぐ…</button></div>';
   const n = esc(userName(m.id)), ready = handoverReady(m);
-  return `<div class="note-ro"><b>${n}さんへの引き継ぎの途中です。</b> ${ready ? `${n}さんの準備ができました。` : lc(m.handoverOk) === S.owner ? `${n}さんが引き受けました。権限の写しが届くのを待っています（数分かかることがあります）。` : `${n}さんがアプリを開いて、引き受けるのを待っています。`}
+  const step = ready ? 3 : 2;
+  return `<div class="note-ro"><b>${n}さんへの引き継ぎの途中です（まだ変わっていません）。</b>${handoverStepsHTML(step)}${ready ? `${n}さんの準備ができました。仕上げると一番の管理者が交代します。` : lc(m.handoverOk) === S.owner ? `${n}さんが引き受けました。権限の写しが届くのを待っています（数分かかることがあります）。` : `${n}さんがアプリを開いて、引き受けるのを待っています。`}
     <div class="addrow">${ready ? '<button class="btn sm" data-mact="finish">引き継ぎを仕上げる</button>' : ''}<button class="btn sm sec" data-mact="cancel">引き継ぎをやめる</button></div></div>`;
 }
 async function askHandover() {
@@ -173,4 +181,4 @@ function wasCarried(x) {
   return Object.values(TEAM.files).some((d) => d && lc(d.email) !== x.email && Object.values((d.rec || {})[x.key] || {}).some((e) => Array.isArray(e) && e[1] === x.t));
 }
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

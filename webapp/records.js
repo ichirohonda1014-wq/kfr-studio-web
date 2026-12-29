@@ -471,4 +471,4 @@ const KFRRecords = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFRRecords; else window.KFRRecords = KFRRecords;
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

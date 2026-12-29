@@ -360,9 +360,34 @@ S.views.library = (() => {
   /** 並べ替え（ver2。このMacに覚える）と、キーワード検索。決まりは src/gamesearch.js */
   const SORTS = KFRGameSearch.SORTS;
   let query = '';
+  let onlyAttention = false;
   function sortKey() { try { const k = localStorage.getItem('kfr.libSort'); return SORTS.some(([v]) => v === k) ? k : 'date-desc'; } catch (_) { return 'date-desc'; } }
   function setSort(k) { try { localStorage.setItem('kfr.libSort', k); } catch (_) {} }
-  const searchWords = (g) => { const t = studyTeams(g); return [modeText(g), gameTeamName(g, 'teamA') && t.A, gameTeamName(g, 'teamB') && t.B, gameTeamName(g, 'scoutTeam'), g.uploadedBy === S.me ? S.myName : g.uploaderName || userName(g.uploadedBy)]; };
+  const searchWords = (g) => {
+    const t = studyTeams(g);
+    const added = addedDay(g);
+    return [
+      modeText(g),
+      gameTeamName(g, 'teamA') && t.A,
+      gameTeamName(g, 'teamB') && t.B,
+      gameTeamName(g, 'scoutTeam'),
+      g.opponent ? `vs ${g.opponent}` : '',
+      ...(added && added !== '—' ? KFRGameSearch.dateWords(added) : []),
+      g.uploadedBy === S.me ? S.myName : g.uploaderName || userName(g.uploadedBy),
+    ];
+  };
+  const gameNeedsAttention = (g) => {
+    const L = S.local.games[g.id] || {};
+    const playable = !!gameSource(g).url;
+    return KFRGameSearch.needsAttention(g, {
+      broken: broken(g),
+      playable,
+      hasLocalMissing: !!localFileNotice(L, playable, HERE),
+    });
+  };
+  function deletedCount() {
+    try { return typeof KFRMerge !== 'undefined' && TEAM && TEAM.team && TEAM.files ? KFRMerge.deletedGames(TEAM.team, TEAM.files, S.me).length : 0; } catch (_) { return 0; }
+  }
 
   /** 上の段は最初に1回だけ作る（検索の欄を作り直すと、日本語の変換の途中で文字が消えるため） */
   function buildBar() {
@@ -377,9 +402,14 @@ S.views.library = (() => {
         <span id="libTools"></span>
         <button class="btn" id="libAdd" title="チームのフォルダ（Google ドライブ）で共有します。複数のファイルを一緒に選ぶと、1つの試合につなげられます">＋ 試合映像を追加</button>
       </div>
+      <div class="lib-dropbar" id="libDropBar" aria-hidden="true">ここにドロップして試合映像を追加（複数選ぶと1つの試合につなげられます）</div>
       <div id="libBody"></div>`;
-    $('#libQ').value = query;
-    $('#libQ').addEventListener('input', (e) => { query = e.target.value; render(); });
+    const qEl = $('#libQ');
+    qEl.value = query;
+    qEl.addEventListener('input', (e) => { query = e.target.value; render(); });
+    qEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); query = ''; qEl.value = ''; render(); }
+    });
   }
   let toolsHtml = '';
   function render() {
@@ -388,23 +418,33 @@ S.views.library = (() => {
     for (const c of S.db.clips) counts[c.gameId] = (counts[c.gameId] || 0) + 1;
     const all = realGames();
     const sk = sortKey();
-    const games = KFRGameSearch.sort(all.filter((g) => KFRGameSearch.matches(g, query, searchWords(g))), sk, counts);
-    const filtered = !!query.trim() && !!all.length;
+    const att = S.offline ? [] : all.filter(gameNeedsAttention);
+    if (!att.length && onlyAttention) onlyAttention = false;
+    const base = onlyAttention ? att : all;
+    const games = KFRGameSearch.sort(base.filter((g) => KFRGameSearch.matches(g, query, searchWords(g))), sk, counts);
+    const hasQuery = !!query.trim() && !!all.length;
+    const filtered = hasQuery || onlyAttention;
     $('#libCount').textContent = filtered ? `${all.length}本のうち ${games.length}本` : `${all.length}本`;
     $('#libQ').hidden = !all.length;
     $('#libSitePending').innerHTML = sitePendingHtml();
     const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length ? viewToggle('library') : ''}`;
     if (tools !== toolsHtml) { $('#libTools').innerHTML = tools; toolsHtml = tools; }
     const dups = dupNotes(all); // 重複の判定は、検索で絞る前の全部で見る
-    $('#libBody').innerHTML = games.length ? (viewMode('library') === 'list' ? table(games, dups) : `<div class="ggrid">${games.map((g) => card(g, dups)).join('')}</div>`)
-      : filtered ? `<div class="empty"><h3>「${esc(query.trim())}」に合う試合映像がありません</h3><p>言葉を減らすか、別の言葉で試してください。</p><button class="btn sec" id="libClear">検索をやめる</button></div>` : `
+    const noticeHtml = att.length ? `<div class="lib-notice" id="libNotice" role="status"><span class="bdg warn">要確認 ${att.length}本</span><span class="small">追加に失敗した試合や、再生できない試合があります</span><div class="hspacer"></div><button type="button" class="btn xs ${onlyAttention ? '' : 'sec'}" id="libAttToggle" aria-pressed="${onlyAttention}">${onlyAttention ? 'すべて表示に戻す' : '確認が必要な試合だけ表示'}</button></div>` : '';
+    const fbarHtml = filtered ? `<div class="lib-fbar" id="libFilterBar"><span class="muted small">${all.length}本のうち <b>${games.length}本</b> を表示中${hasQuery ? `（検索「${esc(query.trim())}」）` : ''}${onlyAttention ? '（確認が必要な試合）' : ''}</span><button type="button" class="btn xs sec" id="libClearAll">${hasQuery && onlyAttention ? '条件をすべて解除' : hasQuery ? '検索を解除' : '絞り込みを解除'}</button></div>` : '';
+    const contentHtml = games.length ? (viewMode('library') === 'list' ? table(games, dups) : `<div class="ggrid">${games.map((g) => card(g, dups)).join('')}</div>`)
+      : filtered ? `<div class="empty"><h3>${hasQuery ? `「${esc(query.trim())}」に合う試合映像がありません` : '条件に合う試合映像がありません'}</h3><p>${hasQuery ? '言葉を減らすか、別の言葉で試してください。' : '絞り込みを解除すると、すべての試合映像が表示されます。'}</p><button class="btn sec" id="libClear">${hasQuery && onlyAttention ? '条件をすべて解除' : hasQuery ? '検索をやめる' : '絞り込みを解除'}</button></div>` : `
         <div class="empty big" id="libDrop">
           ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov・mkv・ts など）を選ぶと、必要なら再生できる形に変換して、Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、終わるまでこの画面を開いたままにしてください。<br>前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。AVI・WMV などの古い形式は Mac 版で追加してください。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>` : `<h3>試合のフル映像をここにドラッグ＆ドロップ</h3>
           <p>mp4 / mov / mts / mkv など。追加するとチームのフォルダ（Google ドライブ）にコピーされ、メンバー全員がクリップ作りやラベル付けをできるようになります。<br>大きさの上限はありません。前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。元のファイルはそのまま残ります。</p>
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
         </div>`;
-    if (!filtered) $('#libBody').insertAdjacentHTML('beforeend', '<p class="libgone"><button class="link" id="libGone">最近削除した試合</button></p>');
+    $('#libBody').innerHTML = noticeHtml + fbarHtml + contentHtml;
+    if (!filtered) {
+      const gn = deletedCount();
+      $('#libBody').insertAdjacentHTML('beforeend', `<p class="libgone"><button class="link" id="libGone">最近削除した試合${gn ? `（${gn}本）` : ''}</button></p>`);
+    }
     warmSoon(games);
   }
 
@@ -508,10 +548,10 @@ S.views.library = (() => {
     const badges = noticeBadges(g) + dupBadge(dups || new Map(), g);
     const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
     return `<div class="gcard" data-gid="${g.id}">
-      <div class="gthumb" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}<span class="dur">${fmtTime(g.duration)}</span></div>
+      <div class="gthumb${src.url ? '' : ' disabled'}" data-act="open"${src.url ? '' : ' aria-disabled="true"'}>${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}<span class="dur">${fmtTime(g.duration)}</span></div>
       <div class="gbody">
         <div class="gtitle" title="${esc(g.title)}">${esc(g.title)}</div>
-        <div class="muted small">${esc(g.date || '')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''}</div>
+        <div class="muted small">${esc(g.date || '—')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''}</div>
         <div class="muted small">追加日 ${addedDay(g)}</div>
         ${badges ? `<div class="badges">${badges}</div>` : ''}
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
@@ -526,7 +566,12 @@ S.views.library = (() => {
   /** リスト表示 */
   function table(games, dups) {
     const sk = sortKey();
-    const head = (col, name) => { const on = KFRGameSearch.HEADS[col].includes(sk); const down = /-desc$/.test(sk); return `<span><button type="button" class="thsort${on ? ' on' : ''}" data-sort="${col}"${on ? ` aria-current="true" aria-label="${name}で並べ替え中（${down ? '逆の順' : '順'}。もう一度押すと逆の順）"` : ''} title="${name}で並べ替え（もう一度押すと逆の順）">${name}${on ? (down ? ' ▼' : ' ▲') : ''}</button></span>`; };
+    const head = (col, name) => {
+      const on = KFRGameSearch.HEADS[col].includes(sk);
+      const down = /-desc$/.test(sk);
+      const tip = on ? `${KFRGameSearch.sortLabel(sk)}で並べ替え中。もう一度押すと${KFRGameSearch.sortLabel(KFRGameSearch.nextSort(col, sk))}` : `${KFRGameSearch.sortLabel(KFRGameSearch.HEADS[col][0])}で並べ替え`;
+      return `<span><button type="button" class="thsort${on ? ' on' : ''}" data-sort="${col}"${on ? ` aria-current="true" aria-label="${esc(tip)}"` : ''} title="${esc(tip)}">${name}${on ? (down ? ' ▼' : ' ▲') : ''}</button></span>`;
+    };
     return `<div class="gtable">
       <div class="gtr head"><span></span>${head('title', '試合')}${head('date', '日付')}${head('added', '追加日')}${head('dur', '長さ')}<span>状態</span><span></span></div>
       ${games.map((g) => {
@@ -537,11 +582,11 @@ S.views.library = (() => {
         const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
         const badges = noticeBadges(g) + dupBadge(dups || new Map(), g);
         return `<div class="gtr" data-gid="${g.id}">
-          <div class="gthumb sm" data-act="open">${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}</div>
-          <div class="gt"><b title="${esc(g.title)}">${esc(g.title)}</b><small>${g.opponent ? 'vs ' + esc(g.opponent) : ''}</small></div>
-          <span>${esc(g.date || '')}</span>
-          <span>${addedDay(g)}</span>
-          <span>${fmtTime(g.duration)}</span>
+          <div class="gthumb sm${src.url ? '' : ' disabled'}" data-act="open"${src.url ? '' : ' aria-disabled="true"'}>${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}</div>
+          <div class="gt"><b title="${esc(g.title)}">${esc(g.title)}</b><small title="${g.opponent ? 'vs ' + esc(g.opponent) : ''}">${g.opponent ? 'vs ' + esc(g.opponent) : ''}</small></div>
+          <span class="gnum">${esc(g.date || '—')}</span>
+          <span class="gnum">${addedDay(g)}</span>
+          <span class="gnum">${fmtTime(g.duration)}</span>
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
             <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
@@ -573,11 +618,15 @@ S.views.library = (() => {
         <div class="addrow">${lf && !window.KFR_PHONE ? '<button class="btn sm sec" data-act="relink">元ファイルを選び直す</button>' : ''}${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">' + HERE + 'から消す</button>'
           : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">${HERE}に保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
       </div>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
-    if (r.act === 'save') return saveLocal(g);
-    if (r.act === 'unsave') return unsaveLocal(g);
-    if (r.act === 'relink') return relinkGame(g);
+    const patch = KFRGameSearch.gameEditPatch(g, r.vals);
+    if (r.act === 'save' || r.act === 'unsave' || r.act === 'relink') {
+      if (patch) { put('games', patch); toast('試合の情報を保存しました', 'ok'); g = game(g.id) || { ...g, ...patch }; }
+      if (r.act === 'save') return saveLocal(g);
+      if (r.act === 'unsave') return unsaveLocal(g);
+      return relinkGame(g);
+    }
     if (r.act !== 'ok') return;
-    put('games', { id: g.id, title: r.vals.title.trim() || g.title, date: r.vals.date, opponent: r.vals.opponent.trim(), memo: r.vals.memo });
+    if (patch) { put('games', patch); toast('試合の情報を保存しました', 'ok'); }
   }
 
   /** 試合映像をこのMacに保存（読み込みの待ちをなくす） */
@@ -733,9 +782,10 @@ S.views.library = (() => {
       try { return importFiles(await api.pickVideos()); } catch (err) { return toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000); }
     }
     if (e.target.closest('#libGone')) return openDeleted();
+    if (e.target.closest('#libAttToggle')) { onlyAttention = !onlyAttention; return render(); }
     const th = e.target.closest('[data-sort]');
     if (th) { setSort(KFRGameSearch.nextSort(th.dataset.sort, sortKey())); return render(); }
-    if (e.target.closest('#libClear')) { query = ''; $('#libQ').value = ''; return render(); }
+    if (e.target.closest('#libClear, #libClearAll')) { query = ''; onlyAttention = false; const qEl = $('#libQ'); if (qEl) qEl.value = ''; return render(); }
     const card = e.target.closest('[data-gid]');
     const act = e.target.closest('[data-act]');
     if (!card || !act) return;
@@ -751,9 +801,24 @@ S.views.library = (() => {
     if (act.dataset.act === 'more') return more(g, act);
   });
 
-  // ウィンドウのどこにドロップしても取り込めるように
-  document.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  // ウィンドウのどこにドロップしても取り込めるように（ドラッグ中は分かりやすく枠を出す）
+  let dragDepth = 0;
+  const hasFiles = (e) => !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
+  const clearDrag = () => { dragDepth = 0; el.classList.remove('lib-dragover'); };
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth++;
+    el.classList.add('lib-dragover');
+  });
+  document.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); el.classList.add('lib-dragover'); } });
+  document.addEventListener('dragleave', (e) => {
+    if (!dragDepth) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) el.classList.remove('lib-dragover');
+  });
+  window.addEventListener('blur', clearDrag);
   document.addEventListener('drop', (e) => {
+    clearDrag();
     if (!e.dataTransfer || !e.dataTransfer.files.length) return;
     e.preventDefault();
     const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
@@ -778,4 +843,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

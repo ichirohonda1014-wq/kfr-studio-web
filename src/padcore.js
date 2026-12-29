@@ -112,7 +112,7 @@
 
   /**
    * 選んだボタンをそろえる（渡した配列は変えず、変えたあとの全部を返す）。
-   * how: 'left'・'top' 端をそろえる／'hgap'・'vgap' 横・縦の間を等しく（両端は動かさない。3個から）／'size' 1つ目の大きさにする
+   * how: 'left'・'right'・'top'・'bottom' 端をそろえる／'hgap'・'vgap' 横・縦の間を等しく（両端は動かさない。3個から）／'size' 1つ目の大きさにする
    */
   function arrange(items, ids, how) {
     const out = items.map((i) => ({ ...i }));
@@ -122,6 +122,10 @@
     if (how === 'left' || how === 'top') {
       const k = how === 'left' ? 'x' : 'y', v = Math.min(...xs.map((i) => i[k]));
       for (const i of xs) i[k] = v;
+    } else if (how === 'right' || how === 'bottom') {
+      const [k, len] = how === 'right' ? ['x', 'w'] : ['y', 'h'];
+      const end = Math.max(...xs.map((i) => i[k] + i[len]));
+      for (const i of xs) i[k] = int(end - i[len], 0, (k === 'x' ? MAX_W : MAX_H) - i[len], 0);
     } else if (how === 'size') {
       const first = out.find((i) => i.id === [...set][0]) || xs[0];
       for (const i of xs) { i.w = first.w; i.h = first.h; i.x = Math.min(i.x, MAX_W - i.w); i.y = Math.min(i.y, MAX_H - i.h); }
@@ -166,4 +170,4 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = KFRPadCore; else root.KFRPadCore = KFRPadCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

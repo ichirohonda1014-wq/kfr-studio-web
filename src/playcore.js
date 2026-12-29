@@ -554,6 +554,42 @@
     return 1.5 + 0.4 * (maxOrder(step) - 1);
   }
 
+  /** 再生全体の目安の長さ（等速1倍）。最後のフレームに線があれば、その動きも数える */
+  function playDuration(data, hold = 0.35) {
+    const steps = data && Array.isArray(data.steps) ? data.steps : [];
+    const frames = steps.length;
+    const last = frames ? steps[frames - 1] : null;
+    const trailing = !!(last && Array.isArray(last.arrows) && last.arrows.length);
+    const transitions = Math.max(0, frames - 1) + (trailing ? 1 : 0);
+    if (!transitions) return { frames, transitions: 0, seconds: 0, animated: false };
+    let total = 0;
+    for (let i = 0; i < transitions; i++) {
+      total += transitionSeconds(steps[i]) + (i === transitions - 1 ? hold * 2 : hold);
+    }
+    return { frames, transitions, seconds: Math.round((total + 1e-9) * 10) / 10, animated: true };
+  }
+
+  /** フレームに消すと困る中身（線・文字・エリア・コーン・解説メモ）があるか */
+  function stepHasContent(step) {
+    if (!step) return false;
+    return !!((step.arrows && step.arrows.length) ||
+      (step.texts && step.texts.length) ||
+      (step.zones && step.zones.length) ||
+      (step.cones && step.cones.length) ||
+      (typeof step.notes === 'string' && step.notes.trim().length > 0));
+  }
+
+  /** 記録内の解説メモがあるフレーム数 */
+  function frameNoteCount(rec) {
+    if (!rec) return 0;
+    let n = 0;
+    for (const id of frameIds(rec)) {
+      const s = rec[frameKey(id)];
+      if (s && typeof s.notes === 'string' && s.notes.trim()) n++;
+    }
+    return n;
+  }
+
   function planTransition(data, i) {
     const step = data.steps[i];
     const next = data.steps[i + 1];
@@ -903,10 +939,10 @@
     add, sub, mul, dist, lerp, norm, perp, pointAt, tangentAt, slicePoly, distToPoly, angleToVec, vecToAngle, fitFreehand,
     COURT_W, HALF_L, FULL_L, GOAL_Y, TOKEN_R, TOKEN_HIT_R, COURT_SPECS, viewBounds, nearestGoal,
     resolveBallEvents, advanceStep, duplicateStep, mirrorStep, takeOff, ensureToken, shotTarget, moveEnd, follow, snapReceiver, ballOrder, addLine,
-    BALL_OFFSET, sceneFromStep, arrowGeoms, movementPath, transitionSeconds, sceneAt, positionsAt,
+    BALL_OFFSET, sceneFromStep, arrowGeoms, movementPath, transitionSeconds, playDuration, stepHasContent, frameNoteCount, sceneAt, positionsAt,
     frameKey, isFrameKey, frameIds, newFrameId, toBoard, pack, newPlay, copyPlay, parseBoardFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayCore; else root.KFRPlayCore = KFRPlayCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

@@ -160,15 +160,23 @@ S.views.settings = (() => {
     ['データと保存', 'data', 'data', '保存場所 空き オフライン この端末 ディスク', 0],
     ['アプリの情報・更新', 'about', 'about', 'バージョン アップデート 更新 情報', 0],
   ];
+  const ST_MENU_LABEL = Object.fromEntries(ST_MENU.map(([k, n]) => [k, n]));
   const stNorm = (s) => String(s || '').toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
-  function stFindHtml() {
-    const q = stNorm(ST.q).trim();
+  function stFindMatches(qRaw) {
+    const q = stNorm(qRaw).trim();
     const all = ST_FIND.filter(([, sg]) => sg !== 'admin' || isAdmin());
-    const hits = q ? all.filter(([n, , , words]) => stNorm(n + ' ' + words).includes(q)) : all.filter((x) => x[4]);
-    const btn = ([n, sg, find]) => `<button class="stfind-hit" data-stfind-go="${sg}:${find}">${esc(n)}</button>`;
+    return { q, hits: q ? all.filter(([n, , , words]) => stNorm(n + ' ' + words).includes(q)) : all.filter((x) => x[4]), popular: all.filter((x) => x[4]) };
+  }
+  function stFindHtml() {
+    const { q, hits, popular } = stFindMatches(ST.q);
+    const btn = ([n, sg, find]) => `<button type="button" class="stfind-hit" data-stfind-go="${sg}:${find}">${esc(n)}${q ? `<small>${esc(ST_MENU_LABEL[sg] || '')}</small>` : ''}</button>`;
+    const empty = q && !hits.length ? `<div class="stfind-empty"><span class="muted small">見つかりませんでした。別の言葉で試してください。</span><div class="stfind-list"><span class="muted small">よく使う設定</span>${popular.map(btn).join('')}</div></div>` : '';
     return `<div class="stfind">
-      <input type="search" class="inp" id="stFind" placeholder="設定を探す（例: 色、キー、公開）" aria-label="設定を探す" value="${esc(ST.q)}" autocomplete="off">
-      <div class="stfind-list"><span class="muted small">${q ? (hits.length ? '見つかった設定' : '見つかりませんでした。別の言葉で試してください') : 'よく使う設定'}</span>${hits.map(btn).join('')}</div>
+      <div class="stfind-row">
+        <input type="search" class="inp" id="stFind" placeholder="設定を探す（例: 色、キー、公開）" aria-label="設定を探す" value="${esc(ST.q)}" autocomplete="off">
+        ${ST.q ? '<button type="button" class="stfind-clr" data-stfind-clr aria-label="検索をクリア" title="検索をクリア">×</button>' : ''}
+      </div>
+      <div class="stfind-list">${empty || `<span class="muted small">${q ? `見つかった設定（${hits.length}件・Enterで先頭へ）` : 'よく使う設定'}</span>${hits.map(btn).join('')}`}</div>
     </div>`;
   }
   /** ウェブ版: この端末に保存した映像と、取り置きの量 */
@@ -189,7 +197,23 @@ S.views.settings = (() => {
 
   function setupSummaryText() {
     const s = KFRSetupCheck.summary(setupSteps());
-    return s.complete ? '必要な準備はできています' : `あと ${s.todo}件です（✓ ${s.done}／${s.total}）`;
+    if (s.complete) return s.ask ? `必要な準備は完了（確認 ${s.ask}件）` : '必要な準備はできています';
+    return `必須あと ${s.todo}件（✓ ${s.done}完了${s.ask ? `・確認 ${s.ask}件` : ''}）`;
+  }
+  function setupProgHtml() {
+    const s = KFRSetupCheck.summary(setupSteps());
+    const req = s.done + s.todo;
+    const pct = req ? Math.round((s.done / req) * 100) : 100;
+    return `<div class="st-setup-prog" aria-label="はじめの設定の進み具合"><div class="st-setup-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${req}" aria-valuenow="${s.done}"><i style="width:${pct}%"></i></div><small>${req ? `必須 ${s.done}/${req} 完了（${pct}%）` : '確認のみ'}</small></div>`;
+  }
+  function customKeyCount() {
+    const km = (S.db.settings && S.db.settings.keymap) || {};
+    let n = 0;
+    for (const a of (typeof KEY_ACTIONS !== 'undefined' ? KEY_ACTIONS : [])) {
+      const o = km[a.id]; if (!o) continue;
+      for (const k of Object.keys(o)) if (k in a && o[k] !== undefined && o[k] !== a[k]) n++;
+    }
+    return n;
   }
   function render() {
     const s = S.db.settings;
@@ -213,11 +237,14 @@ S.views.settings = (() => {
       <nav class="stmenu" aria-label="設定のメニュー">
         <div class="ph"><span>設定</span>${S.prevTab ? '<button class="btn sm sec stback" data-stback>← 戻る</button>' : ''}</div>
         ${stFindHtml()}
+        <div class="stmenu-items">
         ${menuItems().filter(([k]) => k !== 'admin' || isAdmin()).map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"${k === cur ? ' aria-current="page"' : ''}><b>${n}</b><small>${d}</small></button>`).join('')}
+        </div>
       </nav>
       <div class="st${coach ? '' : ' ro'}" data-show="${cur}">
         <section class="panel wide" data-sg="setup" data-stfind="setup">
           <div class="ph">はじめの設定 <small>${setupSummaryText()}</small></div>
+          ${setupProgHtml()}
           <p class="muted small">現在の状態から判定できるものは自動で ✓ になります。Google ドライブの共有など、アプリの外の作業は手順に書いてあります。${isAdmin() ? '管理者の手順を出しています。' : isCoach() ? 'コーチの手順を出しています。' : '選手の手順を出しています。'}</p>
           ${KFRSetupCheck.html(setupSteps())}
         </section>
@@ -258,7 +285,7 @@ S.views.settings = (() => {
             <tbody>${codes.map((c, i) => `<tr data-coll="codes" data-id="${c.id}">
               <td><input type="color" data-k="color" value="${esc(c.color)}"></td>
               <td><input type="text" class="inp" data-k="name" value="${esc(c.name)}"></td>
-              <td><input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(c.key || '')}" title="${esc(keyUse(c.key, c.id))}">${keyUse(c.key, c.id) ? `<i class="warn" title="${esc(keyUse(c.key, c.id))}">!</i>` : ''}</td>
+              <td><div class="kcell-key"><span class="kcell-top"><input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(c.key || '')}" title="${esc(keyUse(c.key, c.id))}">${keyUse(c.key, c.id) ? `<i class="warn" title="${esc(keyUse(c.key, c.id))}">!</i>` : ''}</span>${keyUse(c.key, c.id) ? `<small class="kclash">${esc(keyUse(c.key, c.id))}</small>` : ''}</div></td>
               <td><select class="sel sm" data-k="mode"><option value="window"${c.mode === 'window' ? ' selected' : ''}>押した位置の前後</option><option value="toggle"${c.mode === 'toggle' ? ' selected' : ''}>開始/終了を押す</option></select></td>
               <td><input type="number" class="inp num" data-k="pre" min="0" max="120" step="0.5" value="${c.pre ?? 5}" ${c.mode === 'toggle' ? 'disabled' : ''}>秒</td>
               <td><input type="number" class="inp num" data-k="post" min="0" max="120" step="0.5" value="${c.post ?? 3}" ${c.mode === 'toggle' ? 'disabled' : ''}>秒</td>
@@ -339,14 +366,14 @@ S.views.settings = (() => {
         ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
         <section class="panel wide" data-sg="keys" data-stfind="keys">
-          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">初期設定に戻す</button></div>
+          <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div>${(() => { const ck = customKeyCount(); return `<button class="btn sm sec" data-kact="reset"${ck ? '' : ' disabled title="まだ変更はありません"'}>${ck ? `初期設定に戻す（${ck}件変更中）` : '初期設定のままです'}</button>`; })()}</div>
           <div class="kgrid">
             <div>
               <h4>映像プレイヤー</h4>
               <table class="tbl ktbl">
                 <tr><td><span class="kfix">Space</span> / <span class="kfix">↑</span> / <span class="kfix">↓</span></td><td colspan="2"><b>再生・一時停止</b><small class="muted">クリップの一覧では、↑・↓ は前後のクリップを選びます</small></td></tr>
                 <tr><td><span class="kfix">,</span> / <span class="kfix">.</span></td><td colspan="2"><b>微小シーク</b><small class="muted">ほぼコマ送り</small></td></tr>
-                <tr><td colspan="2" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
+                <tr><td colspan="3" class="muted small">Space と Tab で画面のボタンを押したり、ボタンの間を移ったりはしません（Space はいつでも再生・停止）。ボタンや選択欄を押した後でも、キーは映像の操作に使われます。</td></tr>
                 ${keymap().map((k) => 'key' in k ? `<tr><td><button class="kcap" data-krec="${k.id}:key" aria-label="${esc(k.name)}のキー">${esc(comboLabel(k.key))}</button>${keyClash(k)}</td>
                   <td colspan="2"><b>${esc(k.name)}</b><small class="muted">映像の右下のボタンと同じ</small></td></tr>` : `<tr><td><button class="kcap" data-krec="${k.id}:back" aria-label="${esc(k.name)}（戻る）のキー">${esc(comboLabel(k.back))}</button> / <button class="kcap" data-krec="${k.id}:fwd" aria-label="${esc(k.name)}（進む）のキー">${esc(comboLabel(k.fwd))}</button>${keyClash(k)}</td>
                   <td><b>${esc(/\d/.test(k.name) ? k.label : k.name)}</b><small class="muted">${k.speed ? `押している間 ${k.speed}倍で${k.speed < 1 ? 'ゆっくり' : '速く'}進む（戻る）。離すと止まる` : '1回押すごとに1回とぶ（押し続けても1回）'}</small></td>
@@ -390,7 +417,7 @@ S.views.settings = (() => {
 
   // ---------------------------------------------------------------- キー操作の割り当て
   /** プレイヤーのキーが、コード・ラベルのキーと重なっていないか */
-  function keyClash(k) {
+  function keyClashList(k) {
     const hits = [];
     for (const c of [k.back, k.fwd, k.key]) {
       if (!c || c.includes('+')) continue;
@@ -401,7 +428,13 @@ S.views.settings = (() => {
       if (c === '1' || c === '2') hits.push('フィルムスタディのチームボタン');
       if (RESERVED[c]) hits.push(`標準の「${RESERVED[c]}」`);
     }
-    return hits.length ? `<i class="warn" title="${esc(hits.join('・'))}のキーと重なっています。映像の操作が優先されます">!</i>` : '';
+    return hits;
+  }
+  function keyClash(k) {
+    const hits = keyClashList(k);
+    if (!hits.length) return '';
+    const msg = `${hits.join('・')}と重複（映像の操作が優先）`;
+    return `<i class="warn" title="${esc(hits.join('・'))}のキーと重なっています。映像の操作が優先されます">!</i><small class="kclash">${esc(msg)}</small>`;
   }
   function saveKeymap(id, side, combo) {
     const km = { ...(S.db.settings.keymap || {}) };
@@ -538,13 +571,49 @@ S.views.settings = (() => {
     return KFRCodeTable.parseCodeTable(text, { reservedKeys });
   }
 
+  function bulkDiff(cur, rows) {
+    const left = [...cur];
+    let added = 0, kept = 0;
+    for (const row of rows) {
+      const j = left.findIndex((c) => c.name === row.name);
+      if (j >= 0) { left.splice(j, 1); kept++; } else added++;
+    }
+    return { added, kept, removed: left };
+  }
+  function renderBulkPreview(lid, text) {
+    const { rows, problems } = parseTSV(text);
+    const cur = listCodes(lid);
+    const d = bulkDiff(cur, rows);
+    const hitClips = d.removed.length ? S.db.clips.filter((c) => d.removed.some((x) => x.id === c.codeId)).length : 0;
+    const warn = problems.length > 0 || d.removed.length > 0;
+    const shownProbs = problems.slice(0, 8);
+    return `<div class="bulk-prev${warn ? ' has-warn' : ''}" role="status" aria-live="polite">
+      <div class="bulk-sum"><b>変更の予定</b>
+        <span>新規 <b>${d.added}</b>件</span>
+        <span>更新 <b>${d.kept}</b>件</span>
+        <span${d.removed.length ? ' class="errt"' : ''}>削除 <b>${d.removed.length}</b>件</span>
+        ${problems.length ? `<span class="bdg warn">確認 ${problems.length}件</span>` : '<span class="bdg ok">問題なし</span>'}
+      </div>
+      ${d.removed.length ? `<div class="small muted">削除予定: ${esc(d.removed.map((x) => x.name).join('、'))}${hitClips ? `（${hitClips}本のクリップは「コードなし」になります）` : ''}</div>` : ''}
+      ${shownProbs.length ? `<ul class="bulk-probs">${shownProbs.map((x) => `<li><span class="mono">${x.line}行目</span>: ${esc(x.what)}</li>`).join('')}${problems.length > shownProbs.length ? `<li>ほか ${problems.length - shownProbs.length}件あります</li>` : ''}</ul>` : ''}
+    </div>`;
+  }
   async function bulkEdit(lid, text) {
+    const init = text ?? listTSV(lid);
     const r = await modal(`「${listName(lid)}」をまとめて編集`, `
       <p class="muted small" style="margin:0 0 8px;line-height:1.7">1行に1つのコード。Excel・スプレッドシートからそのまま貼り付けられます（タブ区切り。カンマ区切りや「名前だけ」でもOK）。<br>
       列: <b>名前</b> ・ キー（英数字1文字）・ 作り方（前後 / 開始/終了）・ 前(秒) ・ 後(秒) ・ 色（#RRGGBB）。行の順番がボタンの並びになります。<br>
       同じ名前のコードは今のコードを書き換えるので、作ったクリップとのつながりは残ります。表から消したコードは削除されます。</p>
-      <textarea class="inp mono" name="tsv" rows="16" spellcheck="false">${esc(text ?? listTSV(lid))}</textarea>`,
-    [['cancel', 'キャンセル', 'sec'], ['copy', '表をコピー', 'sec'], ['ok', '保存', '']], { width: 760 });
+      <textarea class="inp mono" name="tsv" rows="14" spellcheck="false">${esc(init)}</textarea>
+      <div id="bulkPrev">${renderBulkPreview(lid, init)}</div>`,
+    [['cancel', 'キャンセル', 'sec'], ['copy', '表をコピー', 'sec'], ['ok', '保存', '']], {
+      width: 760,
+      onOpen: (ov) => {
+        const ta = ov.querySelector('textarea[name="tsv"]');
+        const prev = ov.querySelector('#bulkPrev');
+        if (ta && prev) ta.addEventListener('input', () => { prev.innerHTML = renderBulkPreview(lid, ta.value); });
+      },
+    });
     if (r.act === 'copy') {
       try { await navigator.clipboard.writeText(r.vals.tsv); toast('コピーしました。スプレッドシートに貼り付けられます'); } catch (_) {}
       return bulkEdit(lid, r.vals.tsv);
@@ -642,14 +711,22 @@ S.views.settings = (() => {
     const roleOf = (e) => (e === S.owner ? 'admin' : (get('members', e) || {}).role || 'player');
     const order = { admin: 0, coach: 1, player: 2 };
     const list = [...people.values()].filter((p) => !isOut(p.email)).sort((a, b) => order[roleOf(a.email)] - order[roleOf(b.email)] || a.email.localeCompare(b.email));
+    const counts = { admin: 0, coach: 0, player: 0 };
+    for (const p of list) counts[roleOf(p.email)] = (counts[roleOf(p.email)] || 0) + 1;
     const admin = isAdmin();
-    return `<div class="mlist">${list.map((p) => `<div class="mrow" data-member="${esc(p.email)}">
-        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}</b><small>${esc([emailText(p.email), p.email === S.owner && '一番の管理者', !p.joined && 'まだアプリで開いていません'].filter(Boolean).join(' ・ '))}</small></div>
+    return `<div class="mstats"><span>全 <b>${list.length}人</b></span><span>管理者 <b>${counts.admin}</b></span><span>コーチ <b>${counts.coach}</b></span><span>選手 <b>${counts.player}</b></span></div>
+      <div class="mlist">${list.map((p) => `<div class="mrow" data-member="${esc(p.email)}">
+        <div class="mem"><b>${esc(p.name || p.email.split('@')[0])}${p.email === S.me ? ' <span class="bdg sub">自分</span>' : ''}</b><small>${esc([emailText(p.email), p.email === S.owner && '一番の管理者', !p.joined && 'まだアプリで開いていません'].filter(Boolean).join(' ・ '))}</small></div>
         ${admin && p.email !== S.owner && p.email !== S.me
-          ? `<select class="sel sm" data-mrole>${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
+          ? `<select class="sel sm" data-mrole aria-label="${esc(p.name || p.email.split('@')[0])}さんの権限">${['player', 'coach', 'admin'].map((r) => `<option value="${r}"${roleOf(p.email) === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}</select>`
           : `<span class="bdg sub">${ROLE[roleOf(p.email)]}</span>`}
         ${admin && p.email !== S.owner && p.email !== S.me ? '<button class="btn sm sec" data-mact="out">外す</button>' : ''}
       </div>`).join('')}</div>
+      <details class="mrole-help"><summary>権限の違い（管理者・コーチ・選手）</summary><ul>
+        <li><b>管理者</b>: すべての操作と、メンバーの権限変更・トリミング設定ができます。</li>
+        <li><b>コーチ</b>: 分析・クリップ・選手に送る・コードとラベルの編集・他の人のクリップ削除ができます。</li>
+        <li><b>選手</b>: 試合映像・プレイリストの視聴と、自分のクリップ作りができます。</li>
+      </ul></details>
       ${admin ? outHTML([...people.values()].filter((p) => isOut(p.email))) : ''}
       ${handoverHTML()}
       ${admin ? `<div class="addrow"><button class="btn sm sec" data-acct="audit" title="誰が・いつ・何を変えたか（権限がなくて無視した変更も）">変更の記録を見る</button></div>` : ''}
@@ -677,7 +754,7 @@ S.views.settings = (() => {
         <input type="text" class="inp" data-k="name" value="${esc(l.name)}">
         <input type="text" class="inp key" data-k="key" maxlength="1" value="${esc(l.key || '')}" placeholder="キー" title="${esc(keyUse(l.key, l.id))}">${keyUse(l.key, l.id) ? `<i class="warn" title="${esc(keyUse(l.key, l.id))}">!</i>` : ''}
         <span class="ops"><button data-mv="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${i === ls.length - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></span>
-      </div>`).join('')}
+      </div>${keyUse(l.key, l.id) ? `<small class="kclash">${esc(keyUse(l.key, l.id))}</small>` : ''}`).join('')}
       ${g.id ? `<div class="addrow"><input type="text" class="inp" data-newlabel="${g.id}" placeholder="${g.name === '選手' ? '例：#4 田中' : '新しいラベル'}"><button class="btn sm sec" data-addlabel="${g.id}">追加</button></div>` : ''}
       ${held ? `<button class="btn sm sec lpaste" data-lclip="paste" data-gid="${g.id}">ここに貼り付け（${LS.clip.ids.length}個）</button>` : ''}
     </div>`;
@@ -792,6 +869,15 @@ S.views.settings = (() => {
   });
   // キー欄は押したキーをそのまま入れる（日本語入力でも英字になるように）
   el.addEventListener('keydown', (e) => {
+    if (e.target.id === 'stFind') {
+      if (e.key === 'Enter' && !e.isComposing) {
+        const { hits } = stFindMatches(e.target.value);
+        if (hits.length) { e.preventDefault(); const [, sg, find] = hits[0]; try { localStorage.setItem('kfr.stMenu', sg); } catch (_) {} ST.hit = find; render(); }
+      } else if (e.key === 'Escape' && ST.q) {
+        e.preventDefault(); e.stopPropagation(); ST.q = ''; render(); const inp = $('#stFind', el); if (inp) inp.focus();
+      }
+      return;
+    }
     if (e.key === 'Enter' && e.target.id === 'newTeam') { e.preventDefault(); return teamAction('add'); }
     if (e.target.dataset.k !== 'key') { if (e.key === 'Enter' && e.target.id === 'newCode') addCode(); if (e.key === 'Enter' && e.target.dataset.newlabel !== undefined) addLabel(e.target.dataset.newlabel); return; }
     if (e.key === 'Tab') return;
@@ -814,6 +900,7 @@ S.views.settings = (() => {
     if (pickClick(e)) return;
     const lcb = e.target.closest('[data-lclip]'); if (lcb) return clipAction(lcb.dataset.lclip, lcb);
     if (e.target.closest('[data-stback]')) { setTab(S.prevTab || 'library'); return; }
+    if (e.target.closest('[data-stfind-clr]')) { ST.q = ''; render(); const inp = $('#stFind', el); if (inp) inp.focus(); return; }
     const fg = e.target.closest('[data-stfind-go]');
     if (fg) { const [sg, find] = fg.dataset.stfindGo.split(':'); try { localStorage.setItem('kfr.stMenu', sg); } catch (_) {} ST.hit = find; render(); return; }
     const sa = e.target.closest('[data-setup-act]');
@@ -879,4 +966,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

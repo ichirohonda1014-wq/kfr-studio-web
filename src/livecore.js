@@ -591,13 +591,25 @@
     if (c.error) return c.error === 'unassigned' ? 'unassigned' : 'error';
     return c.warnings.length ? 'warn' : 'synced';
   }
+  /** 状態ごとの本数（確認画面の絞り込みや確定前の件数表示に使う） */
+  function statusCounts(s, games) {
+    const c = { total: 0, open: 0, unassigned: 0, error: 0, warn: 0, synced: 0, confirmed: 0, changed: 0, ready: 0, hold: 0 };
+    for (const r of live(s)) {
+      const st = status(s, r, games);
+      c.total += 1;
+      c[st] += 1;
+      if (st === 'open' || st === 'unassigned' || st === 'error') c.hold += 1;
+      else c.ready += 1;
+    }
+    return c;
+  }
 
   const KFRLive = {
     VERSION, create, period, running, elapsed, nextName, startPeriod, endPeriod, reopenPeriod, cancelPeriod,
     record, live, openRecords, codeDef, labelDef, pressCode, addRecord, endRecord, setDeleted, editRecord, withLabel, pressLabel,
     overdue, longPeriod, clockWentBack, addMark, removeMark,
     segments, segment, segmentAt, segmentEnd, segmentNotes, anchorsOf, mapMs, place, setAnchor, removeAnchor, assignGame, splitSegment, joinSegment,
-    convert, clipId, plan, pick, wanted, sameClip, markConfirmed, unconfirm, status,
+    convert, clipId, plan, pick, wanted, sameClip, markConfirmed, unconfirm, status, statusCounts,
     FLAGS, SIDES, SIDE_KEY, guessSide, targetsOf,
     SITUATIONS, DEFENSES, COVERAGES, QUALITIES, ENDS, DEAD_KEY, isCascade, possId, possessions, currentPoss, possOf, toggleDead, setPossTag, setCoverage, pressFlag, setSpot, setSide, codeShown, shotOf, stats,
   };
@@ -605,4 +617,4 @@
   else root.KFRLive = KFRLive;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

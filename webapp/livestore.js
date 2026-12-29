@@ -85,4 +85,4 @@
   else root.KFRLiveStore = KFRLiveStore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

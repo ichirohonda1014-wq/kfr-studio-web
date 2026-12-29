@@ -285,7 +285,9 @@ S.views.share = (() => {
     if (!trackCfg()) return `<div class="sp-note">${isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください。' : '管理者が「⚙ 選手への共有の設定」で、視聴の記録を設定する必要があります。'}</div>`;
     if (!SH.cleanRoster(page.roster).length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm" data-pa="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
     if (!shares.length) return '<div class="empty sm">まだまとめがありません。「中身」タブでまとめを作って公開すると、ここに視聴状況が出ます。<br><button class="btn sm sec" data-pa-tab="items" style="margin-top:8px">中身タブへ</button></div>';
-    return `<div class="sp-bar"><button class="btn sec sm" data-pa="reload">読み直す</button></div>
+    const at = Z.views && Z.views.at ? new Date(Z.views.at) : null;
+    const atText = at ? `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}` : '';
+    return `<div class="sp-bar sp-vbar"><button class="btn sec sm" data-pa="reload"${Z.viewsLoading ? ' disabled' : ''}>${Z.viewsLoading ? '読み込み中…' : '読み直す'}</button>${atText ? `<span class="muted small">取得 ${esc(atText)}</span>` : ''}</div>
       <div class="sp-card">${shares.map((sh) => `<div class="sp-it"><span class="t">${esc(sh.title || '（題名なし）')}</span>${viewsButton(page, sh, SH.resolveItems(sh, S.db, { clipTitle }))}</div>`).join('')}</div>`;
   }
   function shareCard(page, sh) {
@@ -328,7 +330,7 @@ S.views.share = (() => {
     if (!t || !cfg().apiKey) return false;
     if (!force && Z.views && Date.now() - Z.views.at < 120000) return true;
     if (Z.viewsLoading) return false;
-    Z.viewsLoading = true;
+    Z.viewsLoading = true; render();
     try {
       const csv = await api.shareViews({ apiKey: cfg().apiKey, viewerUrl: cfg().viewerUrl, sheetId: t.sheet });
       Z.views = { at: Date.now(), recs: SH.viewRecords(csv) };
@@ -337,6 +339,20 @@ S.views.share = (() => {
       Z.views = { at: Date.now(), recs: Z.views && Z.views.recs, err: e.message || String(e) };
       return false;
     } finally { Z.viewsLoading = false; render(); }
+  }
+  /** ほかの選手サイト・選手ページに登録済みの名簿（取り込みボタン用） */
+  function rosterSources(excludeId) {
+    const out = [];
+    if (excludeId !== KFRSite.PAGE) {
+      const sNames = SH.cleanRoster(KFRSite.siteOf(S.db).roster);
+      if (sNames.length) out.push({ label: '選手サイトの名簿', names: sNames });
+    }
+    for (const p of pages()) {
+      if (p.id === excludeId) continue;
+      const pNames = SH.cleanRoster(p.roster);
+      if (pNames.length) out.push({ label: `「${p.name || '（名前なし）'}」の名簿`, names: pNames });
+    }
+    return out;
   }
   const ago = (ms) => {
     if (!ms) return '';
@@ -358,21 +374,48 @@ S.views.share = (() => {
       <td>${x.seen}/${x.total}本</td><td>${x.opens}回</td><td class="muted">${esc(ago(x.last))}</td></tr>`;
     const group = (title, list, cls) => list.length ? `<div class="sp-vw-g ${cls}"><div class="sp-vw-gh">${title}（${list.length}人）</div><table class="sp-vw">${list.map(row).join('')}</table></div>` : '';
     const rows = st ? st.rows : [];
+    const unseenNames = rows.filter((x) => !x.done).map((x) => x.name);
+    const midCount = rows.filter((x) => x.opens && !x.done).length;
+    const okPct = st && st.total ? Math.round((st.done / st.total) * 100) : 0;
+    const midPct = st && st.total ? Math.min(100 - okPct, Math.round((midCount / st.total) * 100)) : 0;
     await modal(`視聴状況: ${sh.title || '（題名なし）'}`, `
       ${err ? `<div class="sp-note">${esc(err)}</div>` : ''}
-      ${st ? `<div class="sp-vw-sum"><b>${st.done}</b> / ${st.total}人 が全部見ました ・ 開いた人 ${st.opened}人</div>` : ''}
+      ${st ? `<div class="sp-vw-sum"><div class="sp-vw-sumh"><span><b>${st.done}</b> / ${st.total}人 が全部見ました（${okPct}%） ・ 開いた人 ${st.opened}人</span>${unseenNames.length ? `<button type="button" class="btn sec sm" data-vwcopy>まだ見ていない人の名前をコピー（${unseenNames.length}人）</button>` : ''}</div>
+        <div class="sp-vw-bar" aria-hidden="true"><i class="ok" style="width:${okPct}%"></i><i class="mid" style="width:${midPct}%"></i></div></div>` : ''}
       ${group('✗ まだ開いていない', rows.filter((x) => !x.opens), 'no')}
       ${group('△ 開いたが途中', rows.filter((x) => x.opens && !x.done), 'mid')}
       ${group('✓ 全部見た', rows.filter((x) => x.done), 'ok')}
       ${st && st.extra.length ? group('一覧にない名前で見た人', st.extra, 'mid') : ''}
       <p class="muted small">「全部見た」＝このまとめのクリップを全部、最後近くまで再生した人。回数＝このまとめを開いた回数。記録は選手が名前を選んだ端末から届きます（届くまで1分ほどかかることがあります）。選手が名前を選び間違えると、ほかの人の記録になります。</p>`,
-    [['roster', '名前の一覧を直す', 'sec'], ['ok', '閉じる', '']], { width: 600 }).then(async (r) => { if (r.act === 'roster') await editRoster(get('sharePages', page.id)); });
+    [['roster', '名前の一覧を直す', 'sec'], ['ok', '閉じる', '']], { width: 620, onOpen: (ov) => {
+      const btn = ov.querySelector('[data-vwcopy]');
+      if (btn) btn.addEventListener('click', () => copy(unseenNames.join('\n')));
+    } }).then(async (r) => { if (r.act === 'roster') await editRoster(get('sharePages', page.id)); });
   }
   async function editRoster(page) {
+    const sources = rosterSources(page.id);
     const r = await modal(`名前の一覧: ${page.name || ''}`, `
       <p class="muted small" style="margin-top:0">この選手ページを見る人の名前を、1行に1人ずつ入れてください。選手は初めて開いたときに、この一覧から自分の名前を選びます（その端末が覚えます）。<br>見たこと（開いた回数・見たクリップ）はコーチに伝わる、と選手の画面にも出ます。</p>
-      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(SH.cleanRoster(page.roster).join('\n'))}</textarea>`,
-    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
+      ${sources.length ? `<div class="sp-rtools"><span class="small muted">ほかの名簿から取り込む：</span>${sources.map((s, i) => `<button type="button" class="btn sec sm" data-rsrc="${i}">${esc(s.label)}（${s.names.length}人）</button>`).join('')}</div>` : ''}
+      <textarea class="inp" name="roster" rows="12" placeholder="山田太郎&#10;佐藤次郎">${esc(SH.cleanRoster(page.roster).join('\n'))}</textarea>
+      <div class="sp-rstat small muted" id="spRstat"></div>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 500, onOpen: (ov) => {
+      const ta = ov.querySelector('textarea[name="roster"]');
+      const st = ov.querySelector('#spRstat');
+      const sync = () => {
+        const info = SH.rosterStats(ta.value);
+        st.textContent = `現在 ${info.count}人` + (info.dups ? `（重複 ${info.dups}件は保存時に自動で1つにまとまります）` : '');
+      };
+      ta.addEventListener('input', sync);
+      ov.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-rsrc]'); if (!b) return;
+        const src = sources[+b.dataset.rsrc]; if (!src) return;
+        const merged = SH.cleanRoster([...SH.cleanRoster(ta.value), ...src.names]);
+        ta.value = merged.join('\n');
+        sync();
+      });
+      sync();
+    } });
     if (r.act !== 'ok') return;
     const roster = SH.cleanRoster(r.vals.roster);
     put('sharePages', { id: page.id, roster });
@@ -694,7 +737,7 @@ S.views.share = (() => {
   }
 
   // ------------------------------------------------------------ 選手サイト（src/siteadmin.js）
-  const SITE = createSiteAdmin({ ui: UI, cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, cutting: Z.cutting, canCut, render, changedSince: siteChanged,
+  const SITE = createSiteAdmin({ ui: UI, cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, viewsLoading: () => Z.viewsLoading, rosterSources, cutting: Z.cutting, canCut, render, changedSince: siteChanged,
     open: () => { Z.page = KFRSite.PAGE; render(); } });
 
   /**
@@ -717,4 +760,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

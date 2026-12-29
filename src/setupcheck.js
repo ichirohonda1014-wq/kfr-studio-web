@@ -62,9 +62,12 @@
   const ACT_LABEL = { profile: '名前を入れる', share: 'Google ドライブで共有設定を開く', members: 'メンバーを開く', key: '選手に送るを開く', site: '選手に送るを開く', codes: 'コード設定を開く' };
   /** 手順の一覧の HTML（設定画面・最初の画面で共通） */
   function html(list) {
-    return `<ol class="setup-list">${(list || []).map((x) => `<li class="setup-it ${x.state}">
+    const arr = list || [];
+    const s = summary(arr);
+    const doneNote = s.complete && s.total ? '<p class="small ok-note">必要な準備はそろっています。いつでも使い始められます。</p>' : '';
+    return `${doneNote}<ol class="setup-list">${arr.map((x, i) => `<li class="setup-it ${x.state}">
       <span class="setup-mark" aria-hidden="true">${MARK[x.state] || '・'}</span>
-      <span class="setup-body"><b>${esc(x.title)}</b>${x.state === 'todo' ? ' <span class="bdg warn">まだです</span>' : x.state === 'ask' ? ' <span class="bdg sub">確認</span>' : ''}
+      <span class="setup-body"><b>${i + 1}. ${esc(x.title)}</b>${x.state === 'done' ? ' <span class="bdg ok">完了</span>' : x.state === 'todo' ? ' <span class="bdg warn">まだです</span>' : x.state === 'ask' ? ' <span class="bdg sub">確認</span>' : ''}
       <small>${esc(x.detail)}</small></span>
       ${x.act && x.state !== 'done' ? `<button type="button" class="btn sm sec" data-setup-act="${esc(x.act)}">${esc(ACT_LABEL[x.act] || '開く')}</button>` : ''}
     </li>`).join('')}</ol>`;
@@ -74,4 +77,4 @@
   else root.KFRSetupCheck = KFRSetupCheck;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

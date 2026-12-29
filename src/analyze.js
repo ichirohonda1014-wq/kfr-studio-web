@@ -16,6 +16,40 @@ function spokenClip({ i, n, title, team = '', period = '', start, end }) {
 function spokenTimeline({ who, n, sel = '' }) {
   return `${who}のタイムライン。クリップ${n}本。${n ? 'Tab で同じ行の次、Shift と Tab で前のクリップを選びます。' : ''}${sel ? `選択中: ${sel}` : ''}`;
 }
+/** 今の表示幅に対応するズームボタンのキー（'all' / '600' / '120' / '30' / ''） */
+function activeZoomKey(viewDur, totalDur) {
+  if (!totalDur || totalDur <= 0 || !viewDur || viewDur >= totalDur - 0.5) return 'all';
+  for (const sec of [600, 120, 30]) {
+    const target = Math.min(sec, totalDur);
+    if (target < totalDur - 0.5 && Math.abs(viewDur - target) <= Math.max(1, target * 0.04)) return String(sec);
+  }
+  return '';
+}
+/** 記録中に付いているラベルの表示文（3個まで出して残りは件数） */
+function formatRecPending(names) {
+  const xs = (names || []).filter(Boolean);
+  if (!xs.length) return '';
+  return xs.length <= 3 ? xs.join('・') : `${xs.slice(0, 2).join('・')} ほか${xs.length - 2}個`;
+}
+/** クリップの開始・終了の妥当性。問題なければ ''、だめなら理由の文 */
+function validateClipRange(start, end) {
+  if (end <= start) return '終了時刻が開始時刻より前になっています';
+  if (end - start < 0.3) return '開始と終了は 0.3秒以上あけてください';
+  return '';
+}
+/** 「この試合のクリップ」の絞り込み（'' = すべて、'__unlabeled' = ラベルなしのみ、その他 = 行キー一致） */
+function filterGameClips(clips, filterVal, rowKeyFn) {
+  if (!filterVal) return clips;
+  if (filterVal === '__unlabeled') return clips.filter((c) => !(c.labels && c.labels.length));
+  return clips.filter((c) => rowKeyFn(c) === filterVal);
+}
+/** 拡大表示中のタイムラインで、選んだクリップが範囲外なら見える位置へ移動する（表示秒） */
+function panViewToRange(viewStart, viewDur, totalDur, clipStart, clipEnd) {
+  if (!totalDur || viewDur >= totalDur - 0.5) return 0;
+  const pad = Math.min(viewDur * 0.15, 10);
+  if (clipEnd >= viewStart + pad * 0.25 && clipStart <= viewStart + viewDur - pad * 0.25) return viewStart;
+  return Math.max(0, Math.min(totalDur - viewDur, clipStart - pad));
+}
 
 S.views.analyze = (() => {
   const el = $('#tab-analyze');
@@ -34,7 +68,7 @@ S.views.analyze = (() => {
     cutStart: null,      // トリミング: 「ここからトリミング」を押した位置（管理者）
     showCuts: false,     // トリミングも再生する（管理者が自分の画面で確かめるとき）
     tlh: (() => { try { return +localStorage.getItem('kfr.tlh') || 200; } catch (_) { return 200; } })(), // タイムラインの高さ
-    manualView: 0, lastNow: 0,
+    manualView: 0, lastNow: 0, hover: null, zoomKey: null,
   };
 
   // ---------------------------------------------------------------- 骨組み
@@ -84,7 +118,7 @@ S.views.analyze = (() => {
               <span class="muted small" id="anTLHint"></span>
               <button type="button" class="link" id="anHelp" title="キーボード操作の早見表（タイムラインの操作も書いてあります）">操作の説明（?）</button>
               <div class="hspacer"></div>
-              <div class="seg sm" id="anZoom" title="タイムラインの表示範囲"><button data-z="all">全体</button><button data-z="600">10分</button><button data-z="120">2分</button><button data-z="30">30秒</button></div>
+              <div class="seg sm" id="anZoom" title="タイムラインの表示範囲"><button data-z="all" class="on" aria-pressed="true">全体</button><button data-z="600" aria-pressed="false">10分</button><button data-z="120" aria-pressed="false">2分</button><button data-z="30" aria-pressed="false">30秒</button></div>
             </div>
             <div class="tl-scroll"><canvas id="anTL" role="img" aria-label="タイムライン"></canvas></div>
           </div>
@@ -164,7 +198,7 @@ S.views.analyze = (() => {
     if (changedGame) {
       A.who = null; A.active = {}; A.pending = {}; A.selId = null;
       A.period = gamePref(gameId).period || '1Q';
-      A.view = { start: 0, dur: 0 }; A.viewKey = null; // 次に描くとき、トリミングを詰めた長さに合わせる（fitView）
+      A.view = { start: 0, dur: 0 }; A.viewKey = null; A.zoomKey = null; A.hover = null; // 次に描くとき、トリミングを詰めた長さに合わせる（fitView）
     }
     renderAll();
     $('#anMsg').classList.add('hidden');
@@ -196,15 +230,20 @@ S.views.analyze = (() => {
     if (!has) { KFRPads.setUsable(false); return; }
     $$('#anPeriod button').forEach((b) => pressBtn(b, b.dataset.p === A.period));
     $('#anPeriod').classList.toggle('hidden', mode() === 'study'); // フィルムスタディでは期を選ばない
-    renderMode(); renderCuts(); renderWho(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); updateRate(); updatePlayBtn(); renderCont();
+    renderMode(); renderCuts(); renderWho(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); updateRate(); updatePlayBtn(); updateZoomBtns(); renderCont();
   }
 
   function fillListFilter() {
-    const sel = $('#anListCode'), cur = sel.value;
-    const used = new Set(gameClips().map(rowKey));
+    const sel = $('#anListCode'); if (!sel || document.activeElement === sel) return;
+    const cur = sel.value;
+    const all = gameClips();
+    const used = new Set(all.map(rowKey));
+    const nUnlabeled = all.filter((c) => !(c.labels && c.labels.length)).length;
     const opts = rows().filter((r) => used.has(r.id) || r.id.startsWith('team:'));
-    sel.innerHTML = '<option value="">すべて</option>' + opts.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
-    sel.value = opts.some((r) => r.id === cur) ? cur : '';
+    sel.innerHTML = '<option value="">すべて</option>' +
+      (nUnlabeled ? `<option value="__unlabeled">ラベルなしのみ（${nUnlabeled}本）</option>` : '') +
+      opts.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
+    sel.value = (cur === '__unlabeled' && nUnlabeled) || opts.some((r) => r.id === cur) ? cur : '';
   }
 
   // ---- タイムラインは各自のもの（ver2。決まりは src/merge.js の timelineClips・データ仕様書 5.9）
@@ -432,6 +471,16 @@ S.views.analyze = (() => {
   /** 今のモードの小さな表示（変えるのは試合映像タブの「編集 ▾」から） */
   const modeHint = () => `<small class="mhint" title="分析のモードです。変えるには、試合名の横の「⚙ 分析の設定」を押してください">分析のモード: ${esc(MODES[mode()])}</small>`;
 
+  /** 別ウィンドウの上の帯を最新の状態にそろえる */
+  function syncPadStatus() {
+    const g = curGame(); if (!g) return;
+    const recIds = Object.keys(A.active);
+    const recNames = recIds.map((id) => (activeInfo(id) || {}).name).filter(Boolean);
+    const c = get('clips', A.selId);
+    const selText = A.sel.size > 1 ? `選択中: ${A.sel.size}本` : c ? `選択中: ${clipTitle(c)}` : 'クリップ未選択';
+    KFRPads.status(gameLabel(g), recIds.length, { recNames, selText });
+  }
+
   function renderCodes() {
     const g = curGame();
     if (!g) return;
@@ -440,7 +489,7 @@ S.views.analyze = (() => {
     const bar = KFRPads.barHTML(g);
     if (A.barHTML !== bar) { A.barHTML = bar; A.ui.anPadBar.innerHTML = bar; } // 選んでいる途中の欄を作り直さない
     KFRPads.setUsable(S.tab === 'analyze');
-    KFRPads.status(gameLabel(g), Object.keys(A.active).length);
+    syncPadStatus();
     const pad = KFRPads.current(g);
     A.ui.anCodes.classList.toggle('haspad', !!pad);
     if (mode() === 'study') {
@@ -478,8 +527,16 @@ S.views.analyze = (() => {
     const ids = Object.keys(A.active);
     $('#anRecs').innerHTML = ids.map((id) => {
       const c = activeInfo(id);
-      return c ? `<span style="--c:${esc(c.color)}">● ${esc(c.name)} <b data-recsince="${id}"></b><button type="button" class="rec-x" data-reccancel="${esc(id)}" title="この記録を取り消す（クリップを作りません）" aria-label="記録を取り消す">×</button></span>` : '';
+      if (!c) return '';
+      const pNames = [...(A.pending[id] || [])].map((lid) => (label(lid) || {}).name).filter(Boolean);
+      const pText = formatRecPending(pNames);
+      return `<span style="--c:${esc(c.color)}">● ${esc(c.name)} <b data-recsince="${esc(id)}"></b>${pText ? `<em class="rec-lbls" title="終了すると付くラベル: ${esc(pNames.join('・'))}">🏷 ${esc(pText)}</em>` : ''}<button type="button" class="rec-stop" data-recstop="${esc(id)}" title="ここで記録を終了してクリップを作成" aria-label="${esc(c.name)}の記録を終了してクリップを作成">■ 終了</button><button type="button" class="rec-x" data-reccancel="${esc(id)}" title="この記録を取り消す（クリップを作りません）" aria-label="${esc(c.name)}の記録を取り消す">×</button></span>`;
     }).join('');
+  }
+  function finishRec(id) {
+    if (!(id in A.active)) return;
+    endRec(id, A.player.time);
+    renderCodes(); renderLabels();
   }
   function cancelRec(id) {
     if (!(id in A.active)) return;
@@ -508,6 +565,7 @@ S.views.analyze = (() => {
     const hasPad = !!KFRPads.current(curGame());
     if (A.ui.anLabels.parentElement) A.ui.anLabels.parentElement.classList.toggle('hidden', hasPad);
     if (hasPad) { A.ui.anLabels.innerHTML = ''; return renderCodes(); } // ラベルのボタンも配置の中にある
+    if (rec) renderRecs();
     // 使えないとき（クリップを選んでいない・他の人のクリップ）は、見出し1行にして、使える条件を添える
     const panel = A.ui.anLabels.closest('[data-foldp]');
     if (panel) panel.classList.toggle('unusable', !can);
@@ -539,10 +597,18 @@ S.views.analyze = (() => {
     return parts.join('');
   }
 
+  /** 前・次ボタンでたどるクリップの並び（絞り込み中で選択クリップが含まれればその並び） */
+  function navList() {
+    const f = $('#anListCode') ? $('#anListCode').value : '';
+    const filtered = filterGameClips(gameClips(), f, rowKey);
+    return filtered.some((x) => x.id === A.selId) ? filtered : gameClips();
+  }
+
   function renderSel() {
     const box = $('#anSel');
     for (const id of [...A.sel]) if (!get('clips', id)) A.sel.delete(id);
     box.classList.remove('unusable');
+    syncPadStatus();
     if (A.sel.size > 1) {
       const ids = [...A.sel];
       const dur = ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0);
@@ -566,13 +632,19 @@ S.views.analyze = (() => {
       return;
     }
     const c = get('clips', A.selId);
+    const navHtmlFor = (clip) => {
+      const list = navList(), idx = list.findIndex((x) => x.id === clip.id);
+      return list.length > 1 && idx >= 0
+        ? `<span class="an-nav"><button type="button" data-s="prev" title="前のクリップへ"${idx <= 0 ? ' disabled' : ''} aria-label="前のクリップへ">‹</button><small>${idx + 1}/${list.length}</small><button type="button" data-s="next" title="次のクリップへ"${idx >= list.length - 1 ? ' disabled' : ''} aria-label="次のクリップへ">›</button></span>`
+        : '';
+    };
     if (c && !isMine(c)) { // 他の人のタイムラインのクリップ: 見るだけ。複製できる
       const ls0 = (c.labels || []).map(label).filter(Boolean);
       const cd = code(c.codeId);
       const what = [c.side ? studyTeams(curGame())[c.side] : '', cd ? cd.name : '', c.period || ''].filter(Boolean).join(' ・ ');
       const done = myClips().some((m) => m.copiedFrom === c.id);
       box.innerHTML = `
-        <div class="ph">選択中のクリップ<small>${esc(whoName(KFRMerge.timelineOwner(c)))}のタイムライン ・ ${esc(fmtDur(c.end - c.start))}</small><div class="hspacer"></div><button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button></div>
+        <div class="ph">選択中のクリップ<small>${esc(whoName(KFRMerge.timelineOwner(c)))}のタイムライン ・ ${esc(fmtDur(c.end - c.start))}</small><div class="hspacer"></div>${navHtmlFor(c)}<button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button></div>
         <div class="selro"><b>${esc(clipTitle(c))} ${pubBadge('clip', c)}</b>${what ? `<small>${esc(what)}</small>` : ''}</div>
         ${c.note ? `<p class="selnote">${esc(c.note)}</p>` : ''}
         ${ls0.length ? `<div class="chips">${ls0.map((l) => `<span class="chip ro">${esc(l.name)}</span>`).join('')}</div>` : ''}
@@ -592,15 +664,15 @@ S.views.analyze = (() => {
     const nMarks = KFRMarks.marksIn(c).length;
     const more = [isCoach() ? `<button class="btn sm sec" data-s="marks" title="映像を止める場面に、止める印のコメントや矢印を置きます">止める印・描画${nMarks ? `<small class="an-nmark" title="印の数">${nMarks}</small>` : ''}</button>` : ''].join('');
     box.innerHTML = `
-      <div class="ph">選択中のクリップ<small>${esc(fmtDur(c.end - c.start))}</small><div class="hspacer"></div><button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button></div>
+      <div class="ph">選択中のクリップ<small>${esc(fmtDur(c.end - c.start))}</small><div class="hspacer"></div>${navHtmlFor(c)}<button class="link" data-s="play" title="P キーでも再生できます">▶ 再生</button></div>
       <input type="text" class="inp" data-f="title" value="${esc(c.title || '')}" placeholder="${esc(clipTitle({ ...c, title: '' }))}" aria-label="クリップの名前">
       <div class="selrow">
         ${selCode(c)}
         ${c.createdBy === S.me ? `<select class="sel sm" data-f="visibility" aria-label="公開範囲" title="${esc(visHelp(c.visibility || 'all'))}">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${(c.visibility || 'all') === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>` : ''}
         <select class="sel sm${mode() === 'study' && !c.period ? ' hidden' : ''}" data-f="period" title="期" aria-label="期">${['', ...PERIODS].map((p) => `<option value="${p}"${(c.period || '') === p ? ' selected' : ''}>${p || '期なし'}</option>`).join('')}</select>
       </div>
-      <div class="rng"><span>開始</span><button type="button" data-s="s-" title="開始を0.5秒前へ">−0.5</button><b>${fmtTime(c.start, true)}</b><button type="button" data-s="s+" title="開始を0.5秒後ろへ">+0.5</button><button type="button" class="link" data-s="sNow" title="今の再生位置を開始にする（⇧I）">今の位置</button></div>
-      <div class="rng"><span>終了</span><button type="button" data-s="e-" title="終了を0.5秒前へ">−0.5</button><b>${fmtTime(c.end, true)}</b><button type="button" data-s="e+" title="終了を0.5秒後ろへ">+0.5</button><button type="button" class="link" data-s="eNow" title="今の再生位置を終了にする（⇧O）">今の位置</button></div>
+      <div class="rng"><span>開始</span><button type="button" data-s="s-" title="開始を0.5秒前へ">−0.5</button><button type="button" class="rng-t" data-s="seekS" title="この開始位置へ映像を移動">${fmtTime(c.start, true)}</button><button type="button" data-s="s+" title="開始を0.5秒後ろへ">+0.5</button><button type="button" class="link" data-s="sNow" title="今の再生位置を開始にする（⇧I）">今の位置</button></div>
+      <div class="rng"><span>終了</span><button type="button" data-s="e-" title="終了を0.5秒前へ">−0.5</button><button type="button" class="rng-t" data-s="seekE" title="この終了位置へ映像を移動">${fmtTime(c.end, true)}</button><button type="button" data-s="e+" title="終了を0.5秒後ろへ">+0.5</button><button type="button" class="link" data-s="eNow" title="今の再生位置を終了にする（⇧O）">今の位置</button></div>
       <textarea class="inp" data-f="note" rows="2" placeholder="キャプション（コーチのポイント。プレイリストで再生すると映像に小さい文字で出ます）" aria-label="キャプション">${esc(c.note || '')}</textarea>
       <div class="chips">${ls.map((l) => `<span class="chip">${esc(l.name)}<button data-unlabel="${l.id}" aria-label="${esc(l.name)}を外す">×</button></span>`).join('')}<button class="link" data-s="labels" title="⌘E">＋ ラベルを編集</button></div>
       <div class="selacts wrap">
@@ -622,12 +694,14 @@ S.views.analyze = (() => {
   function renderList() {
     tellTimeline();
     const f = $('#anListCode').value;
-    const total = gameClips().length;
-    const list = gameClips().filter((c) => !f || rowKey(c) === f);
+    const all = gameClips();
+    const total = all.length;
+    const list = filterGameClips(all, f, rowKey);
     const panel = $('#anListPanel');
     if (panel) panel.classList.toggle('is-empty', total === 0);
     $('#anListCode').classList.toggle('hidden', total === 0);
-    $('#anCount').textContent = viewingMine() ? `${total}本` : `${whoName(A.who)} ・ ${total}本`;
+    const countStr = f ? `${list.length} / ${total}本` : `${total}本`;
+    $('#anCount').textContent = viewingMine() ? countStr : `${whoName(A.who)} ・ ${countStr}`;
     const nPriv = myClips().filter(isPrivate).length; // ほかの人のタイムラインを見ている間も、自分の分を出す
     $('#anPriv').textContent = `🔒 自分だけ ${nPriv}本`;
     $('#anPub').classList.toggle('hidden', !nPriv);
@@ -656,6 +730,13 @@ S.views.analyze = (() => {
 
   function updatePlayBtn() { const b = $('[data-t="play"]', el); if (b) b.textContent = A.player && !A.player.paused ? '❚❚' : '▶'; }
   function updateRate() { const r = A.player ? A.player.v.playbackRate : 1; $$('#anRate button').forEach((b) => pressBtn(b, +b.dataset.r === r)); }
+  function updateZoomBtns() {
+    const g = game(A.gameId);
+    const key = g ? activeZoomKey(A.view.dur, tlDur(g)) : 'all';
+    if (A.zoomKey === key) return;
+    A.zoomKey = key;
+    $$('#anZoom button').forEach((b) => pressBtn(b, b.dataset.z === key));
+  }
 
   // ---------------------------------------------------------------- タイムライン
   const GUT = 128, RULER = 22, ROW = 18;
@@ -771,10 +852,13 @@ S.views.analyze = (() => {
       const y = RULER + i * ROW + 3;
       ctx.fillStyle = clipColor(c);
       const isSel = A.sel.has(c.id) || c.id === A.selId;
-      ctx.globalAlpha = isSel ? 1 : 0.85;
-      ctx.fillRect(Math.max(GUT, x1), y, Math.max(2, Math.min(W, x2) - Math.max(GUT, x1)), ROW - 6);
+      const isHov = A.hover && A.hover.clipId === c.id;
+      const bx = Math.max(GUT, x1), bw = Math.max(2, Math.min(W, x2) - bx);
+      ctx.globalAlpha = isSel || isHov ? 1 : 0.85;
+      ctx.fillRect(bx, y, bw, ROW - 6);
       ctx.globalAlpha = 1;
-      if (isSel) { ctx.strokeStyle = K.text; ctx.lineWidth = 2; ctx.strokeRect(Math.max(GUT, x1) - 1, y - 1, Math.max(2, Math.min(W, x2) - Math.max(GUT, x1)) + 2, ROW - 4); }
+      if (isSel) { ctx.strokeStyle = K.text; ctx.lineWidth = 2; ctx.strokeRect(bx - 1, y - 1, bw + 2, ROW - 4); }
+      else if (isHov) { ctx.strokeStyle = K.text2; ctx.lineWidth = 1.5; ctx.strokeRect(bx - 0.5, y - 0.5, bw + 1, ROW - 5); }
     }
     // 詰めたトリミングの位置（細い線と ✂）
     for (const c of cs0) {
@@ -826,9 +910,25 @@ S.views.analyze = (() => {
       ctx.fillStyle = K.line; ctx.fillRect(GUT, RULER - 3, W - GUT, 3);
       ctx.fillStyle = K.line2; ctx.fillRect(GUT + (A.view.start / D) * (W - GUT), RULER - 3, Math.max(4, (A.view.dur / D) * (W - GUT)), 3);
     }
+    // ホバー中のカーソル線と時刻
+    if (A.hover && A.hover.x >= GUT && A.hover.x <= W) {
+      const hx = A.hover.x;
+      ctx.fillStyle = K.line2; ctx.fillRect(hx, RULER, 1, H - RULER);
+      const labelTxt = fmtTime(A.hover.time);
+      ctx.font = '600 10px ui-monospace, Menlo, monospace';
+      const tw = ctx.measureText(labelTxt).width + 8;
+      const lx = clamp(hx - tw / 2, GUT + 2, W - tw - 2);
+      ctx.fillStyle = K.gutter; ctx.fillRect(lx, 2, tw, RULER - 4);
+      ctx.strokeStyle = K.line2; ctx.lineWidth = 1; ctx.strokeRect(lx + 0.5, 2.5, tw - 1, RULER - 5);
+      ctx.fillStyle = K.text; ctx.fillText(labelTxt, lx + 4, RULER / 2);
+    }
     // 再生位置
     const px = tx(now, W);
-    if (px >= GUT) { ctx.fillStyle = '#FF3B4E'; ctx.fillRect(px - 1, 0, 2, H); }
+    if (px >= GUT) {
+      ctx.fillStyle = '#FF3B4E'; ctx.fillRect(px - 1, 0, 2, H);
+      ctx.beginPath(); ctx.moveTo(px - 4, 0); ctx.lineTo(px + 4, 0); ctx.lineTo(px, 6); ctx.closePath(); ctx.fill();
+    }
+    updateZoomBtns();
   }
 
   function clipAt(x, y, W) {
@@ -871,6 +971,12 @@ S.views.analyze = (() => {
       }
     }
     const c = get('clips', id);
+    const g = game(A.gameId);
+    if (c && g && g.duration) {
+      const D = fitView(g);
+      const nextStart = panViewToRange(A.view.start, A.view.dur, D, toD(c.start), toD(c.end));
+      if (nextStart !== A.view.start) { A.view.start = nextStart; A.manualView = performance.now(); }
+    }
     if (c && play) A.player.playRange(c.gameId, c.start, c.end);
   }
 
@@ -985,11 +1091,13 @@ S.views.analyze = (() => {
   }
 
   function updateSel(patch) {
-    const c = get('clips', A.selId); if (!c) return;
-    if (!isMine(c)) return readOnlyToast();
+    const c = get('clips', A.selId); if (!c) return false;
+    if (!isMine(c)) { readOnlyToast(); return false; }
     const n = { ...c, ...patch, updatedAt: Date.now() };
-    if (n.end - n.start < 0.3) return toast('開始と終了が近すぎます');
+    const err = validateClipRange(n.start, n.end);
+    if (err) { toast(err); return false; }
     put('clips', n);
+    return true;
   }
 
   async function deleteSel() {
@@ -1017,6 +1125,8 @@ S.views.analyze = (() => {
     const D = fitView(g);
     if (z === 'all') A.view = { start: 0, dur: D };
     else { const d = Math.min(+z, D); A.view = { dur: d, start: clamp(toD(A.player.time) - d / 2, 0, D - d) }; }
+    A.zoomKey = null;
+    updateZoomBtns();
   }
 
   function manualSeek(fn) { A.player.clearRange(); fn(); }
@@ -1042,7 +1152,8 @@ S.views.analyze = (() => {
       if (e.target.closest('[data-backmine]')) return setWho(null);
       if (e.target.closest('[data-hintok]')) { try { localStorage.setItem('kfr.anHintSeen', '1'); } catch (_) {} return renderWho(); }
       if (e.target.closest('#anHelp')) return openKeyGuide();
-      if (e.target.closest('[data-an-allcode]')) { $('#anListCode').value = ''; return renderList(); }
+      if (e.target.closest('[data-an-allcode]')) { $('#anListCode').value = ''; renderList(); renderSel(); return; }
+      const rs = e.target.closest('[data-recstop]'); if (rs) { e.stopPropagation(); rs.blur(); return finishRec(rs.dataset.recstop); }
       const rc = e.target.closest('[data-reccancel]'); if (rc) { e.stopPropagation(); return cancelRec(rc.dataset.reccancel); }
       if (e.target.closest('[data-padout]')) return padOut();
       if (e.target.closest('[data-padin]')) return KFRPads.dock();
@@ -1085,10 +1196,17 @@ S.views.analyze = (() => {
       if (s) {
         const c = get('clips', A.selId); if (!c) return;
         const step = 0.5, dur = (game(c.gameId) || {}).duration || Infinity;
+        const nudge = (patch, targetTime) => { if (updateSel(patch) && A.player && A.player.paused) manualSeek(() => A.player.seek(targetTime)); };
         ({
+          prev: () => moveSel(-1),
+          next: () => moveSel(1),
           play: () => select(c.id, { play: true }),
-          's-': () => updateSel({ start: Math.max(0, c.start - step) }), 's+': () => updateSel({ start: c.start + step }),
-          'e-': () => updateSel({ end: c.end - step }), 'e+': () => updateSel({ end: Math.min(dur, c.end + step) }),
+          seekS: () => manualSeek(() => A.player.seek(c.start)),
+          seekE: () => manualSeek(() => A.player.seek(c.end)),
+          's-': () => { const t = Math.max(0, c.start - step); nudge({ start: t }, t); },
+          's+': () => { const t = c.start + step; nudge({ start: t }, t); },
+          'e-': () => { const t = c.end - step; nudge({ end: t }, t); },
+          'e+': () => { const t = Math.min(dur, c.end + step); nudge({ end: t }, t); },
           sNow: () => updateSel({ start: A.player.time }), eNow: () => updateSel({ end: A.player.time }),
           add: () => addClipsMenu(s, [c.id]),
           marks: () => { if (!isMine(c)) return readOnlyToast(); A.player.pause(); return openMarkEditor(c.id); }, // 保存すると onChange で数も描き直す
@@ -1101,9 +1219,20 @@ S.views.analyze = (() => {
   function onChangeEv(e) {
       if (e.target.matches('[data-padpick]')) return pickPad(e.target);
       if (e.target.matches('[data-cut=show]')) { A.showCuts = e.target.checked; e.target.blur(); return; }
-      if (e.target.id === 'anGame' && e.target.value) return load(e.target.value);
+      if (e.target.id === 'anGame' && e.target.value) {
+        const nextId = e.target.value;
+        if (nextId !== A.gameId && recording()) {
+          const n = Object.keys(A.active).length;
+          confirmBox(`記録中のクリップ（${n}本）があります`, '別の試合に切り替えると、記録中のクリップは取り消されます。このまま切り替えますか？', '取り消して切り替える').then((ok) => {
+            if (ok) load(nextId);
+            else e.target.value = A.gameId || '';
+          });
+          return;
+        }
+        return load(nextId);
+      }
       if (e.target.id === 'anWho') { const v = e.target.value; e.target.blur(); return setWho(v || null); }
-      if (e.target.id === 'anListCode') return renderList();
+      if (e.target.id === 'anListCode') { renderList(); renderSel(); return; }
       const tof = e.target.dataset.teamOf;
       if (tof) return chooseTeam(tof, e.target.value, e.target);
       if (e.target.id === 'anCont') return setContPref({ on: e.target.checked });
@@ -1155,10 +1284,14 @@ S.views.analyze = (() => {
     });
     cv.addEventListener('mousemove', (e) => {
       const r = cv.getBoundingClientRect();
-      const c = clipAt(e.clientX - r.left, e.clientY - r.top, W());
+      const mx = e.clientX - r.left, my = e.clientY - r.top, Wd = W();
+      const c = mx >= GUT && my > RULER ? clipAt(mx, my, Wd) : null;
+      const g = game(A.gameId);
+      A.hover = mx >= GUT && g ? { x: mx, time: clamp(xt(mx, Wd), 0, g.duration || 0), clipId: c ? c.id : null } : null;
       cv.title = c ? `${clipTitle(c)}  ${fmtTime(c.start)}〜${fmtTime(c.end)}` : '';
-      cv.style.cursor = c ? 'pointer' : 'col-resize';
+      cv.style.cursor = c ? 'pointer' : mx >= GUT ? 'col-resize' : 'default';
     });
+    cv.addEventListener('mouseleave', () => { A.hover = null; });
     cv.addEventListener('wheel', (e) => {
       const g = game(A.gameId); if (!g) return;
       e.preventDefault();
@@ -1341,7 +1474,7 @@ S.views.analyze = (() => {
   const hotkeyOwner = (k) => activeCodes().some((c) => (c.key || '').toLowerCase() === k) || activeLabels().some((l) => (l.key || '').toLowerCase() === k);
 
   function moveSel(d) {
-    const list = gameClips();
+    const list = navList();
     if (!list.length) return;
     const i = list.findIndex((c) => c.id === A.selId);
     const n = list[clamp(i < 0 ? (d > 0 ? 0 : list.length - 1) : i + d, 0, list.length - 1)];
@@ -1357,7 +1490,8 @@ S.views.analyze = (() => {
     if (w === 'games' || w === 'role') renderCuts(); // トリミング（他の管理者の変更・権限の変更）
     const ed = $('#anSel'); const focusInEditor = ed && ed.contains(document.activeElement) && typing();
     if (['clips', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'games', 'fr_config', 'panels', 'role'].includes(w)) {
-      if (['games', 'codeLists', 'labelSets', 'fr_config'].includes(w)) { renderMode(); fillListFilter(); $('#anPeriod').classList.toggle('hidden', mode() === 'study'); }
+      if (['clips', 'games', 'codeLists', 'labelSets', 'fr_config'].includes(w)) fillListFilter();
+      if (['games', 'codeLists', 'labelSets', 'fr_config'].includes(w)) { renderMode(); $('#anPeriod').classList.toggle('hidden', mode() === 'study'); }
       renderCodes(); renderLabels(); renderList(); if (!focusInEditor) renderSel(); sizeCanvas();
       if (w === 'games') { const gs = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))); const sel = $('#anGame'); if (sel && document.activeElement !== sel) sel.innerHTML = gs.map((g) => `<option value="${g.id}"${g.id === A.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join(''); }
     }
@@ -1384,4 +1518,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

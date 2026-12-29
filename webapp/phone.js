@@ -14,19 +14,30 @@
   };
   MQ.addEventListener('change', () => sync());
 
-  let V = null; // { ov, P, gameId, cid }
+  let V = null; // { ov, P, gameId, cid, saved, drag }
+  const gameClips = (gid) => S.db.clips.filter((c) => c.gameId === gid).sort((a, b) => a.start - b.start);
+  function syncRate() {
+    if (!V) return;
+    const b = V.ov.querySelector('[data-v=rate]');
+    const v = V.ov.querySelector('video');
+    const r = (v && v.playbackRate) || 1;
+    if (b) { b.textContent = r + 'x'; b.setAttribute('aria-label', `再生の速さ ${r}x`); }
+  }
   function build() {
     const ov = document.createElement('div');
     ov.className = 'phv hidden';
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-label', '試合を見る');
     ov.innerHTML = `
-      <div class="phv-h"><button class="btn sm sec" data-v="close">← 戻る</button><b class="phv-t"></b></div>
+      <div class="phv-h"><button type="button" class="btn sm sec" data-v="close">← 戻る</button><b class="phv-t"></b><span class="phv-pos muted small" aria-live="polite"></span></div>
       <div class="vwrap phv-v"><video preload="auto" playsinline></video><div class="vmsg hidden"></div></div>
-      <div class="phv-seek"><input type="range" min="0" max="1000" value="0" aria-label="再生位置"><span class="mono phv-time"></span></div>
+      <div class="phv-seek"><span class="phv-mode bdg sub">全体</span><input type="range" min="0" max="1000" value="0" aria-label="再生位置"><span class="mono phv-time"></span></div>
       <div class="phv-c">
-        <button data-v="b10" aria-label="10秒戻る">«10</button><button data-v="b5" aria-label="5秒戻る">‹5</button>
-        <button data-v="play" class="play" aria-label="再生・停止">▶</button>
-        <button data-v="f5" aria-label="5秒進む">5›</button><button data-v="f10" aria-label="10秒進む">10»</button>
-        <button data-v="rate" aria-label="再生の速さ">1x</button>
+        <button type="button" data-v="b10" aria-label="10秒戻る">«10</button><button type="button" data-v="b5" aria-label="5秒戻る">‹5</button>
+        <button type="button" data-v="play" class="play" aria-label="再生・停止">▶</button>
+        <button type="button" data-v="f5" aria-label="5秒進む">5›</button><button type="button" data-v="f10" aria-label="10秒進む">10»</button>
+        <button type="button" data-v="rate" aria-label="再生の速さ 1x">1x</button>
       </div>
       <div class="phv-l"></div>`;
     document.body.appendChild(ov);
@@ -40,9 +51,11 @@
       if (document.activeElement !== range || !V.drag) range.value = String(Math.round(P.time / d * 1000));
       ov.querySelector('.phv-time').textContent = `${fmtTime(P.time)} / ${fmtTime(d)}`;
       ov.querySelector('[data-v=play]').textContent = P.paused ? '▶' : '❚❚';
+      ov.querySelector('[data-v=play]').setAttribute('aria-label', P.paused ? '再生' : '一時停止');
       if (!V.cid && Math.abs(P.time - V.saved) > 10) keep();
     };
     for (const e of ['timeupdate', 'play', 'pause', 'loadedmetadata', 'seeked']) v.addEventListener(e, bar);
+    v.addEventListener('ratechange', syncRate);
     v.addEventListener('loadeddata', () => ov.querySelector('.vmsg').classList.add('hidden'));
     v.addEventListener('click', () => P.toggle());
     range.addEventListener('input', () => { V.drag = true; whole(); v.currentTime = range.value / 1000 * (P.duration || 0); });
@@ -54,25 +67,53 @@
       if (a === 'close') return close();
       if (a === 'play') return P.toggle();
       if (a === 'whole') { whole(); return P.play(); }
-      if (a === 'rate') { const rs = [1, 1.5, 2, 0.5]; const r = rs[(rs.indexOf(v.playbackRate) + 1) % rs.length]; P.rate(r); b.textContent = r + 'x'; return; }
+      if (a === 'prevclip' || a === 'nextclip') return stepClip(a === 'nextclip' ? 1 : -1);
+      if (a === 'rate') { const rs = [1, 1.5, 2, 0.5]; const r = rs[(rs.indexOf(v.playbackRate) + 1) % rs.length]; P.rate(r); syncRate(); return; }
       const s = { b10: -10, b5: -5, f5: 5, f10: 10 }[a];
       if (s) { if (V.cid) P.scrubBy(s, { clampToRange: true }); else P.skip(s); }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && V && !V.ov.classList.contains('hidden')) { e.preventDefault(); close(); }
     });
   }
   /** 見ていた位置を覚える（分析タブと同じもの） */
   function keep() { if (V && V.gameId && !V.cid && V.P.time > 1) { V.saved = V.P.time; setGamePref(V.gameId, { lastPos: V.P.time }); } }
   /** クリップだけの再生をやめて、試合を通しで見る */
   function whole() { if (!V.cid) return; V.cid = ''; V.P.clearRange(); list(); }
+  function stepClip(dir) {
+    if (!V || !V.gameId) return;
+    const cs = gameClips(V.gameId);
+    if (!cs.length) return;
+    const i = cs.findIndex((c) => c.id === V.cid);
+    const next = i < 0 ? (dir > 0 ? 0 : cs.length - 1) : i + dir;
+    if (next >= 0 && next < cs.length) playClip(cs[next].id);
+  }
   async function playClip(id) {
     const c = get('clips', id); if (!c) return;
     keep(); V.cid = id; list();
+    const cur = V.ov.querySelector('.phv-i.on');
+    if (cur && cur.scrollIntoView) try { cur.scrollIntoView({ block: 'nearest' }); } catch (_) {}
     await V.P.playRange(c.gameId, c.start, c.end);
   }
   function list() {
-    const cs = S.db.clips.filter((c) => c.gameId === V.gameId).sort((a, b) => a.start - b.start);
-    V.ov.querySelector('.phv-l').innerHTML = `<div class="ph">この試合のクリップ <small>${cs.length}本</small><div class="hspacer"></div>${V.cid ? '<button class="btn xs sec" data-v="whole">続きから試合を見る</button>' : ''}</div>`
-      + (cs.map((c) => `<button class="phv-i${c.id === V.cid ? ' on' : ''}" data-pc="${c.id}"><i class="dot" style="background:${esc(clipColor(c))}"></i><span><b>${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtTime(c.start)}</em></button>`).join('')
-        || '<p class="muted small">この試合のクリップはまだありません。</p>');
+    const cs = gameClips(V.gameId);
+    const idx = V.cid ? cs.findIndex((c) => c.id === V.cid) : -1;
+    const curClip = idx >= 0 ? cs[idx] : null;
+    const posEl = V.ov.querySelector('.phv-pos');
+    if (posEl) posEl.textContent = curClip ? `${idx + 1} / ${cs.length}` : (cs.length ? `通し再生` : '');
+    const modeEl = V.ov.querySelector('.phv-mode');
+    if (modeEl) { modeEl.textContent = curClip ? 'クリップ' : '全体'; modeEl.className = `phv-mode bdg ${curClip ? 'warn' : 'sub'}`; }
+    const nowBar = curClip ? `<div class="phv-now">
+        <span class="phv-now-t"><b>${esc(clipTitle(curClip))}</b><small>${idx + 1} / ${cs.length}本目・${fmtTime(curClip.start)}〜${fmtTime(curClip.end)}</small></span>
+        <div class="phv-now-acts">
+          <button type="button" class="btn xs sec" data-v="prevclip" aria-label="前のクリップ"${idx <= 0 ? ' disabled' : ''}>‹ 前</button>
+          <button type="button" class="btn xs sec" data-v="nextclip" aria-label="次のクリップ"${idx >= cs.length - 1 ? ' disabled' : ''}>次 ›</button>
+          <button type="button" class="btn xs sec" data-v="whole">全体へ</button>
+        </div>
+      </div>` : '';
+    V.ov.querySelector('.phv-l').innerHTML = `${nowBar}<div class="ph">この試合のクリップ <small>${cs.length}本</small></div>`
+      + (cs.map((c) => `<button type="button" class="phv-i${c.id === V.cid ? ' on' : ''}"${c.id === V.cid ? ' aria-current="true"' : ''} data-pc="${c.id}"><i class="dot" style="background:${esc(clipColor(c))}"></i><span><b>${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtTime(c.start)}</em></button>`).join('')
+        || '<p class="muted small">この試合のクリップはまだありません。「全体」で試合を通しで見られます。</p>');
   }
   async function openGame(id, t) {
     const g = game(id); if (!g) return;
@@ -80,6 +121,7 @@
     V.gameId = id; V.cid = ''; V.P.clearRange();
     V.ov.classList.remove('hidden');
     V.ov.querySelector('.phv-t').textContent = g.title || '';
+    syncRate();
     list();
     let at = t != null ? t : gamePref(id).lastPos || 0;
     const cut = V.P.cutAt(at); if (cut && cut.e < g.duration - 0.2) at = cut.e;
@@ -94,4 +136,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

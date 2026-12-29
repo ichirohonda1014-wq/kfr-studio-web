@@ -109,9 +109,16 @@
     return t;
   }
 
-  const KFRClipStats = { tally, NONE, TOTAL, withoutCopies, sharedGames, axes, pivot, rate };
+  /** 集計表のマス1つの説明文（ツールチップ・読み上げ用） */
+  function cellSummary(rowName, colName, x, pct) {
+    const head = [rowName, colName].filter(Boolean).join(' × ') || '合計';
+    const rateTxt = pct === null || pct === undefined ? '' : `・成功率 ${pct}%（${x.made}/${x.made + x.missed}）`;
+    return `${head}: ${x.n}本${rateTxt}。押すと続けて再生`;
+  }
+
+  const KFRClipStats = { tally, NONE, TOTAL, withoutCopies, sharedGames, axes, pivot, rate, cellSummary };
   if (typeof module === 'object' && module.exports) module.exports = KFRClipStats;
   else root.KFRClipStats = KFRClipStats;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

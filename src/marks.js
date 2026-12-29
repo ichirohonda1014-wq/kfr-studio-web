@@ -13,7 +13,13 @@
  */
 (function (root) {
   const COLORS = ['#ffd400', '#ff4d4d', '#4dd2ff', '#ffffff'];
+  const COLOR_NAMES = { '#ffd400': '黄', '#ff4d4d': '赤', '#4dd2ff': '水色', '#ffffff': '白' };
   const KINDS = { arrow: '矢印', circle: '丸', spot: 'スポットライト' };
+  const TOOL_HINTS = {
+    arrow: '映像の上をドラッグして矢印を引きます',
+    circle: '中心から外側へドラッグして丸を描きます',
+    spot: '中心から外側へドラッグして周りを暗くします',
+  };
   const MAX_TEXT = 300;
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const r4 = (x) => Math.round(Math.min(1.5, Math.max(-0.5, num(x))) * 10000) / 10000;
@@ -84,7 +90,7 @@
   // ------------------------------------------------------------ 画面: 再生中に止める（アプリの中のプレイヤー用）
   const STOP_KEY = 'kfr.markStop';
   function stopOn() { try { return localStorage.getItem(STOP_KEY) !== '0'; } catch (_) { return true; } }
-  function setStopOn(on) { try { localStorage.setItem(STOP_KEY, on ? '1' : '0'); } catch (_) {} document.querySelectorAll('.mk-stop').forEach((b) => b.classList.toggle('on', on)); }
+  function setStopOn(on) { try { localStorage.setItem(STOP_KEY, on ? '1' : '0'); } catch (_) {} document.querySelectorAll('.mk-stop').forEach((b) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
 
   /**
    * プレイヤー（src/player.js の Player）に止める印を付ける。
@@ -95,7 +101,7 @@
     let prev = v.currentTime || 0, hideT = 0, n = 0;
     const ov = document.createElement('div'); ov.className = 'mk-ov hidden';
     const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mk-stop'; btn.title = 'オン: コーチの印のところで止まる（押すと再開）／オフ: 止まらない';
-    btn.innerHTML = '⏸ 止める'; btn.classList.toggle('on', stopOn());
+    btn.innerHTML = '⏸ 止める'; btn.classList.toggle('on', stopOn()); btn.setAttribute('aria-pressed', String(stopOn()));
     btn.addEventListener('click', (e) => { e.stopPropagation(); setStopOn(!stopOn()); btn.blur(); if (!stopOn() && !v.paused) hide(); });
     wrap.appendChild(ov); wrap.appendChild(btn);
     const hide = () => { clearTimeout(hideT); ov.classList.add('hidden'); ov.innerHTML = ''; };
@@ -130,9 +136,9 @@
     return { hide, sync };
   }
 
-  const KFRMarks = { COLORS, KINDS, MAX_TEXT, cleanShape, cleanMarks, marksIn, forShare, crossed, shapesSvg, stopOn, setStopOn, attachMarks };
+  const KFRMarks = { COLORS, COLOR_NAMES, KINDS, TOOL_HINTS, MAX_TEXT, cleanShape, cleanMarks, marksIn, forShare, crossed, shapesSvg, stopOn, setStopOn, attachMarks };
   if (typeof module === 'object' && module.exports) module.exports = KFRMarks;
   else root.KFRMarks = KFRMarks;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

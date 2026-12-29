@@ -12,11 +12,11 @@
     if (!ws.length) return null;
     return (parts) => { const hay = norm(parts.filter(Boolean).join('\n')); return ws.every((w) => hay.includes(w)); };
   }
-  /** 日付は「2026-12-22」「2026/12/22」「12/22」「12月22日」のどれでも探せるように */
+  /** 日付は「2026-12-22」「2026/12/22」「12/22」「12月22日」「05月03日」のどれでも探せるように */
   function dateWords(date) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
     if (!m) return [String(date || '')];
-    return [date, `${m[1]}/${m[2]}/${m[3]}`, `${+m[1]}/${+m[2]}/${+m[3]}`, `${+m[1]}年${+m[2]}月${+m[3]}日`];
+    return [date, `${m[1]}/${m[2]}/${m[3]}`, `${+m[1]}/${+m[2]}/${+m[3]}`, `${+m[1]}年${+m[2]}月${+m[3]}日`, `${m[1]}年${m[2]}月${m[3]}日`];
   }
   /** この試合に、入れた言葉がすべて入っているか。extra は画面側で足す言葉（モード・チーム・追加した人の名前など） */
   function matches(g, q, extra = []) {
@@ -46,6 +46,23 @@
   ];
   const HEADS = { title: ['title', 'title-desc'], date: ['date-desc', 'date-asc'], dur: ['dur-desc', 'dur-asc'], size: ['size-desc', 'size-asc'], added: ['added-desc', 'added-asc'], clips: ['clips-desc', 'clips-asc'] };
   const nextSort = (col, cur) => (HEADS[col] ? (cur === HEADS[col][0] ? HEADS[col][1] : HEADS[col][0]) : cur);
+  const sortLabel = (key) => (SORTS.find(([v]) => v === key) || SORTS[0])[1];
+  /** 一覧で確認を促すべき試合（追加失敗・映像の途中切れ・元ファイルがなく再生不可） */
+  function needsAttention(g, opts = {}) {
+    if (!g) return false;
+    const v = g.video || {};
+    return v.state === 'failed' || !!opts.broken || (!!opts.hasLocalMissing && !opts.playable);
+  }
+  /** 試合の情報モーダルで変更があった項目だけを返す（変化がなければ null） */
+  function gameEditPatch(g, vals) {
+    if (!g || !vals) return null;
+    const title = String(vals.title ?? '').trim() || g.title || '';
+    const date = String(vals.date ?? '');
+    const opponent = String(vals.opponent ?? '').trim();
+    const memo = String(vals.memo ?? '');
+    if (title === (g.title || '') && date === (g.date || '') && opponent === (g.opponent || '') && memo === (g.memo || '')) return null;
+    return { id: g.id, title, date, opponent, memo };
+  }
   function sort(games, key, counts = {}) {
     const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.createdAt || 0) - (a.createdAt || 0);
     const num = (f) => (a, b) => f(b) - f(a) || 0;
@@ -68,9 +85,9 @@
     return [...pls].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, finder, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sort, sizeOf, brokenVideo };
+  const KFRGameSearch = { norm, finder, dateWords, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

@@ -6,7 +6,7 @@
 S.views.live = (() => {
   const el = $('#tab-live');
   const L = window.KFRLive;
-  const V = { stage: 'list', s: null, readOnly: false, selId: null, timer: 0, player: null, gameId: '', zoom: 1, list: [], broken: [], trashed: [], q: '', tlSpan: 0, tlPeriod: '', statP: '', flag: '', drag: null, cascade: null };
+  const V = { stage: 'list', s: null, readOnly: false, selId: null, timer: 0, player: null, gameId: '', zoom: 1, list: [], broken: [], trashed: [], q: '', tlSpan: 0, tlPeriod: '', statP: '', flag: '', stFilter: '', last: null, drag: null, cascade: null };
   const dirty = new Map(); // まだ保存できていないセッション
   let saving = false; let retry = 0; let saveError = '';
 
@@ -28,6 +28,8 @@ S.views.live = (() => {
   const videoGames = () => realGames().filter((g) => gameUrl(g)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
   const flagNames = (r) => L.FLAGS.filter((f) => (r.flags || []).includes(f.id)).map((f) => f.short).join('・');
+  const noteLast = (text, id = '') => { V.last = { id, text, at: Date.now() }; };
+  const isJust = (id) => !!V.last && V.last.id === id && Date.now() - V.last.at < 3500;
   const stored = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
 
@@ -118,6 +120,7 @@ S.views.live = (() => {
     for (const k of Object.keys(V.s)) delete V.s[k];
     Object.assign(V.s, snap, { rev });
     V.cascade = null;
+    noteLast(redo ? 'やり直しました' : '1つ前の状態に戻しました');
     persist(); render();
     toast(redo ? 'やり直しました' : '1つ前の状態に戻しました');
   }
@@ -137,7 +140,7 @@ S.views.live = (() => {
   }
   const toAnalyze = () => (S.role === 'player' ? '' : '<button class="btn sm sec" data-goto="analyze">← 映像で分析</button>');
   function open(x, stage) {
-    V.s = x.session; V.readOnly = x.readOnly; V.selId = null; V.gameId = ''; V.tlPeriod = ''; V.statP = ''; V.flag = '';
+    V.s = x.session; V.readOnly = x.readOnly; V.selId = null; V.gameId = ''; V.tlPeriod = ''; V.statP = ''; V.flag = ''; V.stFilter = ''; V.last = null;
     V.stage = stage || (L.running(V.s) || !V.s.records.length ? 'record' : 'check');
     if (x.note) toast(x.note, 'err', 12000);
     render();
@@ -148,7 +151,8 @@ S.views.live = (() => {
         <div class="lv-head">${toAnalyze()}<h2>ライブコーディング</h2><div class="hspacer"></div>
           <input type="search" class="inp" id="lvQ" placeholder="日時・対象・相手・メモ・記録者で検索" aria-label="記録を検索" autocomplete="off">
           <button class="btn" id="lvNewBtn" data-lv="new">＋ 新しい記録</button></div>
-        <p class="muted small">試合会場で、映像なしでプレーの開始・終了を記録します。記録は${HERE}の中だけに保存され、インターネットは要りません。<b>ほかの端末へ移すことはできません</b>（Mac 版とウェブ版の間も移せません）。映像に割り当ててクリップに確定して、初めてチームに共有されます。${window.KFR_WEB ? '<br>記録はこの端末のこのブラウザの中だけにあります。ブラウザのデータを消すと記録も消え、長く使わないとブラウザが消すこともあります。試合の後は早めに「映像に割り当て」からクリップに確定してください。' : ''}</p>
+        <div class="lv-alert hidden" id="lvSaveErr" role="alert"></div>
+        <p class="lv-local-note small">記録は${HERE}の中だけに保存され、インターネットは要りません。<b>ほかの端末へ移すことはできません</b>（Mac 版とウェブ版の間も移せません）。映像に割り当ててクリップに確定するとチームに共有されます。${window.KFR_WEB ? '<br>この端末のこのブラウザ内だけにあります。ブラウザのデータを消すと消えるため、試合後は早めに確定してください。' : ''}</p>
         <div id="lvListBody"></div>
       </div>`;
       const qEl = $('#lvQ', el);
@@ -171,7 +175,7 @@ S.views.live = (() => {
     const listHtml = !V.list.length
       ? '<div class="empty big"><h3>まだ記録がありません</h3><p>試合会場で、映像なしでプレーを記録できます。記録はこの端末内だけに保存されます。</p><button class="btn" data-lv="new">＋ 新しい記録</button></div>'
       : rows.length ? rows.map(({ x, i }) => { const s = x.session; const done = Object.keys(s.confirmed).length; return `<div class="panel lv-card">
-        <div><b>${esc(fmtWhen(s.createdAt))} ・ ${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b>
+        <div class="lv-card-main"><b>${esc(fmtWhen(s.createdAt))} ・ ${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b>
           <div class="muted small">${esc(s.memo || '')}${s.memo ? ' ・ ' : ''}記録した人: ${esc(s.recorder.name || s.recorder.email || '')} ・ ${s.periods.map((p) => esc(p.name)).join(' ') || 'まだ始めていません'} ・ ${L.live(s).length}本${done ? ` ・ 確定 ${done}本` : ''}${L.running(s) ? ' ・ <b class="lv-live">● 記録中</b>' : ''}</div></div>
         <div class="hspacer"></div>
         <button class="btn sm" data-lv="open" data-i="${i}">開く</button>
@@ -238,7 +242,7 @@ S.views.live = (() => {
         labels: setLabels(v.lset).sort(byOrder).map(({ id, name, key, groupId }) => ({ id, name, key, groupId })),
       },
     });
-    V.readOnly = false; V.selId = null; V.stage = 'record'; V.tlPeriod = ''; V.statP = ''; V.flag = '';
+    V.readOnly = false; V.selId = null; V.stage = 'record'; V.tlPeriod = ''; V.statP = ''; V.flag = ''; V.stFilter = ''; V.last = null;
     persist(); render();
   }
 
@@ -251,7 +255,7 @@ S.views.live = (() => {
       <div class="hspacer"></div>
       <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
       <div class="seg">${tab('record', '記録')}${tab('stats', '集計')}${tab('check', '記録の確認')}${tab('assign', '映像に割り当て')}</div></div>
-      <div class="lv-alert hidden" id="lvSaveErr"></div>`;
+      <div class="lv-alert hidden" id="lvSaveErr" role="alert"></div>`;
   }
 
   // ---------------------------------------------------------------- 記録
@@ -285,23 +289,26 @@ S.views.live = (() => {
             <span class="cn">${esc(c.name)}</span><span class="cm">${keyCap(c.key)}${c.mode === 'toggle' ? '<em>⏯</em>' : ''}<b>${counts[c.id] || ''}</b></span>
             ${open.some((r) => r.codeId === c.id) ? '<span class="recl">● 記録中</span>' : ''}</button>`;
     const score = side ? [['得点', t.sides.of.points], ['失点', t.sides.df.points]] : [['得点', t.total.points]];
-    const target = open.length ? `記録中の${open.length}本に付きます` : sel && !sel.deleted ? `選んだ「${esc(codeName(s, sel.codeId))}」に付きます` : '記録中か、選んだ記録に付きます';
+    const target = open.length ? `記録中の${open.length}本に付きます` : sel && !sel.deleted ? `選んだ「${esc(codeName(s, sel.codeId))}」に付きます` : '記録中か、「直近の記録」で選んだ記録に付きます';
+    const nextQ = L.nextName(s);
+    const lastText = !p ? `先に「${nextQ} を開始」を押すと記録できます` : V.last && V.last.text ? `直前: ${V.last.text}` : `記録済み ${L.live(s).length}本`;
     el.innerHTML = `<div class="lv-page lv-rec4${side ? ' side-' + side : ''}${side && s.dead ? ' dead' : ''}${p ? '' : ' idle'}">${head(s)}
       ${p && L.longPeriod(s, now) ? `<div class="lv-alert">${esc(p.name)} が30分を超えています。終了の押し忘れではありませんか？ <button class="btn sm" data-lv="endAt">終わった時刻を入れて終了</button></div>` : ''}
       ${clashes.length ? `<div class="lv-warn lv-clash">⚠ キーが重なっています（コード・ラベルの方が効きます）: ${esc(clashes.join('、'))}</div>` : ''}
       <div class="lv-zones">
         <div class="panel lv-za"><div class="lv-clockrow">
-          <div><div class="muted small">${p ? esc(p.name) + ' 進行中（時計は止めません）' : last ? esc(last.name) + ' 終了' : '開始前'}</div><div class="lv-time" id="lvTime">${fmtT(p ? L.elapsed(p, now) : 0)}</div></div>
+          <div><div class="muted small">${p ? esc(p.name) + ' 進行中（時計は止めません）' : last ? esc(last.name) + ` 終了（全${L.live(s).length}本）` : '開始前'}</div><div class="lv-time" id="lvTime">${fmtT(p ? L.elapsed(p, now) : 0)}</div></div>
           <div class="lv-score" title="記録した成功シュートから数えた点（フリースローは入りません）">${score.map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}<small class="muted">記録から</small></div>
           <div class="hspacer"></div>
-          <div class="lv-za-btns">${UNDO.id === s.sessionId && UNDO.past.length ? '<button class="btn sm sec" data-lv="undo" title="⌘Z">↶ 元に戻す</button>' : ''}${p ? `<button class="btn sm sec" data-lv="mark" title="⌘Return">⚑ 目印（⌘Return）</button>
+          <div class="lv-za-btns">${UNDO.id === s.sessionId && UNDO.past.length ? `<button class="btn sm sec" data-lv="undo" title="1つ前の操作を元に戻す（⌘Z）">↶ 元に戻す</button>` : ''}${p ? `<button class="btn sm sec" data-lv="mark" title="⌘Return">⚑ 目印（⌘Return）</button>
             ${canCancel ? '<button class="btn sm sec" data-lv="cancelQ">開始を取り消す</button>' : ''}
             <button class="btn danger" data-lv="endQ">${esc(p.name)} を終了</button>`
     : `${last ? `<button class="btn sm sec" data-lv="reopen">${esc(last.name)} の終了を取り消す</button>` : ''}
             ${s.periods.length >= 4 ? '<button class="btn sm sec" data-lv="startOT">延長（OT）を開始</button>' : ''}
-            <button class="btn" data-lv="startQ">▶ ${esc(L.nextName(s))} を開始</button>`}</div>
+            <button class="btn" data-lv="startQ">▶ ${esc(nextQ)} を開始</button>`}</div>
         </div>
-          ${side ? `<div class="lv-sidehead"><div class="seg lv-sides">${Object.entries(L.SIDES).map(([k, n]) => `<button data-lv="side" data-side="${k}" class="${side === k && !s.dead ? 'on' : ''}">${n}</button>`).join('')}<button data-lv="dead" class="${s.dead ? 'on dead' : ''}">止まった</button></div>${keyCap(L.SIDE_KEY)}${keyCap(L.DEAD_KEY)}<b>${s.dead ? '止まっています・' : ''}${L.SIDES[side]}${nth ? ` ${nth}回目` : ''}</b></div>
+          <div class="lv-last${p ? '' : ' idle-hint'}" id="lvLast" role="status" aria-live="polite">${esc(lastText)}</div>
+          ${side ? `<div class="lv-sidehead"><div class="seg lv-sides">${Object.entries(L.SIDES).map(([k, n]) => `<button data-lv="side" data-side="${k}" class="${side === k && !s.dead ? 'on' : ''}" aria-pressed="${side === k && !s.dead}">${n}</button>`).join('')}<button data-lv="dead" class="${s.dead ? 'on dead' : ''}" aria-pressed="${!!s.dead}">${s.dead ? '再開' : '止まった'}</button></div>${keyCap(L.SIDE_KEY)}${keyCap(L.DEAD_KEY)}<b>${s.dead ? '<span class="lv-dead-pill">停止中</span> ' : ''}${L.SIDES[side]}${nth ? ` ${nth}回目` : ''}</b></div>
           <div class="lv-tagrow"><span>始まり方</span><div class="lbtns">${L.SITUATIONS.map((x) => chip('data-lvsit', x, (poss || {}).situation === x.id)).join('')}</div></div>` : ''}
         </div>
         <div class="panel lv-zb">
@@ -319,13 +326,13 @@ S.views.live = (() => {
         </div>
         <div class="lv-zc">
           <div class="panel lv-list"><div class="ph">記録中 <small>${open.length}本</small></div><div class="lv-scroll" id="lvOpen">
-            ${open.map((r) => `<div class="lv-item pick${r.id === V.selId ? ' on' : ''}" data-over="${r.id}" data-lv="select" data-id="${r.id}" style="--c:${esc(codeColor(s, r.codeId))}">
+            ${open.map((r) => `<div class="lv-item pick${r.id === V.selId ? ' on' : ''}${isJust(r.id) ? ' just' : ''}" data-over="${r.id}" data-lv="select" data-id="${r.id}" style="--c:${esc(codeColor(s, r.codeId))}">
               <b>${esc(codeName(s, r.codeId))}</b><small><span data-since="${r.id}"></span> ${esc(labelNames(s, r.labels))}</small>
               <span class="lv-acts"><button class="btn xs" data-lv="endRec" data-id="${r.id}">終了</button><button class="btn xs sec" data-lv="del" data-id="${r.id}">取消</button></span></div>`).join('') || '<p class="muted small">ありません。</p>'}</div></div>
           <div class="panel lv-courtbox"><div class="ph">打点 <small>打った場所を押す</small><div class="hspacer"></div>${targets.some((r) => r.spot) ? '<button class="link" data-lv="noSpot">消す</button>' : ''}</div>
             <div class="lv-courtfit">${court(targets.filter((r) => r.spot).map((r) => ({ ...r.spot, ...L.shotOf(s, r) })), { pick: true })}</div></div>
           <div class="panel lv-list"><div class="ph">直近の記録</div><div class="lv-scroll" id="lvHist">
-            ${[...s.records].filter((r) => r.endMs != null || r.deleted).reverse().slice(0, 40).map((r) => `<div class="lv-item pick${r.id === V.selId ? ' on' : ''}${r.deleted ? ' gone' : ''}" data-lv="select" data-id="${r.id}" style="--c:${esc(codeColor(s, r.codeId))}">
+            ${[...s.records].filter((r) => r.endMs != null || r.deleted).reverse().slice(0, 40).map((r) => `<div class="lv-item pick${r.id === V.selId ? ' on' : ''}${r.deleted ? ' gone' : ''}${isJust(r.id) ? ' just' : ''}" data-lv="select" data-id="${r.id}" style="--c:${esc(codeColor(s, r.codeId))}">
               <b>${esc(codeName(s, r.codeId))}</b><small>${esc(pName(s, r.periodId))} ${fmtT(r.startMs)} ${esc(labelNames(s, r.labels))}${flagNames(r) ? ' ★' + flagNames(r) : ''}</small>
               <span class="lv-acts"><button class="btn xs sec" data-lv="${r.deleted ? 'undel' : 'del'}" data-id="${r.id}">${r.deleted ? '戻す' : '取消'}</button></span></div>`).join('') || '<p class="muted small">まだありません。</p>'}</div></div>
         </div>
@@ -430,7 +437,7 @@ S.views.live = (() => {
     const box = $('#lvLTL', el); const rc = lane.getBoundingClientRect();
     const ms = +box.dataset.from + ((e.clientX - rc.left) / rc.width) * +box.dataset.len;
     if (ms > L.elapsed(p, Date.now())) return toast('今より後には足せません');
-    act((s) => { V.selId = L.addRecord(s, p.id, lane.dataset.code, ms, Date.now()).id; });
+    act((s) => { const r = L.addRecord(s, p.id, lane.dataset.code, ms, Date.now()); V.selId = r.id; noteLast(`後から追加: ${codeName(s, r.codeId)}（${fmtT(r.startMs)}）`, r.id); });
   }
   /** 相手の守り方を付ける先: 押した直後のコード（1.5秒は数字キー）か、選んでいる PnR・DHO の記録 */
   function cascadeTarget() {
@@ -442,6 +449,10 @@ S.views.live = (() => {
   function tick() {
     if (V.stage !== 'record' || !V.s) return;
     if (V.cascade && V.cascade.hot && Date.now() >= V.cascade.until) { V.cascade.hot = false; return render(); }
+    if (V.last && V.last.id && Date.now() - V.last.at >= 3500) {
+      V.last.id = '';
+      for (const x of $$('.lv-item.just', el)) x.classList.remove('just');
+    }
     const s = V.s; const p = L.running(s); if (!p) return;
     layoutTimeline();
     const now = Date.now();
@@ -453,8 +464,8 @@ S.views.live = (() => {
 
   // ---------------------------------------------------------------- 集計
   function breakdownPanels(b) {
-    const table = (title, rows, head, cells) => (rows.length ? `<div class="panel"><div class="ph">${title}</div><table class="lv-table"><thead><tr><th></th>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
-      ${rows.map((x) => `<tr><td>${esc(x.name)}</td>${cells(x).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '');
+    const table = (title, rows, head, cells) => (rows.length ? `<div class="panel"><div class="ph">${title}</div><div class="lv-tscroll"><table class="lv-table"><thead><tr><th></th>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map((x) => `<tr><td>${esc(x.name)}</td>${cells(x).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>` : '');
     const per = (x) => [x.n, x.points, (x.points / x.n).toFixed(2)];
     const shot = (x) => [x.n, x.shot ? `${x.made}/${x.shot}` : '—', x.points];
     const all = [
@@ -473,13 +484,21 @@ S.views.live = (() => {
     const frac = (m, a) => (a ? `${m}/${a}` : '—');
     const per = (x) => (x.possessions ? (x.points / x.possessions).toFixed(2) : '—');
     const hasResult = s.defs.labels.some((l) => l.name === '成功' || l.name === '失敗');
+    const openN = L.openRecords(s).filter((r) => !V.statP || r.periodId === V.statP).length;
     const card = (name, value, sub = '') => `<div class="lv-stat"><span>${name}</span><b>${value}</b><small>${sub}</small></div>`;
     const periods = [['', '全部'], ...s.periods.map((p) => [p.id, p.name])];
     const p = L.running(s);
+    if (!t.total.count && !V.statP) {
+      el.innerHTML = `<div class="lv-page">${head(s)}
+        ${p ? `<div class="lv-alert">${esc(p.name)} は記録中です。この画面ではキーで記録できません。 <button class="btn sm" data-lv="stage" data-stage="record">記録に戻る</button></div>` : ''}
+        <div class="empty big"><h3>まだ記録がありません</h3><p>「記録」でプレーを記録すると、ここに成功率・攻撃/守備ごとの集計・ショットチャートが自動で出ます。</p><button class="btn" data-lv="stage" data-stage="record">${p ? '記録に戻る' : '記録を始める'}</button></div></div>`;
+      return;
+    }
     el.innerHTML = `<div class="lv-page">${head(s)}
       ${p ? `<div class="lv-alert">${esc(p.name)} は記録中です。この画面ではキーで記録できません。 <button class="btn sm" data-lv="stage" data-stage="record">記録に戻る</button></div>` : ''}
       ${s.periods.length > 1 ? `<div class="seg sm">${periods.map(([id, n]) => `<button data-lv="statP" data-id="${id}" class="${V.statP === id ? 'on' : ''}">${esc(n)}</button>`).join('')}</div>` : ''}
       <div class="lv-stats">
+        ${card('記録した本数', `${t.total.count}本`, openN ? `記録中 ${openN}本` : V.statP ? pName(s, V.statP) : '全クォーター')}
         ${card('シュート', frac(t.total.made, t.total.made + t.total.missed), rate(t.total.made, t.total.made + t.total.missed))}
         ${card('2P', frac(t.total.p2m, t.total.p2a), rate(t.total.p2m, t.total.p2a))}
         ${card('3P', frac(t.total.p3m, t.total.p3a), rate(t.total.p3m, t.total.p3a))}
@@ -488,26 +507,32 @@ S.views.live = (() => {
       <p class="muted small">ラベルの「成功」「失敗」「2P」「3P」「レイアップ」の名前で数えます（フリースローは点に入りません）。同時に付いた結果は1本として数えます。${hasResult ? '' : '<br><b class="lv-warn">この記録のラベルには「成功」「失敗」がないので、成功率と点は出ません。</b>'}</p>
       ${s.defs.useSides ? breakdownPanels(t.breakdown) : ''}
       <div class="panel"><div class="ph">コードごと</div>
-        <table class="lv-table"><thead><tr><th>コード</th><th>回数</th><th>成功 / 失敗</th><th>成功率</th><th>2P</th><th>3P</th><th>点</th></tr></thead><tbody>
+        <div class="lv-tscroll"><table class="lv-table"><thead><tr><th>コード</th><th>回数</th><th>成功 / 失敗</th><th>成功率</th><th>2P</th><th>3P</th><th>点</th></tr></thead><tbody>
         ${t.codes.map((c) => `<tr><td><i class="dot" style="background:${esc(codeColor(s, c.codeId))}"></i> ${esc(codeName(s, c.codeId))}</td><td>${c.count}</td><td>${c.made} / ${c.missed}</td><td>${rate(c.made, c.made + c.missed)}</td><td>${frac(c.p2m, c.p2a)}</td><td>${frac(c.p3m, c.p3a)}</td><td>${c.points}</td></tr>`).join('')}
-        </tbody></table>${t.codes.length ? '' : '<p class="muted small">記録はまだありません。</p>'}</div>
+        </tbody></table></div>${t.codes.length ? '' : '<p class="muted small">このクォーターの記録はまだありません。</p>'}</div>
       <div class="lv-cols">
         <div class="panel"><div class="ph">ショットチャート <small><b class="lv-ok">●</b> 成功　<b class="lv-warn">✕</b> 失敗</small></div>${court(t.shots)}${t.shots.length ? '' : '<p class="muted small">打点を押した記録がまだありません。</p>'}</div>
-        <div class="panel"><div class="ph">振り返りの印 <small>押すと一覧で見られます</small></div>
-          ${L.FLAGS.map((f) => `<div class="lv-row pick" data-lv="seeFlag" data-id="${f.id}"><span class="lv-grow">★ ${f.name}</span><b>${t.flags[f.id]}本</b></div>`).join('')}</div>
+        <div class="panel"><div class="ph">振り返りの印 <small>押すと「記録の確認」で絞り込んで開きます</small></div>
+          ${L.FLAGS.map((f) => `<button type="button" class="lv-row pick lv-flagrow" data-lv="seeFlag" data-id="${f.id}" title="記録の確認で「${f.name}」を見る"><span class="lv-grow">★ ${f.name}</span><b>${t.flags[f.id]}本</b><span class="lv-chev" aria-hidden="true">›</span></button>`).join('')}</div>
       </div></div>`;
   }
 
   // ---------------------------------------------------------------- 記録の確認
+  const matchStatusFilter = (st, f) => !f || (f === 'hold' ? st === 'open' || st === 'unassigned' || st === 'error' : st === f);
   function renderCheck() {
     const s = V.s; const games = gameMap();
-    const list = sortedRecords(s).filter((r) => !V.flag || (r.flags || []).includes(V.flag));
+    const sc = L.statusCounts(s, games);
+    const allSorted = sortedRecords(s);
+    const list = allSorted.filter((r) => (!V.flag || (r.flags || []).includes(V.flag)) && matchStatusFilter(L.status(s, r, games), V.stFilter));
     const gone = s.records.filter((r) => r.deleted);
+    const stTabs = [['', `すべて ${sc.total}`], ['hold', `要対応 ${sc.hold}`], ['warn', `注意あり ${sc.warn}`], ['synced', `割り当て済み ${sc.synced}`], ['confirmed', `確定済み ${sc.confirmed}`], ['changed', `変更あり ${sc.changed}`]]
+      .filter(([k]) => !k || k === V.stFilter || (k === 'hold' ? sc.hold > 0 : sc[k] > 0));
     el.innerHTML = `<div class="lv-page">${head(s)}
-      <div class="panel"><div class="ph">記録 <small>${list.length}本 ・ ${HERE}に${saveError ? '保存できていません' : '保存済み'}。時刻はクォーター開始からの分:秒</small><div class="hspacer"></div><button class="link" data-lv="history">直した履歴</button></div>
-        <div class="seg sm">${[['', 'すべて'], ...L.FLAGS.map((f) => [f.id, '★ ' + f.name])].map(([id, n]) => `<button data-lv="flagFilter" data-id="${id}" class="${V.flag === id ? 'on' : ''}">${n}</button>`).join('')}</div>
-        <table class="lv-table"><thead><tr><th>期</th><th>コード</th><th>開始</th><th>終了</th><th>ラベル</th><th>印</th><th>メモ</th><th>状態</th><th></th></tr></thead><tbody>
-        ${list.map((r) => { const st = L.status(s, r, games); return `<tr data-id="${r.id}">
+      <div class="panel"><div class="ph">記録 <small>${sc.total}本 ・ ${HERE}に${saveError ? '保存できていません' : '保存済み'}。時刻はクォーター開始からの分:秒</small><div class="hspacer"></div><button class="link" data-lv="history">直した履歴</button>${sc.total ? '<button class="btn sm sec" data-lv="stage" data-stage="assign">映像に割り当て →</button>' : ''}</div>
+        ${sc.total ? `<div class="lv-filterbar"><div class="seg sm lv-stbar">${stTabs.map(([k, n]) => `<button data-lv="stFilter" data-id="${k}" class="${V.stFilter === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+          <div class="seg sm">${[['', '全印'], ...L.FLAGS.map((f) => [f.id, '★ ' + f.name])].map(([id, n]) => `<button data-lv="flagFilter" data-id="${id}" class="${V.flag === id ? 'on' : ''}">${n}</button>`).join('')}</div></div>` : ''}
+        <div class="lv-tscroll"><table class="lv-table"><thead><tr><th>期</th><th>コード</th><th>開始</th><th>終了</th><th>ラベル</th><th>印</th><th>メモ</th><th>状態</th><th></th></tr></thead><tbody>
+        ${list.map((r) => { const conv = L.convert(s, r, games); const st = L.status(s, r, games); const sub = conv.error && st !== 'open' ? REASON[conv.error] : st === 'warn' && conv.warnings.length ? conv.warnings.map((w) => WARN[w]).join('・') : ''; return `<tr data-id="${r.id}">
           <td>${esc(pName(s, r.periodId))}</td>
           <td><select class="sel sm" data-ed="codeId">${s.defs.codes.map((c) => `<option value="${c.id}"${c.id === r.codeId ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></td>
           <td><input class="inp lv-t" data-ed="startMs" value="${fmtT(r.startMs)}"></td>
@@ -515,10 +540,10 @@ S.views.live = (() => {
           <td><button class="link" data-lv="labels" data-id="${r.id}">${esc(labelNames(s, r.labels)) || '＋ ラベル'}</button></td>
           <td class="lv-flags">${L.FLAGS.map((f) => `<button class="lbl${(r.flags || []).includes(f.id) ? ' on' : ''}" data-lv="rowFlag" data-id="${r.id}" data-flag="${f.id}" title="${f.name}" style="--c:#C9A227">${f.short}</button>`).join('')}</td>
           <td><input class="inp" data-ed="note" value="${esc(r.note)}" maxlength="200"></td>
-          <td class="small">${STATUS[st]}</td>
+          <td class="small lv-stcell"><span class="lv-st st-${st}">${STATUS[st]}</span>${sub ? `<div class="lv-st-sub">${esc(sub)}</div>` : ''}</td>
           <td><button class="btn xs sec" data-lv="del" data-id="${r.id}">取消</button></td></tr>`; }).join('')}
-        </tbody></table>
-        ${list.length ? '' : `<p class="muted small">${V.flag ? 'この印の付いた記録はありません。' : '記録はまだありません。'}</p>`}</div>
+        </tbody></table></div>
+        ${list.length ? '' : sc.total ? `<p class="muted small">条件に合う記録はありません。 <button class="link" data-lv="clearFilter">絞り込みを解除</button></p>` : '<p class="muted small">記録はまだありません。</p>'}</div>
       ${gone.length ? `<div class="panel"><div class="ph">取り消した記録</div>${gone.map((r) => `<div class="lv-row gone"><div class="lv-grow">${esc(codeName(s, r.codeId))} <small class="muted">${esc(pName(s, r.periodId))} ${fmtT(r.startMs)}</small></div><button class="btn xs sec" data-lv="undel" data-id="${r.id}">元に戻す</button></div>`).join('')}</div>` : ''}
       ${s.marks.length ? `<div class="panel"><div class="ph">目印 <small>タイムアウトなど。映像に合わせるときに使います</small></div>${s.marks.map((m) => `<div class="lv-row"><span>${esc(pName(s, m.periodId))} ${fmtT(m.atMs)}</span><input class="inp lv-grow" data-mark="${m.id}" value="${esc(m.name)}" placeholder="名前（例: タイムアウト）" maxlength="40"><button class="btn xs sec" data-lv="delMark" data-id="${m.id}">削除</button></div>`).join('')}</div>` : ''}
     </div>`;
@@ -593,24 +618,27 @@ S.views.live = (() => {
   }
   function renderAssignParts() {
     const s = V.s; const games = gameMap(); const d = duration();
+    const videos = videoGames();
     const sel = $('#lvGame');
-    sel.innerHTML = '<option value="">映像を選んでください</option>' + videoGames().map((g) => `<option value="${g.id}"${g.id === V.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join('');
+    sel.innerHTML = `<option value="">${videos.length ? '映像を選んでください' : '再生できる映像がありません'}</option>` + videos.map((g) => `<option value="${g.id}"${g.id === V.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join('');
     $$('#lvZoom button').forEach((b) => b.classList.toggle('on', +b.dataset.zoom === V.zoom));
     const track = $('#lvTrack');
     track.style.width = V.zoom * 100 + '%';
     const pct = (sec) => (d ? (sec / d) * 100 : 0);
     const step = [10, 30, 60, 300, 600, 1800].find((x) => d / x <= 8 * V.zoom) || 3600;
+    const placedList = placed();
     track.innerHTML = d ? [...Array(Math.floor(d / step) + 1)].map((_, i) => `<span class="lv-tick" style="left:${pct(i * step)}%">${fmtTime(i * step)}</span>`).join('')
-      + placed().map(({ g, p, from, to }) => {
+      + placedList.map(({ g, p, from, to }) => {
         const w = Math.max(to - from, 1);
         const inside = (sec) => ((sec - from) / w) * 100;
         const a = L.anchorsOf(s, g);
         return `<div class="lv-block${g.anchors.length ? '' : ' guess'}" data-seg="${g.id}" style="left:${pct(from)}%;width:${pct(w)}%"><b>${esc(p.name)}</b>
           ${L.live(s).filter((r) => r.periodId === p.id && L.segmentAt(s, p.id, r.startMs) === g && r.endMs != null).map((r) => `<i class="lv-rec-mark${r.id === V.selId ? ' on' : ''}" style="left:${inside(L.mapMs(a, r.startMs).sec)}%;width:${Math.max(0.3, ((r.endMs - r.startMs) / 1000 / w) * 100)}%;background:${esc(codeColor(s, r.codeId))}"></i>`).join('')}
           ${g.anchors.map((x) => `<i class="lv-pin" style="left:${inside(x.videoSec)}%" title="合わせた点">▼</i>`).join('')}</div>`;
-      }).join('') + '<div class="lv-head-line" id="lvHead"></div>' : '<p class="muted small pad">上で映像を選んでください。</p>';
+      }).join('') + '<div class="lv-head-line" id="lvHead"></div>' : `<p class="muted small pad">${videos.length ? '上で映像を選んでください。' : 'まだ再生できる映像がありません。「試合映像」で映像を登録してから割り当ててください。'}</p>`;
     const free = s.periods.flatMap((p) => L.segments(s, p.id).map((g) => ({ g, p }))).filter(({ g }) => g.gameId !== V.gameId || !L.anchorsOf(s, g).length);
-    $('#lvTray').innerHTML = free.map(({ g, p }) => `<span class="lv-chip" data-seg="${g.id}">⠿ ${esc(p.name)}${g.fromMs ? ` ${fmtT(g.fromMs)}〜` : ''}${g.gameId && games[g.gameId] && g.gameId !== V.gameId ? '（別の映像に置き済み）' : ''}</span>`).join('');
+    const hint = V.gameId && !placedList.length && free.length ? '<span class="muted small lv-tray-hint">下のクォーターをタイムラインへドラッグするか、右の「開始を今の位置に」を押してください：</span>' : '';
+    $('#lvTray').innerHTML = hint + free.map(({ g, p }) => `<span class="lv-chip" data-seg="${g.id}">⠿ ${esc(p.name)}${g.fromMs ? ` ${fmtT(g.fromMs)}〜` : ''}${g.gameId && games[g.gameId] && g.gameId !== V.gameId ? '（別の映像に置き済み）' : ''}</span>`).join('');
     renderSide();
     playhead();
   }
@@ -638,7 +666,7 @@ S.views.live = (() => {
         <div class="lv-btns">${here ? b('aStart', '開始を今の位置に') + (mine ? b('aEnd', '終了を今の位置に') : b('guess', '時計から推定して置く')) : ''}
           ${g.gameId ? b('unassign', '割り当てを外す') : ''}${g.fromMs ? b('join', '前の区間とつなげる') : ''}</div>
         ${g.anchors.map((a) => `<div class="lv-anchor"><button class="link" data-lv="goto" data-seg="${g.id}" data-sec="${a.videoSec}">${{ start: '開始', end: '終了', pin: '固定', mark: '目印' }[a.kind]} ${fmtT(a.liveMs)} → 映像 ${fmtT(a.videoSec * 1000)}</button>
-          <input class="inp lv-t" data-anchor="${g.id}" data-live="${a.liveMs}" data-kind="${a.kind}" value="${fmtT(a.videoSec * 1000)}" title="映像の時刻（分:秒）を直せます"><button class="x" data-lv="delAnchor" data-seg="${g.id}" data-live="${a.liveMs}">×</button></div>`).join('')}</div>`;
+          <input class="inp lv-t" data-anchor="${g.id}" data-live="${a.liveMs}" data-kind="${a.kind}" value="${fmtT(a.videoSec * 1000)}" title="映像の時刻（分:秒）を直せます"><button class="x" data-lv="delAnchor" data-seg="${g.id}" data-live="${a.liveMs}" aria-label="この位置合わせを削除" title="この位置合わせを削除">×</button></div>`).join('')}</div>`;
     }).join('') || '<p class="muted small">クォーターの記録がありません。</p>';
     const marks = s.marks.map((m) => `<div class="lv-row"><span class="lv-grow">⚑ ${esc(pName(s, m.periodId))} ${fmtT(m.atMs)} ${esc(m.name)}</span>${here ? `<button class="btn xs sec" data-lv="aMark" data-id="${m.id}">今の位置に合わせる</button>` : ''}</div>`).join('');
     const recs = sortedRecords(s).map((r) => {
@@ -648,9 +676,11 @@ S.views.live = (() => {
         ${c.error ? '' : `<button class="btn xs sec" data-lv="play" data-id="${r.id}">▶</button>`}</div>`;
     }).join('');
     const side = $('#lvSide');
+    const sc = L.statusCounts(s, games);
     const scroll = $('#lvRecs', side) ? $('#lvRecs', side).scrollTop : 0;
     side.innerHTML = `
-      <button class="btn lv-confirm${anySet ? '' : ' sec'}" data-lv="confirm">クリップに確定する…</button>
+      <div class="lv-confirm-box"><button class="btn lv-confirm${anySet && sc.ready ? '' : ' sec'}" data-lv="confirm">クリップに確定する…</button>
+        <div class="lv-ready small">確定できる記録 <b>${sc.ready}本</b>${sc.warn ? ` ・ 注意あり <b class="lv-warn-inline">${sc.warn}本</b>` : ''}${sc.hold ? ` ・ 保留 <b>${sc.hold}本</b>` : ''}</div></div>
       <div class="panel"><div class="ph">クォーターと位置合わせ</div>${segPanel}${marks}</div>
       <div class="panel"><div class="ph">記録 <small>押して選び、ずれていれば合わせる</small></div>
         ${V.selId && here ? '<div class="lv-btns"><button class="btn xs" data-lv="pin">選んだ記録の開始を今の位置に合わせる</button><button class="btn xs sec" data-lv="split">選んだ記録の前で区間を分ける</button></div>' : ''}
@@ -837,15 +867,17 @@ S.views.live = (() => {
       return toast('記録をゴミ箱へ移しました（⌘Z では戻せません。30日以内なら下の「ゴミ箱」から元に戻せます）', '', 7000);
     }
     if (k === 'untrash') { try { await api.liveRestore(id); } catch (e) { return toast('戻せませんでした: ' + e.message, 'err', 8000); } await loadList(); return render(); } // ウェブ版だけ
-    if (k === 'back') { V.stage = 'list'; V.s = null; await loadList(); return render(); }
+    if (k === 'back') { V.stage = 'list'; V.s = null; V.last = null; V.stFilter = ''; await loadList(); return render(); }
     if (k === 'stage') { V.stage = b.dataset.stage; return render(); }
     if (k === 'tlspan') { V.tlSpan = +b.dataset.v; return render(); }
     if (k === 'tlq') { V.tlPeriod = id; return render(); }
-    if (k === 'side') return act((s) => L.setSide(s, b.dataset.side, now()));
-    if (k === 'dead') return act((s) => L.toggleDead(s, now()));
+    if (k === 'side') return act((s) => { L.setSide(s, b.dataset.side, now()); noteLast(`${L.SIDES[b.dataset.side]}に切り替えました`); });
+    if (k === 'dead') return act((s) => { L.toggleDead(s, now()); noteLast(s.dead ? '停止中にしました' : '再開しました'); });
     if (k === 'statP') { V.statP = id; return render(); }
     if (k === 'flagFilter') { V.flag = id; return render(); }
-    if (k === 'seeFlag') { V.flag = id; V.stage = 'check'; return render(); }
+    if (k === 'stFilter') { V.stFilter = id; return render(); }
+    if (k === 'clearFilter') { V.stFilter = ''; V.flag = ''; return render(); }
+    if (k === 'seeFlag') { V.flag = id; V.stFilter = ''; V.stage = 'check'; return render(); }
     if (k === 'rowFlag') return act((s) => { const r = L.record(s, id); const f = b.dataset.flag; r.flags = (r.flags || []).includes(f) ? r.flags.filter((x) => x !== f) : [...(r.flags || []), f]; });
     if (k === 'noSpot') return act((s) => L.setSpot(s, null, V.selId, now()));
     if (k === 'startQ' || k === 'startOT') { V.tlPeriod = ''; return act((s) => L.startPeriod(s, now(), { overtime: k === 'startOT' })); }
@@ -864,12 +896,21 @@ S.views.live = (() => {
       if (ms === null) return toast('「12:30」の形で入れてください', 'err');
       return act((s) => L.endPeriod(s, now(), p.startedAt + ms));
     }
-    if (k === 'reopen') return act((s) => L.reopenPeriod(s, now()));
-    if (k === 'cancelQ') return act((s) => L.cancelPeriod(s, now()));
-    if (k === 'mark') return act((s) => { L.addMark(s, now()); toast('目印を残しました'); });
-    if (k === 'endRec') return act((s) => L.endRecord(s, id, now()));
-    if (k === 'del') return act((s) => L.setDeleted(s, id, true, now()));
-    if (k === 'undel') return act((s) => L.setDeleted(s, id, false, now()));
+    if (k === 'reopen') return act((s) => { const p = L.reopenPeriod(s, now()); noteLast(`${p.name} の終了を取り消しました`); });
+    if (k === 'cancelQ') return act((s) => { L.cancelPeriod(s, now()); noteLast('開始を取り消しました'); });
+    if (k === 'mark') return act((s) => { L.addMark(s, now()); noteLast('目印を残しました'); toast('目印を残しました'); });
+    if (k === 'endRec') return act((s) => { const r = L.endRecord(s, id, now()); if (r) noteLast(`記録終了: ${codeName(s, r.codeId)}`, r.id); });
+    if (k === 'del') {
+      const sid = V.s && V.s.sessionId;
+      const targetRec = V.s && L.record(V.s, id);
+      const nm = targetRec ? codeName(V.s, targetRec.codeId) : '記録';
+      act((s) => { L.setDeleted(s, id, true, now()); noteLast(`取消: ${nm}`, id); });
+      if (targetRec && V.stage !== 'check') toast(`「${nm}」を取り消しました`, '', 6000, ['元に戻す', () => {
+        if (V.s && V.s.sessionId === sid && (L.record(V.s, id) || {}).deleted) act((x) => { L.setDeleted(x, id, false, now()); noteLast(`元に戻しました: ${nm}`, id); });
+      }]);
+      return;
+    }
+    if (k === 'undel') return act((s) => { L.setDeleted(s, id, false, now()); const r = L.record(s, id); if (r) noteLast(`元に戻しました: ${codeName(s, r.codeId)}`, r.id); });
     if (k === 'delMark') return act((s) => L.removeMark(s, id, now()));
     if (k === 'select') { V.selId = V.selId === id ? null : id; return V.stage === 'assign' ? renderAssignParts() : render(); }
     if (k === 'labels') return editLabelsOf(id);
@@ -907,19 +948,35 @@ S.views.live = (() => {
   }
 
   /** 印・打点: 付ける先がないときは知らせる */
-  const mark = (fn) => act((s) => { if (!fn(s).length) toast('記録中か、右の一覧で選んだ記録に付きます'); });
+  const mark = (fn, label = '') => act((s) => { const ts = fn(s); if (!ts.length) toast('記録中か、「直近の記録」で選んだ記録に付きます'); else if (label) noteLast(`${label}（${ts.length}本）`, ts[0].id); });
   /** コードを押す。今の攻守で出していないコードは、押し間違いを防ぐために記録しない */
   function code_(id) {
     const c = L.codeDef(V.s, id);
     if (c && !L.codeShown(V.s, c)) return toast(`「${c.name}」は${L.SIDES[c.side]}のコードです。${L.SIDE_KEY.toUpperCase()} で切り替えてください`, '', 4000);
     act((s) => {
       const r = L.pressCode(s, id, Date.now());
+      if (r.type === 'start') noteLast(`記録開始: ${c.name}`, r.record.id);
+      else if (r.type === 'end') noteLast(`記録終了: ${c.name}（${fmtT(r.record.endMs - r.record.startMs)}）`, r.record.id);
+      else noteLast(`記録: ${c.name}（${fmtT(r.record.startMs)}〜）`, r.record.id);
       // 始めた直後は、数字キーで相手の守り方を付けられる
       if (r.type !== 'end') V.cascade = L.isCascade(c) ? { id: r.record.id, until: Date.now() + 1500, hot: true } : null;
     });
   }
-  const possTag = (key, value) => act((s) => { if (!L.setPossTag(s, key, value, V.selId, Date.now())) toast('クォーターを開始してから付けてください'); });
-  const coverage = (value) => act((s) => { const t = cascadeTarget(); if (!t) return toast('PnR・DHO を記録するか、選んでから押してください'); L.setCoverage(s, t.r.id, value, Date.now()); if (V.cascade) V.cascade.until = 0; });
+  const possTag = (key, value) => act((s) => {
+    const e = L.setPossTag(s, key, value, V.selId, Date.now());
+    if (!e) return toast('クォーターを開始してから付けてください');
+    const defs = { situation: L.SITUATIONS, defense: L.DEFENSES, quality: L.QUALITIES, end: L.ENDS }[key] || [];
+    const nm = (defs.find((x) => x.id === value) || {}).name || value;
+    noteLast(e[key] === value ? `攻撃項目: ${nm}` : `解除: ${nm}`);
+  });
+  const coverage = (value) => act((s) => {
+    const t = cascadeTarget();
+    if (!t) return toast('PnR・DHO を記録するか、選んでから押してください');
+    const r = L.setCoverage(s, t.r.id, value, Date.now());
+    const nm = (L.COVERAGES.find((x) => x.id === value) || {}).name || value;
+    noteLast(`${codeName(s, t.r.codeId)}: ${r && r.coverage === value ? nm : nm + 'を解除'}`, t.r.id);
+    if (V.cascade) V.cascade.until = 0;
+  });
   const POSS_ATTR = { lvsit: 'situation', lvdef: 'defense', lvqual: 'quality', lvend: 'end' };
 
   el.addEventListener('pointerdown', edgeDown);
@@ -936,9 +993,16 @@ S.views.live = (() => {
     const code = e.target.closest('[data-lvcode]');
     if (code) { code.blur(); return code_(code.dataset.lvcode); }
     const lb = e.target.closest('[data-lvlabel]');
-    if (lb) { lb.blur(); return act((s) => L.pressLabel(s, lb.dataset.lvlabel, V.selId, Date.now())); }
+    if (lb) {
+      lb.blur();
+      return act((s) => {
+        const ts = L.pressLabel(s, lb.dataset.lvlabel, V.selId, Date.now());
+        if (!ts.length) toast('記録中か、「直近の記録」で選んだ記録に付きます');
+        else noteLast(`ラベル「${(L.labelDef(s, lb.dataset.lvlabel) || {}).name || ''}」`, ts[0].id);
+      });
+    }
     const fl = e.target.closest('[data-lvflag]');
-    if (fl) { fl.blur(); return mark((s) => L.pressFlag(s, fl.dataset.lvflag, V.selId, Date.now())); }
+    if (fl) { fl.blur(); return mark((s) => L.pressFlag(s, fl.dataset.lvflag, V.selId, Date.now()), `印「${(L.FLAGS.find((f) => f.id === fl.dataset.lvflag) || {}).name || ''}」`); }
     const cv = e.target.closest('[data-lvcov]');
     if (cv) { cv.blur(); return coverage(cv.dataset.lvcov); }
     for (const [attr, key] of Object.entries(POSS_ATTR)) {
@@ -952,7 +1016,7 @@ S.views.live = (() => {
       const k = Math.min(r.width / 150, r.height / 140);
       const x = (e.clientX - r.left - (r.width - 150 * k) / 2) / (150 * k);
       const y = (e.clientY - r.top - (r.height - 140 * k) / 2) / (140 * k);
-      return mark((s) => L.setSpot(s, { x, y }, V.selId, Date.now()));
+      return mark((s) => L.setSpot(s, { x, y }, V.selId, Date.now()), '打点を記録しました');
     }
     const seek = e.target.closest('[data-seek]');
     if (seek && V.player) { seek.blur(); V.player.clearRange(); const to = seek.dataset.seek; if (to[0] === 'f') return V.player.step(+to.slice(1)); return to === 'play' ? (V.player.toggle(), setTimeout(playhead, 50)) : V.player.skip(+to); }
@@ -1002,7 +1066,7 @@ S.views.live = (() => {
       if (V.stage !== 'record') return;
       if (e.repeat) { e.preventDefault(); return; } // 押しっぱなしで開始・終了が繰り返されないように
       { const cb = comboOf(e); if (cb === 'Meta+z' || cb === 'Meta+Shift+z') { e.preventDefault(); return undoLive(cb === 'Meta+Shift+z'); } }
-      if (comboOf(e) === 'Meta+Enter') { e.preventDefault(); return act((s) => { L.addMark(s, Date.now()); toast('目印を残しました'); }); }
+      if (comboOf(e) === 'Meta+Enter') { e.preventDefault(); return act((s) => { L.addMark(s, Date.now()); noteLast('目印を残しました'); toast('目印を残しました'); }); }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = keyName(e);
       const sides = V.s.defs.useSides;
@@ -1021,13 +1085,20 @@ S.views.live = (() => {
       const c = same.find((x) => L.codeShown(V.s, x)) || same[0];
       if (c) { e.preventDefault(); return code_(c.id); }
       const l = V.s.defs.labels.find((x) => x.key && x.key.toLowerCase() === k);
-      if (l) { e.preventDefault(); return act((s) => L.pressLabel(s, l.id, V.selId, Date.now())); }
+      if (l) {
+        e.preventDefault();
+        return act((s) => {
+          const ts = L.pressLabel(s, l.id, V.selId, Date.now());
+          if (!ts.length) toast('記録中か、「直近の記録」で選んだ記録に付きます');
+          else noteLast(`ラベル「${l.name}」`, ts[0].id);
+        });
+      }
       // ここから下のキーは、チームがコード・ラベルに使っていないときだけ
       const f = L.FLAGS.find((x) => x.key === k);
-      if (f) { e.preventDefault(); return mark((s) => L.pressFlag(s, f.id, V.selId, Date.now())); }
+      if (f) { e.preventDefault(); return mark((s) => L.pressFlag(s, f.id, V.selId, Date.now()), `印「${f.name}」`); }
       if (!sides) return;
-      if (k === L.SIDE_KEY) { e.preventDefault(); return act((s) => L.setSide(s, s.side === 'df' ? 'of' : 'df', Date.now())); }
-      if (k === L.DEAD_KEY) { e.preventDefault(); return act((s) => L.toggleDead(s, Date.now())); }
+      if (k === L.SIDE_KEY) { e.preventDefault(); return act((s) => { const next = s.side === 'df' ? 'of' : 'df'; L.setSide(s, next, Date.now()); noteLast(`${L.SIDES[next]}に切り替えました`); }); }
+      if (k === L.DEAD_KEY) { e.preventDefault(); return act((s) => { L.toggleDead(s, Date.now()); noteLast(s.dead ? '停止中にしました' : '再開しました'); }); }
       const sit = L.SITUATIONS.find((x) => x.key === k);
       if (sit) { e.preventDefault(); return possTag('situation', sit.id); }
       const df = L.DEFENSES.find((x) => x.key === k);
@@ -1036,4 +1107,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

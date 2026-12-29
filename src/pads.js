@@ -196,7 +196,7 @@ const KFRPads = (() => {
           <span class="pe-zoom"><button class="btn xs sec" data-pa="z-">−</button><b></b><button class="btn xs sec" data-pa="z+">＋</button><button class="btn xs sec" data-pa="zfit">全体</button></span>
           <button class="btn xs sec" data-pa="undo" title="元に戻す（⌘Z）">↶ 戻す</button><button class="btn xs sec" data-pa="redo" title="やり直す（⌘⇧Z）">↷ やり直す</button><button class="btn xs sec" data-pa="auto">標準の並びにそろえる</button></div>
         <div class="dlg-b"><div class="pe-l"></div><div class="pe-c"><div class="pe-size"><div class="pe-grid"></div></div></div><div class="pe-r"></div></div>
-        <div class="dlg-f"><small class="muted">チームで共有します。保存すると、この配置を使っている全員に反映されます</small><div class="hspacer"></div>
+        <div class="dlg-f"><small class="muted">チームで共有します。保存すると、この配置を使っている全員に反映されます</small><span class="pe-warn hidden" data-pe-warn></span><div class="hspacer"></div>
           ${src ? '<button class="btn danger" data-pa="del">削除…</button><button class="btn sec" data-pa="copy">別の配置として保存</button>' : ''}
           <button class="btn sec" data-pa="cancel">キャンセル</button><button class="btn" data-pa="save">保存</button></div></div>`;
       $('#layer').appendChild(ov);
@@ -210,12 +210,18 @@ const KFRPads = (() => {
         draw();
       };
 
+      function updateWarn(bad) {
+        const w = $('[data-pe-warn]', ov); if (!w) return;
+        w.classList.toggle('hidden', !bad.size);
+        w.textContent = bad.size ? `⚠ 重なっているボタンが ${bad.size}個あります` : '';
+      }
       function drawGrid() {
         const bad = K.overlaps(E.items);
+        updateWarn(bad);
         // 面は、ボタンの右と下にいつも余りを出して、広げていけるようにする
         const s = K.sizeOf(E.items), w = Math.min(K.MAX_W, Math.max(s.w + 400, Math.ceil(C.clientWidth / E.z))), h = Math.min(K.MAX_H, Math.max(s.h + 300, Math.ceil(C.clientHeight / E.z)));
         Object.assign(G.style, { width: w + 'px', height: h + 'px', transform: `scale(${E.z})` });
-        Object.assign(G.parentElement.style, { width: Math.floor(w * E.z) + 'px', height: Math.floor(h * E.z) + 'px' });
+        Object.assign(G.parentElement.style, { width: Math.floor(w * E.z) + 'px', height: Math.ceil(h * E.z) + 'px' });
         $('.pe-zoom b', ov).textContent = Math.round(E.z * 100) + '%';
         G.innerHTML = E.items.map((it) => {
           const n = info(g, it);
@@ -227,6 +233,7 @@ const KFRPads = (() => {
         const els = new Map($$('[data-it]', G).map((x) => [x.dataset.it, x]));
         for (const { i } of base) { const x = els.get(i.id); if (x) Object.assign(x.style, { left: i.x + 'px', top: i.y + 'px', width: i.w + 'px', height: i.h + 'px' }); }
         const bad = K.overlaps(E.items);
+        updateWarn(bad);
         for (const [id, x] of els) x.classList.toggle('bad', bad.has(id));
         $$('.pe-line', G).forEach((x) => x.remove());
       }
@@ -262,10 +269,15 @@ const KFRPads = (() => {
             ${stop === 'some' && one ? `<div class="pe-stops">${others.map((r) => `<label class="ck sm"><input type="checkbox" data-stop="${esc(r)}" ${c0.stop.includes(r) ? 'checked' : ''}> ${esc(info(g, { t: 'code', ref: r }).name)}</label>`).join('')}
               <button class="btn xs sec" data-pa="mutual" title="選んだボタンを押したときも、このボタンの記録が終わるようにします">おたがいに終わらせる</button></div>` : ''}
             <p class="muted small">終わらせた記録は、そこまでのクリップになります。</p>` : ''}
-          ${one ? '' : `<div class="fld"><span>そろえる</span><span class="pe-row pe-arr"><button class="btn xs sec" data-pa="ar-left">左端</button><button class="btn xs sec" data-pa="ar-top">上端</button><button class="btn xs sec" data-pa="ar-hgap" ${xs.length > 2 ? '' : 'disabled'}>横の間隔</button><button class="btn xs sec" data-pa="ar-vgap" ${xs.length > 2 ? '' : 'disabled'}>縦の間隔</button><button class="btn xs sec" data-pa="ar-size" title="最初に選んだボタンの大きさにします">大きさ</button></span></div>`}
+          ${one ? '' : `<div class="fld"><span>そろえる</span><span class="pe-row pe-arr"><button class="btn xs sec" data-pa="ar-left">左端</button><button class="btn xs sec" data-pa="ar-right">右端</button><button class="btn xs sec" data-pa="ar-top">上端</button><button class="btn xs sec" data-pa="ar-bottom">下端</button><button class="btn xs sec" data-pa="ar-hgap" ${xs.length > 2 ? '' : 'disabled'}>横の間隔</button><button class="btn xs sec" data-pa="ar-vgap" ${xs.length > 2 ? '' : 'disabled'}>縦の間隔</button><button class="btn xs sec" data-pa="ar-size" title="最初に選んだボタンの大きさにします">大きさ</button></span></div>`}
           <button class="btn sm sec" data-pa="out">配置から外す</button>`;
       }
-      const draw = () => { drawGrid(); drawLeft(); drawRight(); };
+      const draw = () => {
+        drawGrid(); drawLeft(); drawRight();
+        const u = $('[data-pa="undo"]', ov), r = $('[data-pa="redo"]', ov);
+        if (u) u.disabled = !E.hist.length;
+        if (r) r.disabled = !E.fut.length;
+      };
       const setAll = (f, xs = sel()) => { snap(); for (const i of xs) f(i); draw(); };
 
       const close = (r) => { document.removeEventListener('keydown', key, true); ov.remove(); resolve(r); };
@@ -300,7 +312,7 @@ const KFRPads = (() => {
         if (a === 'zfit') return zoomFit();
         if (a === 'undo') return travel(E.hist, E.fut);
         if (a === 'redo') return travel(E.fut, E.hist);
-        if (a === 'auto') { snap(); E.items = std(); E.sel.clear(); return draw(); }
+        if (a === 'auto') { snap(); E.items = std(); E.sel.clear(); draw(); return toast('標準の並びにそろえました（元に戻すには「↶ 戻す」または ⌘Z）'); }
         if (a.startsWith('ar-')) { snap(); E.items = K.arrange(E.items, [...E.sel], a.slice(3)); return draw(); }
         if (a === 'nocolor') return setAll((i) => { delete i.color; });
         if (a === 'nofg') return setAll((i) => { delete i.fg; });
@@ -437,10 +449,12 @@ const KFRPads = (() => {
     });
   }
 
-  /** 別ウィンドウの上の帯（試合の名前と、記録中の本数） */
-  function status(name, recording) {
+  /** 別ウィンドウの上の帯（試合の名前・記録中の内容・選択中のクリップ） */
+  function status(name, recording, ctx = {}) {
     if (!OUT.head) return;
-    const html = `<b>${esc(name)}</b>${recording ? `<span class="rec">● 記録中 ${recording}本</span>` : ''}`;
+    const recText = recording ? `● 記録中${ctx.recNames && ctx.recNames.length ? `（${ctx.recNames.slice(0, 2).join('・')}${ctx.recNames.length > 2 ? '…' : ''}）` : ` ${recording}本`}` : '';
+    const target = !recording && ctx.selText ? `<span class="padwin-sub" title="ラベルを押すとこのクリップに付きます">${esc(ctx.selText)}</span>` : '';
+    const html = `<b>${esc(name)}</b>${recText ? `<span class="rec">${esc(recText)}</span>` : target}`;
     if (OUT.head.innerHTML !== html) OUT.head.innerHTML = html;
   }
   const front = () => { if (OUT.win) OUT.win.focus(); };
@@ -448,4 +462,4 @@ const KFRPads = (() => {
   return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

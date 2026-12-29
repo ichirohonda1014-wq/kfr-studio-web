@@ -242,24 +242,35 @@ html.phone .sp-main { padding: 12px 12px 30px; overflow: visible; }
 html.phone .sp-head, html.phone .sp-linkrow, html.phone .sp-card-f { flex-wrap: wrap; }
 html.phone .sp-linkrow .inp { flex: 1 1 100%; min-width: 0; }
 html.phone .sp-ed { flex-direction: column; }
-html.phone .stmenu { flex-direction: row; align-items: center; overflow-x: auto; padding: 8px 12px; }
-html.phone .stmenu .ph { margin: 0; flex: none; }
-html.phone .stmenu .ph > span, html.phone .stm small { display: none; }
-html.phone .stm { flex: none; padding: 8px 12px; border-color: var(--line); }
+html.phone .stmenu { flex-direction: column; align-items: stretch; overflow-x: visible; padding: 10px 12px; gap: var(--sp-2); }
+html.phone .stmenu .ph { margin: 0; }
+html.phone .stmenu-items { flex-direction: row; overflow-x: auto; gap: var(--sp-1); -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+html.phone .stm small { display: none; }
+html.phone .stm { flex: none; padding: 8px 12px; border-color: var(--line); white-space: nowrap; }
+html.phone .stfind-clr { width: 38px; height: 38px; }
 html.phone .stwrap .st { padding: 12px 12px 30px; overflow: visible; }
 
 /* 試合を見る画面（スマホ。webapp/phone.js） */
 .phv { position: fixed; inset: 0; z-index: 85; background: var(--bg); display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
 .phv-h { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 12px; }
+.phv-h .btn { flex: none; min-height: 38px; }
 .phv-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-4); }
+.phv-pos { flex: none; white-space: nowrap; font-size: var(--fs-2); }
 .phv .phv-v { flex: none; width: 100%; aspect-ratio: 16/9; min-height: 0; border-radius: 0; }
-.phv-seek { display: flex; align-items: center; gap: var(--sp-2); padding: 8px 12px 2px; }
-.phv-seek input { flex: 1; min-width: 0; accent-color: #FF3B30; }
+.phv-seek { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 12px 2px; }
+.phv-mode { flex: none; font-size: var(--fs-1); }
+.phv-seek input { flex: 1; min-width: 0; min-height: 36px; accent-color: #FF3B30; }
 .phv-time { font-size: var(--fs-2); white-space: nowrap; }
 .phv-c { display: flex; gap: var(--sp-2); padding: 6px 12px 8px; }
 .phv-c button { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); font-weight: 700; font-size: var(--fs-4); padding: 0; }
 .phv-c .play { background: var(--navy); color: #fff; border-color: var(--navy); flex: 1.4; }
 .phv-l { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 12px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.phv-now { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-2); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); border-radius: var(--r-md); background: var(--nowbg); }
+.phv-now-t { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-0); }
+.phv-now-t b { font-size: var(--fs-3); overflow-wrap: anywhere; }
+.phv-now-t small { font-size: var(--fs-2); color: var(--muted); }
+.phv-now-acts { display: flex; align-items: center; gap: var(--sp-1); flex: none; }
+.phv-now-acts .btn { min-height: 36px; white-space: nowrap; }
 .phv-i { margin-bottom: 5px; }
 /* 横向き: 左に映像、右に一覧 */
 @media (orientation: landscape) {
@@ -390,4 +401,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

@@ -28,8 +28,8 @@
 
   const V = {
     id: '', fid: '',                      // 開いているプレー・フレーム（id が空なら一覧）
-    q: '', sort: 'at', desc: true,        // 一覧
-    tool: 'select', act: 'cut', color: '', shape: 'ellipse',
+    q: '', tag: '', sort: 'at', desc: true, // 一覧
+    tool: 'select', act: 'cut', color: '', shape: 'ellipse', zcolor: 'amber',
     lines: true, order: true,             // 表示
     sel: null,                            // 選んでいるもの { kind: 'token'|'arrow'|'text'|'zone', id }
     draft: null,                          // 触っている間のフレーム
@@ -130,6 +130,7 @@
           <button class="btn" data-bo="new">＋ 新しいプレー</button>
           <input type="file" id="boFile" accept=".json,application/json" hidden>
         </div>
+        <div class="bo-filter" id="boFilter" hidden></div>
         <div id="boList"></div>
       </div>
       <div class="bo-ed hidden" id="boEd">
@@ -151,25 +152,29 @@
             <div class="bo-tools">${TOOLS.map(([k, l]) => toolBtn('tool', k, l)).join('')}</div>
             <h4>アクション</h4>
             <div class="bo-acts">${ACTIONS.map(([k, l]) => toolBtn('act', k, l)).join('')}</div>
-            <h4>線の色</h4>
-            <div class="bo-cols">${LINE.map(([k, l, c]) => `<button class="bo-c" data-bo="color:${k}" title="${l}" aria-label="${l}"><i style="background:${c}"></i></button>`).join('')}</div>
+            <h4>線の色 <span class="bo-sub" id="boColName"></span></h4>
+            <div class="bo-cols">${LINE.map(([k, l, c]) => `<button class="bo-c" data-bo="color:${k}" title="${l}" aria-label="${l}" aria-pressed="false"><i style="background:${c}"></i></button>`).join('')}</div>
             <h4>表示</h4>
             <label class="bo-ck"><input type="checkbox" id="boLines"> 動きの線</label>
             <label class="bo-ck"><input type="checkbox" id="boOrder"> 順番の番号</label>
           </aside>
-          <button class="bo-tab" data-bo="side" id="boTab" title="ツールを隠す・出す" aria-label="ツールを隠す・出す"></button>
+          <button class="bo-tab" data-bo="side" id="boTab" title="ツールを隠す・出す" aria-label="ツールを隠す・出す" aria-expanded="true"></button>
           <div class="bo-main">
             <div class="bo-ctx" id="boCtx"></div>
             <div class="bo-court" id="boCourt"><canvas id="boCv" aria-label="コート図"></canvas></div>
-            <input class="inp bo-memo" id="boMemo" type="text" placeholder="このフレームの解説メモ" aria-label="このフレームの解説メモ" autocomplete="off">
+            <div class="bo-memowrap">
+              <label class="bo-memolbl" for="boMemo" id="boMemoLbl">フレーム1の解説メモ</label>
+              <textarea class="inp bo-memo" id="boMemo" rows="1" placeholder="このフレームの解説メモ（Enter で改行できます）" aria-label="このフレームの解説メモ" autocomplete="off"></textarea>
+            </div>
           </div>
         </div>
         <div class="bo-foot">
           <button class="btn sm" data-bo="add" title="動いた後の形で、次のフレームを足す">＋ フレームを追加</button>
+          <button class="btn sm sec" data-bo="copyframe" title="今のフレームをそのまま複製して後ろに足す">複製</button>
           <div class="bo-pl">
-            <button class="ib" data-bo="prev" title="前のフレーム（←）" aria-label="前のフレーム">‹</button>
-            <button class="btn sm bo-play" data-bo="play" id="boPlay" title="再生・停止（Space）">▶ 再生</button>
-            <button class="ib" data-bo="next" title="次のフレーム（→）" aria-label="次のフレーム">›</button>
+            <button class="ib" data-bo="prev" id="boPrev" title="前のフレーム（←）" aria-label="前のフレーム">‹</button>
+            <button class="btn sm bo-play" data-bo="play" id="boPlay" title="再生・停止（Space）" aria-pressed="false">▶ 再生</button>
+            <button class="ib" data-bo="next" id="boNext" title="次のフレーム（→）" aria-label="次のフレーム">›</button>
           </div>
           <div class="bo-strip" id="boStrip"></div>
           <span class="bo-n" id="boN"></span>
@@ -185,12 +190,14 @@
     q.addEventListener('compositionend', () => { V.q = q.value; renderList(); });
     $('#boFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
     const blurOnReturn = (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) e.target.blur(); };
-    for (const [id, key] of [['#boTitle', 'title'], ['#boMemo', 'notes']]) {
-      const i = $(id);
-      i.addEventListener('input', () => type(key, i.value));
-      i.addEventListener('blur', flush);
-      i.addEventListener('keydown', blurOnReturn);
-    }
+    const titleEl = $('#boTitle');
+    titleEl.addEventListener('input', () => type('title', titleEl.value));
+    titleEl.addEventListener('blur', flush);
+    titleEl.addEventListener('keydown', blurOnReturn);
+    const memoEl = $('#boMemo');
+    memoEl.addEventListener('input', () => { type('notes', memoEl.value); fitMemo(); });
+    memoEl.addEventListener('blur', flush);
+    memoEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) memoEl.blur(); });
     for (const [id, key] of [['#boLines', 'lines'], ['#boOrder', 'order']]) {
       $(id).addEventListener('change', (e) => { V[key] = e.target.checked; store(key, V[key] ? '1' : '0'); draw(); renderFoot(true); });
     }
@@ -206,10 +213,17 @@
     new ResizeObserver(() => draw()).observe($('#boCourt'));
   }
 
+  function fitMemo() {
+    const m = $('#boMemo'); if (!m) return;
+    m.style.height = 'auto';
+    m.style.height = Math.min(96, Math.max(36, m.scrollHeight)) + 'px';
+  }
   function applySide() {
     const off = stored('sideOff') === '1';
     $('#boSide').classList.toggle('hidden', off);
-    $('#boTab').textContent = off ? '▶' : '◀';
+    const t = $('#boTab');
+    t.textContent = off ? '▶' : '◀';
+    t.setAttribute('aria-expanded', off ? 'false' : 'true');
   }
 
   // ------------------------------------------------------------------ 一覧
@@ -221,20 +235,46 @@
     const d = x.localeCompare(y, 'ja', { numeric: true });
     return (V.desc ? -d : d) || tie;
   }
+  function allTags() {
+    const counts = new Map();
+    for (const r of S.db.plays) for (const t of r.tags || []) if (t) counts.set(t, (counts.get(t) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja', { numeric: true }));
+  }
   function listed() {
     const norm = window.KFRGameSearch.norm;
     const words = V.q.split(/[\s　]+/).map(norm).filter(Boolean);
     const hay = (r) => norm([r.title, r.series, r.team, r.season, authorOf(r), ...(r.tags || []), ...C.frameIds(r).map((fid) => (r['f_' + fid] || {}).notes)].filter(Boolean).join('\n'));
-    return S.db.plays.filter((r) => { const h = words.length ? hay(r) : ''; return words.every((w) => h.includes(w)); }).sort(compare);
+    return S.db.plays.filter((r) => {
+      if (V.tag && !(r.tags || []).includes(V.tag)) return false;
+      const h = words.length ? hay(r) : '';
+      return words.every((w) => h.includes(w));
+    }).sort(compare);
+  }
+  function rowMeta(r) {
+    const b = C.toBoard(r);
+    const dur = C.playDuration(b.data, HOLD);
+    const notes = C.frameNoteCount(r);
+    const parts = [`${dur.frames}フレーム`, dur.animated ? `約${dur.seconds.toFixed(1)}秒` : '静止図'];
+    if (b.settings.region === 'full') parts.push('フル');
+    if (notes) parts.push(`メモ${notes}`);
+    return parts.join(' · ');
   }
 
   let seen = null; // 見えた行だけ図を描く
   function renderList() {
+    const tags = allTags();
+    if (V.tag && !tags.some(([t]) => t === V.tag)) V.tag = '';
     const rows = listed(), all = S.db.plays.length, list = $('#boList');
-    $('#boCount').textContent = all ? (rows.length === all ? `${all}件` : `${rows.length} / ${all}件`) : '';
+    const filtering = !!(V.q.trim() || V.tag);
+    $('#boCount').textContent = all ? (filtering ? `${rows.length} / ${all}件` : `${all}件`) : '';
     const qEl = $('#boQ'); if (qEl) qEl.hidden = !all;
     const topNew = $('#boIndex .pagebar [data-bo="new"]'); if (topNew) topNew.hidden = !all;
     const topImp = $('#boIndex .pagebar [data-bo="import"]'); if (topImp) topImp.hidden = !all;
+    const fEl = $('#boFilter');
+    if (fEl) {
+      fEl.hidden = !all || !tags.length;
+      fEl.innerHTML = tags.length ? `<span class="bo-flbl">タグ</span><button type="button" class="bo-chip${!V.tag ? ' on' : ''}" data-bo="tag:" aria-pressed="${!V.tag}">すべて</button>${tags.map(([t, n]) => `<button type="button" class="bo-chip${V.tag === t ? ' on' : ''}" data-bo="tag:${esc(t)}" aria-pressed="${V.tag === t}">${esc(t)}<small>${n}</small></button>`).join('')}` : '';
+    }
     if (seen) seen.disconnect();
     if (!all) {
       list.innerHTML = '<div class="empty big"><h3>プレーがまだありません</h3><p>白紙からコート図を描くか、Play Board 3D の書き出し（JSON）を読み込んでチームで共有できます。</p><div class="addrow" style="justify-content:center"><button class="btn" data-bo="new">＋ 新しいプレー</button><button class="btn sec" data-bo="import">Play Board から読み込む</button></div></div>';
@@ -245,13 +285,13 @@
       <div class="bo-tr bo-th"><span></span>${head}<span></span></div>
       ${rows.map((r) => `<div class="bo-tr" data-id="${esc(r.id)}">
         <span class="bo-pic"><canvas></canvas></span>
-        <b>${esc(titleOf(r))}<small>${C.frameIds(r).length || 1}フレーム</small></b>
+        <b>${esc(titleOf(r))}<small>${esc(rowMeta(r))}</small></b>
         <span>${esc(r.series || '')}</span>
-        <span class="bo-tags">${(r.tags || []).map((t) => `<i class="bdg sub">${esc(t)}</i>`).join('')}</span>
+        <span class="bo-tags">${(r.tags || []).map((t) => `<button type="button" class="bdg sub bo-tagbtn${V.tag === t ? ' on' : ''}" data-bo="tag:${esc(t)}" title="「${esc(t)}」で絞り込む" aria-pressed="${V.tag === t}">${esc(t)}</button>`).join('')}</span>
         <span>${esc(authorOf(r))}</span>
         <span class="muted">${esc(fmtWhen(r.updatedAt))}</span>
         <button class="ib" data-bo="item" title="操作" aria-label="操作">⋯</button>
-      </div>`).join('') || '<div class="empty"><h3>条件に合うプレーがありません</h3><p>検索の言葉を変えてください。</p><button class="btn sm sec" data-bo="clearq">検索を消す</button></div>'}
+      </div>`).join('') || `<div class="empty"><h3>条件に合うプレーがありません</h3><p>${V.tag && !V.q.trim() ? '別のタグを選ぶか、絞り込みを解除してください。' : '検索の言葉やタグを変えてください。'}</p><button class="btn sm sec" data-bo="clearq">${V.tag ? '絞り込みを解除' : '検索を消す'}</button></div>`}
     </div>`;
     seen = new IntersectionObserver((es) => {
       for (const e of es) {
@@ -344,7 +384,7 @@
     V.fid = id; V.sel = null;
     save({ ...first, order, [C.frameKey(id)]: C.pack(step) });
   }
-  function frameAct(a) {
+  async function frameAct(a) {
     flush(); stop();
     const i = idx(), s = board.data.steps[i], n = board.ids.length, name = `フレーム${n + 1}`;
     if (a === 'add') return insertFrame(C.advanceStep(s, name), i + 1);
@@ -357,10 +397,16 @@
       return save({ order });
     }
     if (a !== 'del' || n < 2) return;
-    const gone = V.fid;
-    V.fid = board.ids[i + 1] || board.ids[i - 1]; V.sel = null;
+    const playId = V.id, gone = V.fid;
+    if (C.stepHasContent(s)) {
+      const ok = await confirmBox(`フレーム${i + 1}を削除しますか？`, `このフレームの図や解説メモも消えます。消したあとでも「元に戻す（${comboLabel('Meta+z')}）」で戻せます。`, '削除する');
+      if (!ok || V.id !== playId || !board || !board.ids.includes(gone)) return;
+    }
+    const curIdx = board.ids.indexOf(gone);
+    if (board.ids.length < 2 || curIdx < 0) return;
+    V.fid = board.ids[curIdx + 1] || board.ids[curIdx - 1]; V.sel = null;
     save({ order: board.ids.filter((x) => x !== gone), [C.frameKey(gone)]: null });
-    undoToast('フレームを消しました');
+    undoToast(`フレーム${curIdx + 1}を消しました（${comboLabel('Meta+z')} で元に戻せます）`);
   }
   async function frameMenu(anchor) {
     const i = idx(), n = board.ids.length;
@@ -407,8 +453,14 @@
   function renderPlay() {
     const b = $('#boPlay'), on = !!V.play, t = on ? '■ 停止' : '▶ 再生';
     if (b.textContent !== t) b.textContent = t;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
     const n = board.ids.length, i = on ? Math.min(n - 1, Math.floor(V.play.p)) : idx();
-    $('#boN').textContent = `${i + 1} / ${n}`;
+    const dur = C.playDuration(board.data, HOLD);
+    $('#boN').textContent = `${i + 1} / ${n}${dur.animated ? ` · 約${dur.seconds.toFixed(1)}秒` : '（静止図）'}`;
+    const prevBtn = $('#boPrev'), nextBtn = $('#boNext');
+    if (prevBtn) prevBtn.disabled = !on && i <= 0;
+    if (nextBtn) nextBtn.disabled = !on && i >= n - 1;
     $$('#boStrip .bo-f').forEach((x, k) => x.classList.toggle('on', k === i));
   }
 
@@ -459,7 +511,7 @@
       g.beginPath(); d.pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.stroke();
       g.restore();
     }
-    if (d && d.t === 'zone-new' && d.moved) D.drawZone(g, { ...zoneOf(d.from, d.at), shape: V.shape, color: 'amber' });
+    if (d && d.t === 'zone-new' && d.moved) D.drawZone(g, { ...zoneOf(d.from, d.at), shape: V.shape, color: V.zcolor });
   }
 
   const zoneOf = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
@@ -640,7 +692,7 @@
     if (d.t === 'zone-new') {
       const z = zoneOf(d.from, p);
       const ok = z.w >= MIN_ZONE && z.h >= MIN_ZONE; // 押しただけなら、決まった大きさで置く
-      return addMark('zone', 'zones', { shape: V.shape, ...(ok ? z : { ...p, w: 3, h: 3 }), color: 'amber' });
+      return addMark('zone', 'zones', { shape: V.shape, ...(ok ? z : { ...p, w: 3, h: 3 }), color: V.zcolor });
     }
     if (d.t === 'line') {
       const fit = V.act === 'shot' ? {} : d.moved ? C.fitFreehand(d.pts) : null;
@@ -697,18 +749,34 @@
   function renderSide() {
     const on = (k, v) => $$(`#boSide [data-bo^="${k}:"]`).forEach((b) => { const x = b.dataset.bo === `${k}:${v}`; b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
     const a = V.sel && V.sel.kind === 'arrow' ? cur().arrows.find((x) => x.id === V.sel.id) : null;
+    const colKey = a ? a.color || '' : V.color;
     on('region', board.settings.region === 'full' ? 'full' : 'forecourt');
-    on('tool', V.tool); on('act', V.tool === 'draw' ? V.act : '-'); on('color', a ? a.color || '' : V.color);
+    on('tool', V.tool); on('act', V.tool === 'draw' ? V.act : '-'); on('color', colKey);
+    const colEl = $('#boColName');
+    if (colEl) {
+      const cInfo = LINE.find(([k]) => k === colKey) || LINE[0];
+      colEl.textContent = a ? `選択中：${cInfo[1]}` : cInfo[1];
+    }
     $('#boLines').checked = V.lines; $('#boOrder').checked = V.order;
   }
 
-  const seg = (key, items, now) => `<div class="seg sm">${items.map(([v, l]) => `<button data-bo="${key}:${v}" class="${String(v) === String(now) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const seg = (key, items, now) => `<div class="seg sm">${items.map(([v, l]) => `<button data-bo="${key}:${v}" class="${String(v) === String(now) ? 'on' : ''}" aria-pressed="${String(v) === String(now)}">${l}</button>`).join('')}</div>`;
   const SHAPES = [['ellipse', '丸'], ['rect', '四角']];
   function ctxHtml() {
     const s = V.sel, step = cur();
     const del = (l = '削除') => `<button class="btn sm sec" data-bo="drop">${l}</button>`;
-    if (V.play) return '';
-    if (!s) return `${V.tool === 'zone' ? seg('shape', SHAPES, V.shape) : ''}<span class="muted small">${TOOLS.find(([k]) => k === V.tool)[2]}</span>`;
+    if (V.play) return '<span class="muted small">再生中（コートを押すか Space で停止）</span>';
+    if (!s) {
+      if (V.tool === 'draw') {
+        const actLabel = (ACTIONS.find(([k]) => k === V.act) || ACTIONS[0])[1];
+        const colLabel = (LINE.find(([k]) => k === V.color) || LINE[0])[1];
+        return `<span class="bdg sub bo-curpill">描く線：${esc(actLabel)}・${esc(colLabel)}</span><span class="muted small">${TOOLS.find(([k]) => k === V.tool)[2]}</span>`;
+      }
+      if (V.tool === 'zone') {
+        return `${seg('shape', SHAPES, V.shape)}<div class="bo-cols">${ZONE.map(([k, l]) => `<button class="bo-c${V.zcolor === k ? ' on' : ''}" data-bo="nzcol:${k}" title="${l}" aria-label="エリアの色：${l}" aria-pressed="${V.zcolor === k}"><i style="background:${D.ZONE_COLORS[k]}"></i></button>`).join('')}</div><span class="muted small">なぞるか押すとエリアを置けます</span>`;
+      }
+      return `<span class="muted small">${TOOLS.find(([k]) => k === V.tool)[2]}</span>`;
+    }
     if (s.kind === 'token') {
       const t = board.data.tokens.find((x) => x.id === s.id);
       return `<b>${esc(t ? C.tokenLabel(t) : '')}</b><button class="btn sm sec" data-bo="give">${step.ball === s.id ? 'ボールを外す' : 'ボールを持たせる'}</button>${del('コートの外へ')}`;
@@ -716,11 +784,11 @@
     if (s.kind === 'arrow') {
       const a = step.arrows.find((x) => x.id === s.id); if (!a) return '';
       return `<select class="sel" id="boType" aria-label="線の種類">${ACTIONS.map(([k, l]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${l}</option>`).join('')}</select>
-        <span class="small muted">順番</span>${seg('ord', [[0, 'なし'], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], a.order || 0)}${del()}`;
+        <span class="small muted">順番</span>${seg('ord', [[0, 'なし'], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], a.order || 0)}${del()}<span class="muted small">${a.type === 'shot' ? 'ゴールへ自動で向きます' : '丸い点を動かすと向き・曲げ方を変えられます'}</span>`;
     }
     const m = markOf(step, s); if (!m) return '';
     if (s.kind === 'text') return `<input class="inp" id="boText" type="text" value="${esc(m.text)}" aria-label="文字" autocomplete="off">${seg('size', [['s', '小'], ['m', '中'], ['l', '大']], m.size || 'm')}${del()}`;
-    return `${seg('zshape', SHAPES, m.shape)}<div class="bo-cols">${ZONE.map(([k, l]) => `<button class="bo-c${m.color === k ? ' on' : ''}" data-bo="zcol:${k}" title="${l}" aria-label="${l}"><i style="background:${D.ZONE_COLORS[k]}"></i></button>`).join('')}</div>${del()}`;
+    return `${seg('zshape', SHAPES, m.shape)}<div class="bo-cols">${ZONE.map(([k, l]) => `<button class="bo-c${m.color === k ? ' on' : ''}" data-bo="zcol:${k}" title="${l}" aria-label="${l}" aria-pressed="${m.color === k}"><i style="background:${D.ZONE_COLORS[k]}"></i></button>`).join('')}</div>${del()}`;
   }
   /** コートの上の帯。何も選んでいなければ使い方、選んでいればその操作 */
   let ctxWas = null;
@@ -750,12 +818,17 @@
   function renderFoot(all = false) {
     const box = $('#boStrip'), ids = board.ids;
     if (box.children.length !== ids.length || $$('.bo-f', box).some((x, i) => x.dataset.f !== ids[i])) {
-      box.innerHTML = ids.map((id, i) => `<button class="bo-f" data-bo="frame" data-f="${esc(id)}" aria-label="フレーム${i + 1}"><canvas></canvas><i>${i + 1}</i></button>`).join('');
+      box.innerHTML = ids.map((id, i) => `<button class="bo-f" data-bo="frame" data-f="${esc(id)}" aria-label="フレーム${i + 1}"><canvas></canvas><i>${i + 1}</i><em class="bo-mnote" hidden aria-hidden="true"></em></button>`).join('');
       shown = [];
     }
     const court = JSON.stringify(board.settings);
     $$('.bo-f', box).forEach((x, i) => {
       const s = board.data.steps[i];
+      const note = (s.notes || '').trim();
+      const label = `フレーム${i + 1}${note ? '：' + note.replace(/\s+/g, ' ').slice(0, 40) : ''}`;
+      if (x.title !== label) { x.title = label; x.setAttribute('aria-label', label); }
+      const dot = $('.bo-mnote', x);
+      if (dot) dot.hidden = !note;
       if (!all && shown[i] && shown[i].s === s && shown[i].court === court) return;
       shown[i] = { s, court };
       D.renderToCanvas(C.sceneFromStep(board.data, i), board.settings, board.settings.region === 'full' ? 100 : 160, { hideArrows: !V.lines }, $('canvas', x));
@@ -774,6 +847,9 @@
     if (s && !(s.kind === 'token' ? step.positions[s.id] : s.kind === 'arrow' ? step.arrows.some((a) => a.id === s.id) : markOf(step, s))) V.sel = null;
     setVal($('#boTitle'), r.title || '');
     setVal($('#boMemo'), step.notes || '');
+    const ml = $('#boMemoLbl');
+    if (ml) ml.textContent = `フレーム${idx() + 1} / ${board.ids.length} の解説メモ`;
+    fitMemo();
     renderCtx(); renderFoot(); draw();
   }
 
@@ -793,7 +869,8 @@
   // ------------------------------------------------------------------ 操作
   const LIST_ACT = {
     new: create,
-    clearq() { V.q = ''; const q = $('#boQ'); if (q) q.value = ''; renderList(); },
+    clearq() { V.q = ''; V.tag = ''; const q = $('#boQ'); if (q) q.value = ''; renderList(); },
+    tag(v) { V.tag = V.tag === v ? '' : v; renderList(); },
     import: () => $('#boFile').click(),
     item: (v, b) => itemMenu(b, b.closest('[data-id]').dataset.id),
     sort(v) { V.desc = V.sort === v ? !V.desc : v === 'at'; V.sort = v; store('sort', `${v}:${V.desc ? 'desc' : 'asc'}`); renderList(); },
@@ -811,9 +888,10 @@
     color(v) {
       V.color = v;
       if (V.sel && V.sel.kind === 'arrow') editArrow((x) => { if (v) x.color = v; else delete x.color; });
-      renderSide();
+      renderCtx();
     },
     shape(v) { V.shape = v; renderCtx(); },
+    nzcol(v) { V.zcolor = v; renderCtx(); },
     give() { const id = V.sel.id; edit((s) => { s.ball = s.ball === id ? null : id; }); },
     drop: () => drop(V.sel),
     ord: (v) => editArrow((x) => { if (+v) x.order = +v; else delete x.order; }),
@@ -821,6 +899,7 @@
     zshape: (v) => editMark((m) => { m.shape = v; }),
     zcol: (v) => editMark((m) => { m.color = v; }),
     add: () => frameAct('add'),
+    copyframe: () => frameAct('copy'),
     prev: () => goFrame(idx() - 1),
     next: () => goFrame(idx() + 1),
     play: () => (V.play ? stop() : start()),
@@ -830,7 +909,8 @@
   function onClick(e) {
     const b = e.target.closest('[data-bo]');
     if (!b) { const r = e.target.closest('.bo-tr[data-id]'); if (r) open(r.dataset.id); return; }
-    const [a, v] = b.dataset.bo.split(':');
+    const raw = b.dataset.bo, colon = raw.indexOf(':');
+    const a = colon < 0 ? raw : raw.slice(0, colon), v = colon < 0 ? '' : raw.slice(colon + 1);
     const fn = LIST_ACT[a] || (V.id && EDIT_ACT[a]);
     if (fn) fn(v, b);
   }
@@ -860,4 +940,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

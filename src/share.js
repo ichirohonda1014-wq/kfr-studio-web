@@ -130,6 +130,17 @@
     }
     return out;
   }
+  /** 入力中の名前の一覧を数える（人数と重複件数。名簿の編集画面でリアルタイムに出す） */
+  function rosterStats(list) {
+    const seen = new Set(); const names = []; let dups = 0;
+    for (const n of Array.isArray(list) ? list : String(list || '').split(/[\n,、]/)) {
+      const t = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (!t) continue;
+      if (seen.has(t)) dups++;
+      else { seen.add(t); names.push(t); }
+    }
+    return { names, count: names.length, dups };
+  }
   /**
    * フォームの「事前入力したリンク」（各質問に、その質問の名前 name・page・bundle・ev・clip・dev を入れて作ったもの）から、
    * 回答を送る先と、質問ごとの entry 番号を読む
@@ -333,9 +344,9 @@
     return t;
   }
 
-  const KFRShare = { TRACK_FIELDS, cleanRoster, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, maskLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel, skipOf, pooled };
+  const KFRShare = { TRACK_FIELDS, cleanRoster, rosterStats, parseFormPrefill, sheetIdOf, parseCsv, viewRecords, parseSheetTime, viewStats, fetchViews, cutRel, FOLDER, SHARE_DIR, DEFAULT_VIEWER, SPEEDS, resolveItems, pageShares, buildPayload, payloadRels, withIds, pageFileName, pageFileRel, viewerBase, viewerLink, maskLink, lineText, checkAccess, accessReason, ACCESS_TEXT, totalSec, fmtLen, gameMediaRel, skipOf, pooled };
   if (typeof module === 'object' && module.exports) module.exports = KFRShare;
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */

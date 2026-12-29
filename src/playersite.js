@@ -213,8 +213,79 @@
     return { cols, names: SH.cleanRoster(roster).map((name, i) => ({ name, cells: cols.map((c) => c.rows[i]), done: cols.every((c) => c.rows[i].done) })) };
   }
 
-  const KFRSite = { PAGE, KINDS, FORMAT, itemId, parseId, siteOf, publishGuard, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table };
+  /** 選手1人の状態区分（0: 未開封 / 1: 途中 / 2: 全部見た）。colIdx < 0 は全対象 */
+  function statusRank(n, colIdx) {
+    if (colIdx >= 0) {
+      const c = n.cells[colIdx];
+      if (!c) return 0;
+      return c.done ? 2 : (c.opens > 0 || c.seen > 0 || c.clips > 0) ? 1 : 0;
+    }
+    if (n.done) return 2;
+    return n.cells.some((c) => c.done || c.opens > 0 || c.seen > 0 || c.clips > 0) ? 1 : 0;
+  }
+  /** 視聴状況の表の全体サマリー（選択中の列または全体） */
+  function tableSummary(t, colIdx = -1) {
+    const names = (t && t.names) || [];
+    let done = 0; let mid = 0; let unopened = 0;
+    for (const n of names) {
+      const r = statusRank(n, colIdx);
+      if (r === 2) done++; else if (r === 1) mid++; else unopened++;
+    }
+    const total = names.length;
+    return { total, done, mid, unopened, pct: total ? Math.round((done / total) * 100) : 0 };
+  }
+  /** 視聴状況の表の並べ替え（'roster': 名簿の順 / 'unseen': 未開封→途中→全部見た。同区分内は名簿の順） */
+  function sortTableNames(names, colIdx = -1, mode = 'roster') {
+    const list = (names || []).slice();
+    if (mode !== 'unseen') return list;
+    return list.map((n, idx) => ({ n, idx, r: statusRank(n, colIdx) }))
+      .sort((a, b) => a.r - b.r || a.idx - b.idx)
+      .map((x) => x.n);
+  }
+  /** 「選手に反映する」前のチェック要約（選手に出る件数と、反映前に確認したい注意点） */
+  function publishChecklist(db, opts = {}) {
+    const { payload, outs } = build(db, opts);
+    const bundles = payload.bundles || [];
+    const counts = {
+      book: bundles.filter((b) => b.kind === 'book').length,
+      playlist: bundles.filter((b) => b.kind === 'playlist').length,
+      game: bundles.filter((b) => b.kind === 'game').length,
+      total: bundles.length,
+    };
+    const books = shown(db, 'book');
+    const playlists = shown(db, 'playlist');
+    const games = shown(db, 'game');
+    const selected = { book: books.length, playlist: playlists.length, game: games.length, total: books.length + playlists.length + games.length };
+    const issues = [];
+    const p = privates(db);
+    if (p.playlists.length || p.clips.length) {
+      const parts = [p.playlists.length ? `プレイリスト ${p.playlists.length}件` : '', p.clips.length ? `クリップ ${p.clips.length}本` : ''].filter(Boolean).join('・');
+      issues.push({ kind: 'private', text: `「自分だけ」の${parts}が入っています（反映のときに「全員に公開」に変えるか聞きます）` });
+    }
+    const und = books.reduce((a, x) => a + bookInfo(db, x.obj.id).undecided, 0);
+    if (und) issues.push({ kind: 'undecided', text: `プレーブックに「（未定）」が ${und}か所 あります` });
+    const emptyBooks = books.filter((x) => !bookInfo(db, x.obj.id).rows).length;
+    if (emptyBooks) issues.push({ kind: 'emptyBook', text: `選手に出る行がないプレーブックが ${emptyBooks}冊 あります（選手には出ません）` });
+    const missingMedia = Object.values(outs || {}).reduce((a, n) => a + (n || 0), 0);
+    if (missingMedia) issues.push({ kind: 'missingBookMedia', text: `プレーブック内に見られない映像が ${missingMedia}本 あります（選手には出ません）` });
+    const pubIds = new Set(bundles.map((b) => b.id));
+    const emptyPls = playlists.filter((x) => !pubIds.has(x.id)).length;
+    if (emptyPls) issues.push({ kind: 'emptyPlaylist', text: `選手に出せるクリップがないプレイリストが ${emptyPls}件 あります` });
+    let needLite = 0; let noVideo = 0;
+    for (const x of games) {
+      const g = x.obj;
+      const hasLite = !!(g.shareLite && g.shareLite.state === 'ready' && g.shareLite.rel);
+      const hasOrig = !!SH.gameMediaRel(g, false);
+      if (!hasLite && hasOrig) needLite++;
+      else if (!hasLite && !hasOrig) noVideo++;
+    }
+    if (needLite) issues.push({ kind: 'needLite', text: `軽い版をこれから作る試合が ${needLite}本 あります（できるまで選手には出ません）` });
+    if (noVideo) issues.push({ kind: 'noVideo', text: `映像がまだない試合が ${noVideo}本 あります（選手には出ません）` });
+    return { counts, selected, issues };
+  }
+
+  const KFRSite = { PAGE, KINDS, FORMAT, itemId, parseId, siteOf, publishGuard, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table, tableSummary, sortTableNames, publishChecklist };
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.29.0-web-20261229-172641 */
+/* kfr-build:2.30.0-web-20261229-234831 */
