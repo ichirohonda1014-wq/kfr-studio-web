@@ -4,7 +4,7 @@
 S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
-    fopen: new Set(), games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
+    fopen: new Set(), helpOpen: false, games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true,
     listed: [], limit: 0, cond: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
     view: 'list', cell: null, stats: null, statIds: null, // 集計表: view は 'list'/'stats'、cell は選んだマス、statIds は「一覧で見る」の絞り込み { name, ids }
@@ -148,8 +148,8 @@ S.views.clips = (() => {
       add('lg:' + g.id, g.name, ls.map((l) => ({ on: C.labels.has(l.id), attr: `data-fl="${l.id}"`, label: l.name, color: g.color, n: num(T.label, l.id) })), ls.filter((l) => C.labels.has(l.id)).length);
     }
     $('#clFilter').innerHTML = `
-      <div class="fh">絞り込み${any ? '<button class="link" data-clear>クリア</button>' : ''}</div>
-      <div class="fhow" title="違う欄どうしは、両方に合うクリップだけが出ます">
+      <div class="fh"><span>絞り込み</span><span class="fh-acts"><button type="button" class="fhelp-btn" data-fhelp aria-expanded="${C.helpOpen}" title="絞り込み方と一覧の印の説明">? 使い方・印</button>${any ? '<button class="link" data-clear>クリア</button>' : ''}</span></div>
+      <div class="fhow${C.helpOpen ? '' : ' hidden'}" title="違う欄どうしは、両方に合うクリップだけが出ます">
         <p><b>絞り込み方</b>: コード・試合・チーム・作成者は選んだ<b>どれか</b>、ラベルは選んだ<b>すべて</b></p>
         <p class="flegend">一覧の印: ${pubBadgeState('private')} は他のメンバーに出ていません（印がなければ全員に公開）／ <i class="dot fdot"></i> 色の丸はコードの色（フィルムスタディはチームの色）</p>
       </div>
@@ -177,7 +177,7 @@ S.views.clips = (() => {
 
   function renderActs(L) {
     const n = C.sel.size;
-    const stTag = C.statIds ? `<span class="bdg">集計: ${esc(C.statIds.name)}<button type="button" class="link" data-a="clearstat" style="margin-left:5px;font-size:11px">× 解除</button></span>` : '';
+    const stTag = C.statIds ? `<span class="bdg">集計: ${esc(C.statIds.name)}<button type="button" class="link" data-a="clearstat" style="margin-left:5px;font-size:var(--fs-2)">× 解除</button></span>` : '';
     $('#clActs').innerHTML = n ? `
       ${stTag}${sitePendingHtml()}${privHtml()}<b>${n}本を選択中</b>
       <button class="btn sm" data-a="play">▶ 再生</button>
@@ -185,7 +185,7 @@ S.views.clips = (() => {
       <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
       ${stTag}${sitePendingHtml()}${privHtml()}<span class="muted">${L.length}本のクリップ ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
-      <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
+      <div class="hspacer"></div>${window.KFR_PHONE ? '' : '<button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>'}${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
   }
 
   /** キャプションがある印（絵文字ではなく、ほかとそろえた線の絵） */
@@ -194,12 +194,12 @@ S.views.clips = (() => {
   // 一覧の列。どのクリップでも空の列（チーム・期・位置・ラベル・メモ）は出さない（利用者の指定）。
   // 空の列も「編集 ▾」→「情報を編集」で値を入れると出てくる
   const COLS = [
-    { k: 'owner', head: '投稿者', w: 'minmax(64px, .8fr)', has: (c) => !!c.createdBy, cell: (c) => `<span class="small cl-owner">${esc(ownerName(c))}</span>` },
-    { k: 'team', head: 'チーム', w: 'minmax(70px, 1fr)', has: (c) => !!clipTeam(c), cell: (c) => `<span class="small">${esc(clipTeam(c))}</span>` },
+    { k: 'owner', head: '投稿者', w: 'minmax(56px, .65fr)', has: (c) => !!c.createdBy, cell: (c) => `<span class="small cl-owner" title="投稿者: ${esc(ownerName(c))}">${esc(ownerName(c))}</span>` },
+    { k: 'team', head: 'チーム', w: 'minmax(64px, .8fr)', has: (c) => !!clipTeam(c), cell: (c) => `<span class="small cl-trunc" title="チーム: ${esc(clipTeam(c))}">${esc(clipTeam(c))}</span>` },
     { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
     { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
     { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => `<span class="mono">${fmtDur(c.end - c.start)}</span>` },
-    { k: 'labels', head: 'ラベル', w: 'minmax(100px, 1.2fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>`; } },
+    { k: 'labels', head: 'ラベル', w: 'minmax(120px, 1.5fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags" title="${esc(ls.map((l) => l.name).join('・'))}">${ls.slice(0, 5).map((l) => `<span title="${esc(l.name)}">${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span title="${esc(ls.slice(5).map((l) => l.name).join('・'))}">+${ls.length - 5}</span>` : ''}</div>`; } },
     { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? NOTE_ICON : ''}</span>` },
   ];
   let shownCols = COLS;
@@ -608,7 +608,7 @@ S.views.clips = (() => {
         labels: v.labels, note: String(v.note || '').trim(), visibility: v.visibility || defaultVisibility('clips'), mode: 'upload', createdAt: Date.now(), updatedAt: Date.now(),
       }, { history: false }); // 映像ファイルの追加は ⌘Z で戻さない（消すときは「削除」）
       if (it.thumb) api.gameThumb({ gameId: gid, thumb: it.thumb }).then((t) => put('games', { id: gid, thumbRel: t.rel }, { silent: true })).catch(() => {});
-      const jobId = startJob('クリップをアップロード');
+      const jobId = startJob('クリップをアップロード', { goto: 'clips', gotoLabel: 'クリップ画面へ', hint: 'もう一度ファイルを選んでアップロードできます' });
       api.addGame({ gameId: gid, title, file: it.file, info: it.info, playable: true, folder: 'single', jobId })
         .then((x) => { put('games', { id: gid, video: { state: 'ready', rel: x.rel, size: x.size, height: x.height, transcoded: x.transcoded, readyAt: Date.now() } }); S.present[x.rel] = true; })
         .catch((e) => { put('games', { id: gid, video: { ...(game(gid) || {}).video, state: 'failed', error: e.message.split('\n')[0] } }); jobError(e, jobId); });
@@ -755,7 +755,7 @@ S.views.clips = (() => {
       if (window.KFR_WEB && !(await api.canConvert()) && !(await confirmBox(`${ids.length}本を書き出しますか？`, `このブラウザでは、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');
       if (!dir) return;
-      const jobId = startJob('クリップ書き出し');
+      const jobId = startJob('クリップ書き出し', { retry: () => act('export', btn), retryLabel: 'やり直す', hint: 'クリップは消えていません。もう一度書き出せます' });
       try {
         const outs = await api.exportClips({ items: clipItems(ids), dir, jobId });
         toast(`${outs.length}本を書き出しました`);
@@ -773,8 +773,10 @@ S.views.clips = (() => {
       cleanupSingles(gids);
       // 映像ファイルも消したクリップ（アップロードしたもの）は戻せない
       const lost = ids.filter((id, i) => !game(gids[i]));
-      if (lost.length) HISTORY.forget(lost);
-      else toast(`${ids.length}本を削除しました（⌘Z で元に戻す）`);
+      if (lost.length) {
+        HISTORY.forget(lost);
+        toast(`${ids.length}本を削除しました（アップロードした映像を含むため、⌘Z では戻せません）`, '', 7000);
+      } else undoToast(`${ids.length}本を削除しました（⌘Z で元に戻せます）`);
     }
   }
 
@@ -802,6 +804,7 @@ S.views.clips = (() => {
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
       const a = t.closest('[data-a]'); if (a) return act(a.dataset.a, a);
       const tg = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
+      if (t.closest('[data-fhelp]')) { C.helpOpen = !C.helpOpen; return renderFilter(); }
       const fs = t.closest('[data-fsec]'); if (fs) { const k = fs.dataset.fsec; if (C.fopen.has(k)) C.fopen.delete(k); else C.fopen.add(k); return renderFilter(); }
       const fg = t.closest('[data-fg]'); if (fg) return tg(C.games, fg.dataset.fg);
       const fc = t.closest('[data-fc]'); if (fc) return tg(C.codes, fc.dataset.fc);
@@ -877,4 +880,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

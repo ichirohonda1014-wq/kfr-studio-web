@@ -124,7 +124,7 @@
           <h2>プレーボード</h2>
           <span id="boSitePending"></span>
           <div class="hspacer"></div>
-          <input class="inp" id="boQ" type="search" placeholder="名前・シリーズ・タグで探す" aria-label="プレーを探す">
+          <input class="inp" id="boQ" type="search" placeholder="名前・シリーズ・タグ・メモで探す" aria-label="プレーを探す">
           <span class="muted small" id="boCount"></span>
           <button class="btn sec" data-bo="import">Play Board から読み込む</button>
           <button class="btn" data-bo="new">＋ 新しいプレー</button>
@@ -140,6 +140,7 @@
           <button class="btn sm sec" data-bo="undo" title="元に戻す（${comboLabel('Meta+z')}）">元に戻す</button>
           <button class="btn sm sec" data-bo="redo" title="やり直す（${comboLabel('Meta+Shift+z')}）">やり直す</button>
           <div class="hspacer"></div>
+          <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
           <button class="btn sm" data-bo="new">＋ 新しいプレー</button>
           <button class="ib" data-bo="menu" title="このプレーの操作" aria-label="このプレーの操作">⋯</button>
         </div>
@@ -223,7 +224,7 @@
   function listed() {
     const norm = window.KFRGameSearch.norm;
     const words = V.q.split(/[\s　]+/).map(norm).filter(Boolean);
-    const hay = (r) => norm([r.title, r.series, r.team, r.season, authorOf(r), ...(r.tags || [])].filter(Boolean).join('\n'));
+    const hay = (r) => norm([r.title, r.series, r.team, r.season, authorOf(r), ...(r.tags || []), ...C.frameIds(r).map((fid) => (r['f_' + fid] || {}).notes)].filter(Boolean).join('\n'));
     return S.db.plays.filter((r) => { const h = words.length ? hay(r) : ''; return words.every((w) => h.includes(w)); }).sort(compare);
   }
 
@@ -231,9 +232,12 @@
   function renderList() {
     const rows = listed(), all = S.db.plays.length, list = $('#boList');
     $('#boCount').textContent = all ? (rows.length === all ? `${all}件` : `${rows.length} / ${all}件`) : '';
+    const qEl = $('#boQ'); if (qEl) qEl.hidden = !all;
+    const topNew = $('#boIndex .pagebar [data-bo="new"]'); if (topNew) topNew.hidden = !all;
+    const topImp = $('#boIndex .pagebar [data-bo="import"]'); if (topImp) topImp.hidden = !all;
     if (seen) seen.disconnect();
     if (!all) {
-      list.innerHTML = '<div class="empty big"><h3>プレーがまだありません</h3><p>「＋ 新しいプレー」で白紙から描くか、Play Board 3D の書き出し（JSON）を読み込みます。</p></div>';
+      list.innerHTML = '<div class="empty big"><h3>プレーがまだありません</h3><p>白紙からコート図を描くか、Play Board 3D の書き出し（JSON）を読み込んでチームで共有できます。</p><div class="addrow" style="justify-content:center"><button class="btn" data-bo="new">＋ 新しいプレー</button><button class="btn sec" data-bo="import">Play Board から読み込む</button></div></div>';
       return;
     }
     const head = COLS.map(([k, l]) => `<button data-bo="sort:${k}" class="${V.sort === k ? 'on' : ''}">${l}${V.sort === k ? (V.desc ? ' ▼' : ' ▲') : ''}</button>`).join('');
@@ -247,7 +251,7 @@
         <span>${esc(authorOf(r))}</span>
         <span class="muted">${esc(fmtWhen(r.updatedAt))}</span>
         <button class="ib" data-bo="item" title="操作" aria-label="操作">⋯</button>
-      </div>`).join('') || '<div class="empty"><p>条件に合うプレーが見つかりません。</p></div>'}
+      </div>`).join('') || '<div class="empty"><h3>条件に合うプレーがありません</h3><p>検索の言葉を変えてください。</p><button class="btn sm sec" data-bo="clearq">検索を消す</button></div>'}
     </div>`;
     seen = new IntersectionObserver((es) => {
       for (const e of es) {
@@ -287,7 +291,7 @@
     const r = get('plays', id); if (!r) return;
     if (V.id === id) close();
     del('plays', [id]);
-    undoToast(`「${titleOf(r)}」を消しました`);
+    undoToast(`「${titleOf(r)}」を消しました（⌘Z で元に戻せます）`);
   }
   async function settings(id) {
     flush();
@@ -789,6 +793,7 @@
   // ------------------------------------------------------------------ 操作
   const LIST_ACT = {
     new: create,
+    clearq() { V.q = ''; const q = $('#boQ'); if (q) q.value = ''; renderList(); },
     import: () => $('#boFile').click(),
     item: (v, b) => itemMenu(b, b.closest('[data-id]').dataset.id),
     sort(v) { V.desc = V.sort === v ? !V.desc : v === 'at'; V.sort = v; store('sort', `${v}:${V.desc ? 'desc' : 'asc'}`); renderList(); },
@@ -855,4 +860,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

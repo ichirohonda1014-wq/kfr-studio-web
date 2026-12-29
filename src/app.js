@@ -118,7 +118,7 @@ async function openKeyGuide() {
   const name = S.tab === 'settings' ? '設定' : b ? b.textContent : '';
   const r = await modal(`キーボード操作の早見表${name ? `（${name}）` : ''}`, `<div class="kguide">${keyGuide(S.tab, keymap(), { player: S.role === 'player', web: !!window.KFR_WEB })
     .map(([h, rows]) => `<section><h4>${esc(h)}</h4><dl>${rows.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></section>`).join('')}</div>
-    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。</p>`,
+    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。<br>⌘Z（元に戻す）は、開いている間のクリップ・プレイリスト・プレーブック・プレーボード・コード/ラベル設定の編集に使えます（試合の削除は一覧下の「最近削除した試合」、映像の書き出しや選手への反映、アップロードした映像の削除は対象外です）。</p>`,
   [['set', 'キーを変える…', 'sec'], ['ok', '閉じる', '']], { width: 820 });
   if (r.act === 'set') S.views.settings.open('keys');
 }
@@ -191,7 +191,12 @@ function boot(data) {
     if (m === 'team') changeTeamConfirm();
   });
   $('#tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
-  document.addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) setTab(g.dataset.goto); });
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('[data-goto]'); if (g) setTab(g.dataset.goto);
+    if (e.target.closest('[data-keyguide]')) openKeyGuide();
+  });
+  const kgBtn = $('#keyGuideBtn');
+  if (kgBtn) kgBtn.addEventListener('click', () => { $('#acctWrap').classList.remove('open'); openKeyGuide(); });
   // カード / リスト表示の切り替え（試合映像・クリップ・プレイリスト）
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-vtog] [data-v]'); if (!b) return;
@@ -263,4 +268,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

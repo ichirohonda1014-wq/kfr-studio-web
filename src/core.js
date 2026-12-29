@@ -748,7 +748,10 @@ function memberSyncText(g) {
   const ms = memberSync(g);
   if (!ms.some((m) => m.s)) return { short: '', title: '' }; // まだだれの状態も分からない
   const ok = ms.filter((m) => m.s === 'local' || m.s === 'cloud').length;
-  return { short: `${ok}/${ms.length}人に届いています`, title: ms.map((m) => `${m.name}: ${SYNC_TEXT[m.s] || m.s}`).join('\n'), all: ok === ms.length };
+  const unseen = ms.filter((m) => !m.s).length;
+  const head = unseen ? `${ok}/${ms.length}人に届いています（未確認 ${unseen}人）` : `${ok}/${ms.length}人に届いています`;
+  const note = '（分母はこれまでにアプリを開いたメンバー全員。未確認＝この試合の追加後にまだアプリを開いていない人）';
+  return { short: head, title: ms.map((m) => `${m.name}: ${SYNC_TEXT[m.s] || m.s}`).join('\n') + '\n' + note, all: ok === ms.length };
 }
 
 // ------------------------------------------------------------------ テーマ・表示の切り替え
@@ -1060,9 +1063,9 @@ function labelPicker(anchor, clipIds) {
 const JOBS = {};
 /** 進んでいる・待っている処理（閉じるとき・離れるときの警告に使う。終わったものは含めない） */
 const activeJobs = () => KFRJobInfo.active(JOBS);
-function startJob(label) {
+function startJob(label, opts = {}) {
   const id = 'j' + rid();
-  JOBS[id] = { id, label, state: 'queued', ratio: 0, message: '待機中…' };
+  JOBS[id] = { id, label, state: 'queued', ratio: 0, message: '待機中…', ...opts };
   renderJobs();
   return id;
 }
@@ -1076,8 +1079,10 @@ function renderJobs() {
       <b>${top.state === 'queued' ? '待機' : top.state === 'error' ? '失敗' : Math.round((top.ratio || 0) * 100) + '%'}</b>
       <span class="job-l">${esc(top.label)}<small>${esc(KFRJobInfo.text(top, now))}</small></span>${list.length > 1 ? `<i>${list.length}件</i>` : ''}</button>
     ${jobsOpen ? `<div class="job-list">${list.map((j) => `<div class="job ${j.state}">
-      <div class="job-l">${esc(j.label)}<small>${esc(KFRJobInfo.text(j, now))}</small><div class="job-bar"><i style="width:${Math.round((j.ratio || 0) * 100)}%"></i></div></div>
-      ${j.state === 'running' || j.state === 'queued' ? `<button class="x" data-cancel="${j.id}" title="中止" aria-label="${esc(j.label)} を中止">×</button>` : ''}
+      <div class="job-l">${esc(j.label)}<small>${esc(KFRJobInfo.text(j, now))}</small><div class="job-bar"><i style="width:${Math.round((j.ratio || 0) * 100)}%"></i></div>
+        ${j.state === 'error' && (j.retry || j.goto) ? `<div class="job-acts">${j.retry ? `<button type="button" class="btn xs" data-jretry="${j.id}">${esc(j.retryLabel || 'やり直す')}</button>` : ''}${j.goto ? `<button type="button" class="btn xs sec" data-jgoto="${j.id}">${esc(j.gotoLabel || '画面を開く')}</button>` : ''}</div>` : ''}
+      </div>
+      ${j.state === 'running' || j.state === 'queued' ? `<button class="x" data-cancel="${j.id}" title="中止" aria-label="${esc(j.label)} を中止">×</button>` : j.state === 'error' ? `<button class="x" data-jdismiss="${j.id}" title="この知らせを閉じる" aria-label="${esc(j.label)} の失敗通知を閉じる">×</button>` : ''}
     </div>`).join('')}</div>` : ''}`;
   clearTimeout(jobTimer);
   if (list.some((j) => j.state === 'running')) jobTimer = setTimeout(renderJobs, 5000); // 進み具合が届かない間も、残り時間を新しくする
@@ -1087,12 +1092,18 @@ function initJobs() {
     JOBS[j.id] = Object.assign(JOBS[j.id] || {}, j);
     KFRJobInfo.track(JOBS[j.id], Date.now());
     if (['done', 'cancelled'].includes(j.state)) setTimeout(() => { delete JOBS[j.id]; renderJobs(); }, j.state === 'done' ? 2500 : 1200);
-    if (j.state === 'error') setTimeout(() => { delete JOBS[j.id]; renderJobs(); }, 8000);
+    // 失敗は自動では消さない（別の画面へ移っても理由とやり直しのボタンが見えるように、利用者が × で閉じるかやり直すまで残す）
     renderJobs();
   });
   $('#jobs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-cancel]');
     if (b) return api.cancelJob(b.dataset.cancel);
+    const d = e.target.closest('[data-jdismiss]');
+    if (d) { delete JOBS[d.dataset.jdismiss]; renderJobs(); return; }
+    const rt = e.target.closest('[data-jretry]');
+    if (rt) { const j = JOBS[rt.dataset.jretry]; delete JOBS[rt.dataset.jretry]; jobsOpen = false; renderJobs(); if (j && j.retry) j.retry(); return; }
+    const gt = e.target.closest('[data-jgoto]');
+    if (gt) { const j = JOBS[gt.dataset.jgoto]; delete JOBS[gt.dataset.jgoto]; jobsOpen = false; renderJobs(); if (j && j.goto) setTab(j.goto); return; }
     if (e.target.closest('[data-jobs]')) { jobsOpen = !jobsOpen; renderJobs(); }
   });
   document.addEventListener('mousedown', (e) => { if (jobsOpen && !e.target.closest('#jobs')) { jobsOpen = false; renderJobs(); } });
@@ -1100,9 +1111,19 @@ function initJobs() {
 
 /** ジョブ系APIのエラーを共通処理 */
 function jobError(e, id) {
-  if (id && JOBS[id] && JOBS[id].state === 'queued') { delete JOBS[id]; renderJobs(); } // 始める前に止まった仕事の「待機中」を残さない
-  if (e && e.cancelled) toast('中止しました');
-  else toast((e && e.message ? e.message.split('\n')[0] : '失敗しました'), 'err', 6000);
+  if (e && e.cancelled) {
+    if (id && JOBS[id]) { delete JOBS[id]; renderJobs(); }
+    return toast('中止しました');
+  }
+  const msg = e && e.message ? e.message.split('\n')[0] : '失敗しました';
+  const j = id && JOBS[id];
+  if (j) { j.state = 'error'; j.message = msg; renderJobs(); }
+  const action = j && j.retry
+    ? [j.retryLabel || 'やり直す', () => { delete JOBS[id]; renderJobs(); j.retry(); }]
+    : j && j.goto
+      ? [j.gotoLabel || '画面を開く', () => { delete JOBS[id]; renderJobs(); setTab(j.goto); }]
+      : null;
+  toast(j && j.hint ? `${msg}（${j.hint}）` : msg, 'err', 9000, action);
 }
 
 // ------------------------------------------------------------------ サムネイル遅延読み込み
@@ -1540,4 +1561,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

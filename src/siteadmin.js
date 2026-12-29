@@ -11,7 +11,7 @@
  */
 function createSiteAdmin(h) {
   const SH = window.KFRShare; const ST = window.KFRSite;
-  const W = { run: null, tab: 'items', todo: false, col: '', hidden: null };
+  const W = { run: null, tab: 'items', todo: false, col: '', q: '', hidden: null };
   window.addEventListener('beforeunload', (e) => { if (W.starting || W.run) { e.preventDefault(); e.returnValue = ''; } });
   const KIND = { book: 'プレーブック', playlist: 'プレイリスト', game: '試合映像' };
   const nameIn = (kind, x) => (kind === 'game' ? x.title : x.name) || '（名前なし）';
@@ -173,21 +173,25 @@ function createSiteAdmin(h) {
       }
       const make = async (srcs) => { // 1つ失敗しても、ほかは続ける
         srcs.forEach((x) => { run.tried.add(x); h.cutting.add(x); });
+        let jobId = '';
+        const jobOpts = { retry: () => { h.open(); setTab('share'); update(); }, retryLabel: '選手に反映する', hint: 'できた分は残っています。もう一度「選手に反映する」で続きから進みます' };
         try {
           const m = run.media[srcs[0]];
           if (m.type === 'cut') {
-            await api.shareCut({ items: srcs.map((x, i) => { const c = run.media[x]; return { gameId: c.gameId, rel: c.rel, start: c.start, end: c.end, title: c.title, out: x, i, id: c.id }; }), jobId: startJob('選手サイトのクリップを切り出し') });
+            jobId = startJob('選手サイトのクリップを切り出し', jobOpts);
+            await api.shareCut({ items: srcs.map((x, i) => { const c = run.media[x]; return { gameId: c.gameId, rel: c.rel, start: c.start, end: c.end, title: c.title, out: x, i, id: c.id }; }), jobId });
           } else {
             h.cutting.add('lite:' + m.id);
-            await api.shareLite({ gameId: m.id, rel: m.rel, out: srcs[0], duration: m.duration, title: m.title, jobId: startJob('選手用の軽い版') });
+            jobId = startJob('選手用の軽い版', jobOpts);
+            await api.shareLite({ gameId: m.id, rel: m.rel, out: srcs[0], duration: m.duration, title: m.title, jobId });
             if (game(m.id)) put('games', { id: m.id, shareLite: { state: 'ready', rel: srcs[0], at: Date.now() } });
           }
           srcs.forEach((x) => run.failed.delete(x));
           return true;
         } catch (e) {
           if (e && e.cancelled) throw e;
-          if (srcs.length > 1) { srcs.forEach((x) => h.cutting.delete(x)); for (const x of srcs) await make([x]); return true; }
-          run.failed.add(srcs[0]); jobError(e);
+          if (srcs.length > 1) { if (jobId) jobError(e, jobId); srcs.forEach((x) => h.cutting.delete(x)); for (const x of srcs) await make([x]); return true; }
+          run.failed.add(srcs[0]); jobError(e, jobId);
           return false;
         } finally { srcs.forEach((x) => { h.cutting.delete(x); h.cutting.delete('lite:' + run.media[x].id); }); }
       };
@@ -257,7 +261,7 @@ function createSiteAdmin(h) {
     };
     return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ ${KIND[kind]}を追加</button></div>
       ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc(nameIn(kind, x.obj))} ${pubBadge(kind, x.obj)}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
-        <button class="x" data-site-mv="-1" title="上へ"${i ? '' : ' disabled'}>↑</button><button class="x" data-site-mv="1" title="下へ"${i < list.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sec sm" data-site-off>見せない</button></div>`).join('') || '<div class="empty sm">まだ選んでいません。</div>'}</div>`;
+        <button class="x" data-site-mv="-1" title="上へ"${i ? '' : ' disabled'}>↑</button><button class="x" data-site-mv="1" title="下へ"${i < list.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sec sm" data-site-off>見せない</button></div>`).join('') || `<div class="empty sm">まだ見せる${KIND[kind]}を選んでいません。右上の「＋ ${KIND[kind]}を追加」から選べます。</div>`}</div>`;
   }
 
   // ------------------------------------------------------------ 視聴状況（プレーブック・プレイリスト × 名前）
@@ -271,16 +275,18 @@ function createSiteAdmin(h) {
     if (!names.length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm" data-site="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
     if (!v) return '<div class="empty sm">読み込み中です…</div>';
     const t = tableNow();
-    if (!t.cols.length) return '<div class="empty sm">見せるプレーブック・プレイリストがまだありません。</div>';
+    if (!t.cols.length) return '<div class="empty sm">見せるプレーブック・プレイリストがまだありません。「中身」タブで追加して「選手に反映する」を押すと、ここに視聴状況が出ます。<br><button class="btn sm sec" data-site-tab="items" style="margin-top:8px">中身タブへ</button></div>';
     const ci = colIndexOf(t);
     if (ci < 0) W.col = '';
     const shownCols = ci >= 0 ? [{ c: t.cols[ci], i: ci }] : t.cols.map((c, i) => ({ c, i }));
-    const rows = t.names.filter((n) => !W.todo || !doneInView(n, ci));
+    const findName = KFRGameSearch.finder(W.q || '');
+    const rows = t.names.filter((n) => (!W.todo || !doneInView(n, ci)) && (!findName || findName([n.name])));
     const cell = (c) => (c.done ? `<b class="ok">✓ ${c.total ? '全部見た' : '開いた'}</b>` : c.opens || c.seen || c.clips ? `<b class="mid">途中（${c.seen}/${c.total}）</b>` : '<b class="no">未開封</b>');
     const anyLeft = v.recs && t.names.some((n) => !doneInView(n, ci));
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
       ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ選手に出していない変更があります（「選手に反映する」を押すまで、選手の画面には出ません）。</p>' : ''}
       <div class="sp-bar site-vbar">
+        <input type="search" class="inp sm" data-site-q value="${esc(W.q || '')}" placeholder="選手の名前で検索" aria-label="選手の名前で検索" autocomplete="off">
         <select class="sel sm" data-site-col aria-label="対象で絞り込む">
           <option value="">すべて（${t.cols.length}件）</option>
           ${t.cols.map((c) => `<option value="${esc(c.id)}"${c.id === W.col ? ' selected' : ''}>${esc(c.title || '（名前なし）')}</option>`).join('')}
@@ -292,7 +298,7 @@ function createSiteAdmin(h) {
       </div>
       ${!v.recs ? '' : rows.length ? `<div class="site-tblw site-tblw-main"><table class="site-tbl"><thead><tr><th>名前</th>${shownCols.map(({ c, i }) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${i}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[i].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${shownCols.map(({ i }) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(n.cells[i])}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-    : '<div class="empty sm">全員が見ました。</div>'}
+    : W.q ? '<div class="empty sm">条件に合う選手が見つかりません。検索の言葉を変えてください。<br><button class="btn sm sec" data-site="clearq" style="margin-top:8px">検索を消す</button></div>' : '<div class="empty sm">全員が見ました。</div>'}
       <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
   }
   /** まだ見ていない人（選んだ対象で未開封・途中の人）の名前を、1行に1人ずつコピーする */
@@ -380,6 +386,7 @@ function createSiteAdmin(h) {
     else if (d.site === 'line') api.openExternal(h.lineUrl(text()));
     else if (d.site === 'roster') editRoster();
     else if (d.site === 'copytodo') copyTodo();
+    else if (d.site === 'clearq') { W.q = ''; h.render(); }
     else if (d.site === 'reload') h.loadViews(true);
     return true;
   }
@@ -387,8 +394,17 @@ function createSiteAdmin(h) {
     if (t && 'siteCol' in t.dataset) { W.col = t.value; h.render(); return true; }
     return false;
   }
+  function input(t) {
+    if (!t || !('siteQ' in t.dataset)) return false;
+    W.q = t.value;
+    const pos = [t.selectionStart, t.selectionEnd];
+    h.render();
+    const n = document.querySelector('[data-site-q]');
+    if (n) { n.focus(); try { n.setSelectionRange(pos[0], pos[1]); } catch (_) {} }
+    return true;
+  }
   const wantsViews = () => W.tab === 'views' && !!h.trackCfg() && SH.cleanRoster(site().roster).length > 0;
-  return { navHtml, html, click, change, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
+  return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

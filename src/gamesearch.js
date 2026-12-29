@@ -73,4 +73,4 @@
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

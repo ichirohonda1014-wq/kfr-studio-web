@@ -6,7 +6,7 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
 .lv-ltl-ruler, .lv-ltl-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); }
 .lv-ltl-ruler { height: 18px; border-bottom: 1px solid var(--line); }
 .lv-ltl-row { height: 22px; border-bottom: 1px solid var(--line); }
-.lv-ltl-row > span { padding: 3px 8px; font-size: var(--fs-1); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 4px solid var(--c, transparent); }
+.lv-ltl-row > span { padding: 3px 8px; font-size: var(--fs-2); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 4px solid var(--c, transparent); }
 .lv-ltl-row.none > span { color: var(--muted); font-weight: 600; }
 .lv-ltl-lane { position: relative; overflow: hidden; }
 .lv-ltl-lane u { position: absolute; top: 2px; text-decoration: none; font-size: var(--fs-1); color: var(--muted); border-left: 1px solid var(--line2); padding-left: 3px; white-space: nowrap; }
@@ -86,7 +86,7 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
 .lv-stat span, .lv-stat small { color: var(--muted); font-size: var(--fs-2); }
 .lv-stat b { font-size: 28px; font-variant-numeric: tabular-nums; }
 .lv-flags { white-space: nowrap; }
-.lv-flags .lbl { padding: 2px 6px; font-size: var(--fs-1); margin-right: 2px; }
+.lv-flags .lbl { padding: 2px 6px; font-size: var(--fs-2); margin-right: 2px; }
 /* 記録の画面: 4つの区画を1画面に収める */
 .lv-rec4 { height: 100%; box-sizing: border-box; padding: 10px 14px; gap: var(--sp-2); }
 .lv-rec4 .lv-alert { margin: 0; }
@@ -189,4 +189,4 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
 .lv-assign .transport { flex-wrap: wrap; }
 .lv-clash { margin: 0 0 6px; }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

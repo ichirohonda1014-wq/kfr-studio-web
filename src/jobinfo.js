@@ -32,11 +32,13 @@
   }
   /** 処理の名前の下に出す1行 */
   function text(j, now) {
+    if (j.state === 'error') return [j.message || '失敗しました', j.hint || ''].filter(Boolean).join(' — ');
     if (waiting(j)) return `待機中（あと${j.ahead}件で順番）`;
     return [leftText(left(j, now)), j.message || ''].filter(Boolean).join(' ・ ');
   }
-  /** 出す順番: 動いているもの → 待っているもの（順番の早い方から） */
-  const order = (list) => [...list].sort((a, b) => (waiting(a) ? a.ahead : 0) - (waiting(b) ? b.ahead : 0));
+  /** 出す順番: 動いているもの → 待っているもの（順番の早い方から） → 失敗したもの */
+  const rank = (j) => (j.state === 'running' ? 0 : j.state === 'queued' ? 1 : j.state === 'error' ? 2 : 3);
+  const order = (list) => [...list].sort((a, b) => (rank(a) - rank(b)) || ((waiting(a) ? a.ahead : 0) - (waiting(b) ? b.ahead : 0)));
 
   /** 進んでいる・待っている処理だけ（終わった・失敗したものは含めない。閉じるときの警告に使う） */
   const active = (list) => (Array.isArray(list) ? list : Object.values(list || {})).filter((j) => j && (j.state === 'running' || j.state === 'queued'));
@@ -52,4 +54,4 @@
   else root.KFRJobInfo = KFRJobInfo;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

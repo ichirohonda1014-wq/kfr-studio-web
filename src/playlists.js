@@ -186,6 +186,7 @@ S.views.playlists = (() => {
     const sk = sortKey();
     const sortSel = `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="plSort">${PL_SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
     $('#plQ').hidden = !all.length;
+    $('#plNew').hidden = !all.length;
     $('#plSitePending').innerHTML = sitePendingHtml();
     $('#plIdxTools').innerHTML = all.length ? ownerSel + (all.length > 1 ? sortSel : '') + viewToggle('playlist') : '';
 
@@ -252,6 +253,7 @@ S.views.playlists = (() => {
           <span id="plSitePendingEdit"></span>
           <div class="hspacer"></div>
           <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
+          <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
           <button class="btn sm danger" data-a="delpl">削除</button>
         </div>
         <div class="plbody cs">
@@ -584,7 +586,7 @@ S.views.playlists = (() => {
     setSetting(opts);
     const out = await api.pickSave(pl.name);
     if (!out) return;
-    const jobId = startJob('プレイリスト書き出し');
+    const jobId = startJob('プレイリスト書き出し', { retry: () => exportPl(), retryLabel: 'やり直す', hint: 'プレイリストはそのままです。もう一度書き出せます' });
     try {
       const items = clipItems(q.map((x) => x.cid));
       if (r.vals.telop) items.forEach((it, i) => {
@@ -652,7 +654,7 @@ S.views.playlists = (() => {
     if (act === 'export') exportPl(pl);
     if (act === 'delpl') {
       if (!deletable('playlists', [pl.id]).length) return;
-      if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); render(); }
+      if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません（⌘Z で元に戻せます）。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); undoToast(`「${pl.name}」を削除しました（⌘Z で元に戻せます）`); render(); }
     }
   }
   function onDbl(e) { const n = e.target.closest('.prow[data-row] .c-name'); if (n && !n.querySelector('input')) renameRow(n.closest('.prow')); }
@@ -698,4 +700,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

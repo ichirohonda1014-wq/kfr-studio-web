@@ -6,7 +6,7 @@
 S.views.live = (() => {
   const el = $('#tab-live');
   const L = window.KFRLive;
-  const V = { stage: 'list', s: null, readOnly: false, selId: null, timer: 0, player: null, gameId: '', zoom: 1, list: [], broken: [], trashed: [], tlSpan: 0, tlPeriod: '', statP: '', flag: '', drag: null, cascade: null };
+  const V = { stage: 'list', s: null, readOnly: false, selId: null, timer: 0, player: null, gameId: '', zoom: 1, list: [], broken: [], trashed: [], q: '', tlSpan: 0, tlPeriod: '', statP: '', flag: '', drag: null, cascade: null };
   const dirty = new Map(); // まだ保存できていないセッション
   let saving = false; let retry = 0; let saveError = '';
 
@@ -143,18 +143,44 @@ S.views.live = (() => {
     render();
   }
   function renderList() {
-    el.innerHTML = `<div class="lv-page">
-      <div class="lv-head">${toAnalyze()}<h2>ライブコーディング</h2><div class="hspacer"></div><button class="btn" data-lv="new">＋ 新しい記録</button></div>
-      <p class="muted small">試合会場で、映像なしでプレーの開始・終了を記録します。記録は${HERE}の中だけに保存され、インターネットは要りません。<b>ほかの端末へ移すことはできません</b>（Mac 版とウェブ版の間も移せません）。映像に割り当ててクリップに確定して、初めてチームに共有されます。${window.KFR_WEB ? '<br>記録はこの端末のこのブラウザの中だけにあります。ブラウザのデータを消すと記録も消え、長く使わないとブラウザが消すこともあります。試合の後は早めに「映像に割り当て」からクリップに確定してください。' : ''}</p>
-      ${V.broken.length ? `<div class="lv-alert">読めない記録があります（ファイルは残してあります）: ${esc(V.broken.join('、'))}</div>` : ''}
-      ${V.list.map((x, i) => { const s = x.session; const done = Object.keys(s.confirmed).length; return `<div class="panel lv-card">
-        <div><b>${esc(new Date(s.createdAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} ・ ${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b>
+    if (!$('#lvListBody', el)) {
+      el.innerHTML = `<div class="lv-page">
+        <div class="lv-head">${toAnalyze()}<h2>ライブコーディング</h2><div class="hspacer"></div>
+          <input type="search" class="inp" id="lvQ" placeholder="日時・対象・相手・メモ・記録者で検索" aria-label="記録を検索" autocomplete="off">
+          <button class="btn" id="lvNewBtn" data-lv="new">＋ 新しい記録</button></div>
+        <p class="muted small">試合会場で、映像なしでプレーの開始・終了を記録します。記録は${HERE}の中だけに保存され、インターネットは要りません。<b>ほかの端末へ移すことはできません</b>（Mac 版とウェブ版の間も移せません）。映像に割り当ててクリップに確定して、初めてチームに共有されます。${window.KFR_WEB ? '<br>記録はこの端末のこのブラウザの中だけにあります。ブラウザのデータを消すと記録も消え、長く使わないとブラウザが消すこともあります。試合の後は早めに「映像に割り当て」からクリップに確定してください。' : ''}</p>
+        <div id="lvListBody"></div>
+      </div>`;
+      const qEl = $('#lvQ', el);
+      qEl.value = V.q;
+      qEl.addEventListener('input', (e) => { if (!e.isComposing) { V.q = qEl.value; renderListBody(); } });
+      qEl.addEventListener('compositionend', () => { V.q = qEl.value; renderListBody(); });
+    }
+    renderListBody();
+  }
+  function renderListBody() {
+    const qEl = $('#lvQ', el); if (qEl) { qEl.hidden = !V.list.length; if (document.activeElement !== qEl) qEl.value = V.q; }
+    const nb = $('#lvNewBtn', el); if (nb) nb.hidden = !V.list.length;
+    const find = KFRGameSearch.finder(V.q);
+    const fmtWhen = (ms) => new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const rows = V.list.map((x, i) => ({ x, i })).filter(({ x }) => {
+      if (!find) return true;
+      const s = x.session;
+      return find([fmtWhen(s.createdAt), TARGET[s.target], s.defs.scoutTeam, s.memo, s.recorder.name, s.recorder.email]);
+    });
+    const listHtml = !V.list.length
+      ? '<div class="empty big"><h3>まだ記録がありません</h3><p>試合会場で、映像なしでプレーを記録できます。記録はこの端末内だけに保存されます。</p><button class="btn" data-lv="new">＋ 新しい記録</button></div>'
+      : rows.length ? rows.map(({ x, i }) => { const s = x.session; const done = Object.keys(s.confirmed).length; return `<div class="panel lv-card">
+        <div><b>${esc(fmtWhen(s.createdAt))} ・ ${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b>
           <div class="muted small">${esc(s.memo || '')}${s.memo ? ' ・ ' : ''}記録した人: ${esc(s.recorder.name || s.recorder.email || '')} ・ ${s.periods.map((p) => esc(p.name)).join(' ') || 'まだ始めていません'} ・ ${L.live(s).length}本${done ? ` ・ 確定 ${done}本` : ''}${L.running(s) ? ' ・ <b class="lv-live">● 記録中</b>' : ''}</div></div>
         <div class="hspacer"></div>
         <button class="btn sm" data-lv="open" data-i="${i}">開く</button>
-        <button class="btn sm sec" data-lv="trash" data-i="${i}">ゴミ箱へ</button></div>`; }).join('') || '<div class="empty big"><h3>まだ記録がありません</h3><p>「＋ 新しい記録」を押してください。</p></div>'}
-      ${V.trashed.length ? `<div class="panel"><div class="ph">ゴミ箱 <small>30日たつと消えます</small></div>${V.trashed.map((s) => `<div class="lv-row gone"><div class="lv-grow">${esc(new Date(s.createdAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} <small class="muted">${esc(s.memo || '')} ${L.live(s).length}本</small></div><button class="btn xs sec" data-lv="untrash" data-id="${s.sessionId}">元に戻す</button></div>`).join('')}</div>` : ''}
-    </div>`;
+        <button class="btn sm sec" data-lv="trash" data-i="${i}">ゴミ箱へ</button></div>`; }).join('')
+      : '<div class="empty"><h3>条件に合う記録がありません</h3><p>検索の言葉を変えてください。</p><button class="btn sm sec" data-lv="clearq">検索を消す</button></div>';
+    $('#lvListBody', el).innerHTML = `
+      ${V.broken.length ? `<div class="lv-alert">読めない記録があります（ファイルは残してあります）: ${esc(V.broken.join('、'))}</div>` : ''}
+      ${listHtml}
+      ${V.trashed.length ? `<div class="panel"><div class="ph">ゴミ箱 <small>30日たつと消えます</small></div>${V.trashed.map((s) => `<div class="lv-row gone"><div class="lv-grow">${esc(fmtWhen(s.createdAt))} <small class="muted">${esc(s.memo || '')} ${L.live(s).length}本</small></div><button class="btn xs sec" data-lv="untrash" data-id="${s.sessionId}">元に戻す</button></div>`).join('')}</div>` : ''}`;
   }
   /** コードごとの「攻撃・守備・両方」。前に選んだものを覚える */
   function sidePick(listId) {
@@ -223,6 +249,7 @@ S.views.live = (() => {
       ${toAnalyze()}<button class="btn sm sec" data-lv="back">記録の一覧</button>
       <b>${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b><span class="muted small">${esc(s.memo || '')}</span>
       <div class="hspacer"></div>
+      <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
       <div class="seg">${tab('record', '記録')}${tab('stats', '集計')}${tab('check', '記録の確認')}${tab('assign', '映像に割り当て')}</div></div>
       <div class="lv-alert hidden" id="lvSaveErr"></div>`;
   }
@@ -800,12 +827,14 @@ S.views.live = (() => {
     const k = b.dataset.lv; const id = b.dataset.id; const segId = b.dataset.seg; const now = Date.now;
     const t = () => V.player.time;
     if (k === 'new') return newSession();
+    if (k === 'clearq') { V.q = ''; return renderListBody(); }
     if (k === 'open') return open(V.list[+b.dataset.i]);
     if (k === 'trash') {
       const s = V.list[+b.dataset.i].session;
-      if (!(await confirmBox('この記録をゴミ箱へ移しますか？', `${L.live(s).length}本の記録があります。${window.KFR_WEB ? '30日の間は、一覧の下のゴミ箱から戻せます。' : '完全には消えません（このMacの FilmRoomLibrary/live/ゴミ箱 に残ります）。'}確定したクリップは残ります。`, 'ゴミ箱へ移す'))) return;
+      if (!(await confirmBox('この記録をゴミ箱へ移しますか？', `${L.live(s).length}本の記録があります。${window.KFR_WEB ? '30日の間は、一覧の下のゴミ箱から戻せます。' : '完全には消えません（このMacの FilmRoomLibrary/live/ゴミ箱 に残ります）。'}⌘Z では戻せません。確定したクリップは残ります。`, 'ゴミ箱へ移す'))) return;
       try { await api.liveTrash(s.sessionId); dirty.delete(s.sessionId); } catch (e) { return toast('移せませんでした: ' + e.message, 'err', 8000); }
-      await loadList(); return render();
+      await loadList(); render();
+      return toast('記録をゴミ箱へ移しました（⌘Z では戻せません。30日以内なら下の「ゴミ箱」から元に戻せます）', '', 7000);
     }
     if (k === 'untrash') { try { await api.liveRestore(id); } catch (e) { return toast('戻せませんでした: ' + e.message, 'err', 8000); } await loadList(); return render(); } // ウェブ版だけ
     if (k === 'back') { V.stage = 'list'; V.s = null; await loadList(); return render(); }
@@ -1007,4 +1036,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

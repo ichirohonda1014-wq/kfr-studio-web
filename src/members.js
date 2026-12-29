@@ -53,7 +53,7 @@ async function openSharing() {
 }
 async function takeOut(email) {
   const n = userName(email) || email;
-  if (!(await confirmBox(`${n} さんをメンバーから外しますか？`, 'メンバーの一覧と「届いた人数」から除き、権限は選手になります。作った試合・クリップ・コードなどは残ります。あとで戻せます。', '外す'))) return;
+  if (!(await confirmBox(`${n} さんをメンバーから外しますか？`, 'メンバーの一覧と「届いた人数」から除き、権限は選手になります。作った試合・クリップ・コードなどは残ります。⌘Z では戻せませんが、「外した人」からあとで戻せます。', '外す'))) return;
   if (!(await changeMember(email, { role: 'player', out: true, handover: '', handoverOk: '' }))) return;
   const r = await modal(`${n} さんを外しました`, `<p>このアプリでできるのはここまでです。<b>Google ドライブの共有が残っている間は、${esc(n)} さんはチームの映像と記録を見たり変えたりできます。</b></p>
     <p class="muted small">Google ドライブで、チームのフォルダの共有と、共有ドライブのメンバーの両方から外してください。</p>`, [['close', 'あとで', 'sec'], ['ok', 'Google ドライブを開く', '']]);
@@ -173,4 +173,4 @@ function wasCarried(x) {
   return Object.values(TEAM.files).some((d) => d && lc(d.email) !== x.email && Object.values((d.rec || {})[x.key] || {}).some((e) => Array.isArray(e) && e[1] === x.t));
 }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

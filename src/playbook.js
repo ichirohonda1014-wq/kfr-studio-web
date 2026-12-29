@@ -152,6 +152,7 @@
           <button class="btn sm sec" data-pb="pdf" title="この冊を印刷・PDFで書き出す">PDF出力</button>
           <span class="muted small" id="pbSite"></span>
           <div class="hspacer"></div>
+          <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
           <button class="btn sm sec hidden" data-pb="und" id="pbUnd" title="押すたびに、次の「（未定）」の行へ移ります（「コーチだけ」の行も数えます）"></button>
           <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span><button class="btn sm sec" data-pb="f-prev">前へ</button><button class="btn sm sec" data-pb="f-next">次へ</button></span>
         </div>
@@ -286,7 +287,7 @@
         <button class="btn" data-pb="new">＋ 新しい冊</button>
       </div>
       ${bs.length
-        ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><p>条件に合う冊が見つかりません。</p></div>'}</div>`
+        ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><h3>条件に合う冊がありません</h3><p>検索の言葉を変えてください。</p><button class="btn sm sec" data-pb="clearq">検索を消す</button></div>'}</div>`
         : `<div class="empty big"><h3>プレーブックがありません</h3><p>シーズンの「基本のプレーブック」や「スペシャル・ストック」に分けて、見出し・本文・映像でチームの決まりごとをまとめられます。上の「＋ 新しい冊」から作ってください。</p></div>`}`;
     const qIn = $('#pbListQ', wrap);
     if (qIn) {
@@ -839,7 +840,7 @@
       if (V.book === b.id) close();
       HISTORY.commit();
       together(() => { if (rows.length) del('pbBlocks', rows); del('playbooks', [b.id]); });
-      undoToast(`「${b.name}」を消しました`, HISTORY.commit());
+      undoToast(`「${b.name}」を消しました（⌘Z で元に戻せます）`, HISTORY.commit());
     }
   }
   async function newBook(defaultKind) {
@@ -1024,6 +1025,7 @@ ${tocHtml}
       const a = b.dataset.pb;
       if (a === 'list') return openList();
       if (a === 'cat:all' || a === 'cat:base' || a === 'cat:stock') { V.filter = a.slice(4); return renderList(); }
+      if (a === 'clearq') { V.listQ = ''; return renderList(); }
       if (a === 'view:card' || a === 'view:list') { V.listView = a.slice(5); store('kfr.pb.view', V.listView); return renderList(); }
       if (a === 'card-menu') { e.stopPropagation(); return bookMenu(b, b.dataset.book); }
       if (a === 'new:base' || a === 'new:stock') return newBook(a.slice(4));
@@ -1526,4 +1528,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

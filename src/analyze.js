@@ -106,7 +106,7 @@ S.views.analyze = (() => {
           </div>
           <div class="panel hidden padout" id="anPadOut">ボタンは別ウィンドウに出しています<div class="hspacer"></div><button class="btn xs sec" data-padin>ここに戻す</button></div>
           <div class="panel" id="anSel"></div>
-          <div class="panel grow">
+          <div class="panel grow" id="anListPanel">
             <div class="ph an-list-ph">この試合のクリップ <span class="muted small" id="anCount"></span><span id="anSitePending"></span><div class="hspacer"></div>
               <span class="muted small" id="anPriv" title="この試合で、自分が作った「自分だけ」のクリップの数です。他のメンバーの画面には出ていません"></span>
               <button class="btn xs sec hidden" id="anPub" title="この試合の、自分が作った「自分だけ」のクリップを、まとめて全員に公開します">🔒 まとめて公開</button>
@@ -622,17 +622,26 @@ S.views.analyze = (() => {
   function renderList() {
     tellTimeline();
     const f = $('#anListCode').value;
+    const total = gameClips().length;
     const list = gameClips().filter((c) => !f || rowKey(c) === f);
-    $('#anCount').textContent = viewingMine() ? `${gameClips().length}本` : `${whoName(A.who)} ・ ${gameClips().length}本`;
+    const panel = $('#anListPanel');
+    if (panel) panel.classList.toggle('is-empty', total === 0);
+    $('#anListCode').classList.toggle('hidden', total === 0);
+    $('#anCount').textContent = viewingMine() ? `${total}本` : `${whoName(A.who)} ・ ${total}本`;
     const nPriv = myClips().filter(isPrivate).length; // ほかの人のタイムラインを見ている間も、自分の分を出す
     $('#anPriv').textContent = `🔒 自分だけ ${nPriv}本`;
     $('#anPub').classList.toggle('hidden', !nPriv);
     $('#anPub').textContent = `${nPriv}本を公開`;
     $('#anSitePending').innerHTML = sitePendingHtml();
+    const otherTotal = S.db.clips.length;
+    const emptyMine = `<div class="an-list-empty"><p class="muted small">まだこの試合のクリップはありません。映像を再生しながら${mode() === 'study' ? 'チームのボタン（1・2キー）' : 'コードボタン（またはキー）'}を押すと作れます。</p>${otherTotal ? `<button type="button" class="btn xs sec" data-goto="clips">ほかの試合のクリップを見る（全${otherTotal}本）</button>` : ''}</div>`;
+    const emptyHtml = total > 0
+      ? '<div class="an-list-empty"><p class="muted small">この条件のクリップはありません。</p><button type="button" class="link" data-an-allcode>すべて表示に戻す</button></div>'
+      : viewingMine() ? emptyMine : '<p class="muted small pad">このタイムラインには、見られるクリップがありません。</p>';
     $('#anList').innerHTML = list.map((c) => `<div class="crow${A.sel.has(c.id) || c.id === A.selId ? ' on' : ''}" data-cid="${c.id}">
         <i class="dot" style="background:${esc(clipColor(c))}"></i>
         <div class="ct"><div>${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</div><small>${clipTeam(c) && !c.side ? esc(clipTeam(c)) + ' ・ ' : ''}${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)} ・ ${fmtDur(c.end - c.start)}${c.note ? ' ・ 📝' : ''}</small></div>
-      </div>`).join('') || (viewingMine() ? `<p class="muted small pad">まだクリップがありません。再生しながら${mode() === 'study' ? 'チームのボタン（1・2キー）' : 'コードボタン（またはキー）'}を押してください。</p>` : '<p class="muted small pad">このタイムラインには、見られるクリップがありません。</p>');
+      </div>`).join('') || emptyHtml;
   }
 
   /** この試合の、自分の「自分だけ」のクリップをまとめて全員に公開する（v2.1。公開し忘れを防ぐ） */
@@ -1033,6 +1042,7 @@ S.views.analyze = (() => {
       if (e.target.closest('[data-backmine]')) return setWho(null);
       if (e.target.closest('[data-hintok]')) { try { localStorage.setItem('kfr.anHintSeen', '1'); } catch (_) {} return renderWho(); }
       if (e.target.closest('#anHelp')) return openKeyGuide();
+      if (e.target.closest('[data-an-allcode]')) { $('#anListCode').value = ''; return renderList(); }
       const rc = e.target.closest('[data-reccancel]'); if (rc) { e.stopPropagation(); return cancelRec(rc.dataset.reccancel); }
       if (e.target.closest('[data-padout]')) return padOut();
       if (e.target.closest('[data-padin]')) return KFRPads.dock();
@@ -1374,4 +1384,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

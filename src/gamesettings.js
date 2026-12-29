@@ -250,15 +250,16 @@ async function makeTrimmed(gid, ranges) {
   const g = game(gid), rel = gameRel(g), removed = gameRemoved(g);
   if (TRIMMING.has(gid)) return;
   TRIMMING.add(gid);
+  const jobId = startJob('トリミングした部分を削除', { retry: () => openTrimEditor(gid), retryLabel: 'トリミングを開く', hint: '元の映像はそのまま残っています' });
   try {
-    const r = await api.trimDelete({ gameId: gid, title: g.title, rel, ranges, jobId: startJob('トリミングした部分を削除') });
+    const r = await api.trimDelete({ gameId: gid, title: g.title, rel, ranges, jobId });
     const cur = game(gid);
     if (!cur || gameRel(cur) !== rel) { removeTeamFiles([r.rel]); if (window.KFR_WEB) api.trimForget(gid); return toast('作業の間に試合映像が変わったので、削除をやめました', 'err', 8000); }
     put('games', { id: gid, video: { ...cur.video, next: { rel: r.rel, size: r.size, removed: KFRTrim.union(removed, r.removed), from: rel, by: S.me } } });
     if (window.KFR_WEB) await api.trimForget(gid);
     else toast('小さくした映像を Google ドライブに送っています。届いたら自動で切り替えます（アプリを開いたままにしてください）', '', 8000);
     S.views.library.finishTrims();
-  } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
+  } catch (e) { jobError(e, jobId); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */

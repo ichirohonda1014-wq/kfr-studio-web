@@ -14,7 +14,7 @@
  */
 S.views.share = (() => {
   const el = $('#tab-share');
-  const Z = { page: KFRSite.PAGE, tab: 'items', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false, showLink: {} };
+  const Z = { page: KFRSite.PAGE, tab: 'items', retry: {}, wait: {}, cutting: new Set(), access: {}, accTimer: {}, views: null, viewsLoading: false, showLink: {}, pageQ: '', shareQ: '' };
   const SH = window.KFRShare;
   const cfg = () => get('shareConfig', 'main') || {};
   const pages = () => [...S.db.sharePages].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -159,12 +159,13 @@ S.views.share = (() => {
       }).filter((x) => x && !Z.cutting.has(x.out));
       if (list.length) {
         list.forEach((x) => Z.cutting.add(x.out));
-        jobs.push(api.shareCut({ items: list, jobId: startJob('送るクリップを切り出し') }).then(() => {
+        const jobId = startJob('送るクリップを切り出し', { retry: () => { Z.page = sh.pageId; setTab('share'); publish(sh.pageId); }, retryLabel: '選手に反映する', hint: 'できた分は残っています。もう一度「選手に反映する」で続きから進みます' });
+        jobs.push([jobId, api.shareCut({ items: list, jobId }).then(() => {
           const cur = get('shares', sh.id); if (!cur) return;
           const items = cur.items.map((it) => { const m = list.find((x) => x.id === it.id && it.k === 'clip'); return m && !it.rel ? { ...it, rel: m.out } : it; });
           put('shares', { id: sh.id, items });
           return publish(sh.pageId, { quiet: true }); // 切り出せたクリップから出す（試合の軽い版を待たない）
-        }).finally(() => list.forEach((x) => Z.cutting.delete(x.out))));
+        }).finally(() => list.forEach((x) => Z.cutting.delete(x.out)))]);
       }
     }
     if (sh.lite) {
@@ -178,16 +179,16 @@ S.views.share = (() => {
         const g = game(gid);
         const out = `${SH.SHARE_DIR}/${gid}-720p.mp4`;
         Z.cutting.add('lite:' + gid);
-        jobs.push(api.shareLite({ gameId: gid, rel: gameRel(g), out, duration: g.duration, title: g.title, jobId: startJob('選手用の軽い版') })
+        const jobId = startJob('選手用の軽い版', { retry: () => { Z.page = sh.pageId; setTab('share'); publish(sh.pageId); }, retryLabel: '選手に反映する', hint: 'できた分は残っています。もう一度「選手に反映する」で続きから進みます' });
+        jobs.push([jobId, api.shareLite({ gameId: gid, rel: gameRel(g), out, duration: g.duration, title: g.title, jobId })
           .then(() => { put('games', { id: gid, shareLite: { state: 'ready', rel: out, at: Date.now() } }); return publish(sh.pageId, { quiet: true }); })
-          .finally(() => Z.cutting.delete('lite:' + gid)));
+          .finally(() => Z.cutting.delete('lite:' + gid))]);
       }
     }
     if (!jobs.length) return;
     render();
-    const rs = await Promise.allSettled(jobs);
-    const bad = rs.find((r) => r.status === 'rejected');
-    if (bad) jobError(bad.reason);
+    const rs = await Promise.allSettled(jobs.map(([, p]) => p));
+    rs.forEach((r, i) => { if (r.status === 'rejected') jobError(r.reason, jobs[i][0]); });
     render();
   }
 
@@ -224,26 +225,33 @@ S.views.share = (() => {
 
   function render() {
     if (!el.classList.contains('on')) return;
-    const list = pages();
+    const allPages = pages();
+    const findPage = KFRGameSearch.finder(Z.pageQ || '');
+    const list = allPages.filter((p) => !findPage || findPage([p.name, ...SH.pageShares(S.db, p.id).map((sh) => sh.title)]));
     const onSite = Z.page === KFRSite.PAGE;
-    const page = onSite ? null : curPage();
+    const page = onSite ? null : (get('sharePages', Z.page) || allPages[0] || null);
     if (page) Z.page = page.id;
     const top = onSite && $('.sp-main', el) ? $('.sp-main', el).scrollTop : 0; // 見せるものを並べ替えても、見ている位置を変えない
     const side = onSite && $('.site-tblw', el) ? $('.site-tblw', el).scrollLeft : 0;
+    const actEl = document.activeElement;
+    const keepId = actEl && el.contains(actEl) && ['spPageQ', 'spShareQ'].includes(actEl.id) ? actEl.id : '';
+    const keepPos = keepId ? [actEl.selectionStart, actEl.selectionEnd] : null;
     el.innerHTML = `
       <div class="sp">
         <aside class="sp-pages">
           ${SITE.navHtml(onSite)}
           <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 選手ページ</button></div>
           <p class="muted small sp-help">今回だけ送る「まとめ」を、グループごとに分ける</p>
+          ${allPages.length > 1 || Z.pageQ ? `<input type="search" class="inp sm sp-q" id="spPageQ" value="${esc(Z.pageQ)}" placeholder="選手ページ・まとめ名で検索" aria-label="選手ページを検索" autocomplete="off">` : ''}
           ${list.map((p) => `<button class="plrow${page && p.id === page.id ? ' on' : ''}" data-page="${esc(p.id)}"><b>${esc(p.name || '（名前なし）')}</b>
-            <small>${SH.pageShares(S.db, p.id).length}件のまとめ ${pubBadgeState(p.fileId ? 'site' : 'siteWait')}</small></button>`).join('')}
+            <small>${SH.pageShares(S.db, p.id).length}件のまとめ ${pubBadgeState(p.fileId ? 'site' : 'siteWait')}</small></button>`).join('') || (allPages.length ? '<div class="empty sm">条件に合う選手ページがありません。</div>' : '')}
           ${isAdmin() ? '<button class="btn sec sm" id="spCfg" style="width:100%">⚙ 選手への共有の設定</button>' : ''}
         </aside>
         <div class="sp-main">${onSite ? SITE.html() : page ? pageHtml(page) : emptyHtml()}</div>
       </div>`;
     if (top) $('.sp-main', el).scrollTop = top;
     if (side && $('.site-tblw', el)) $('.site-tblw', el).scrollLeft = side;
+    if (keepId) { const n = $('#' + keepId, el); if (n) { n.focus(); try { n.setSelectionRange(keepPos[0], keepPos[1]); } catch (_) {} } }
     if (onSite && SITE.wantsViews() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
     if (page && SH.cleanRoster(page.roster).length && trackCfg() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
   }
@@ -255,11 +263,16 @@ S.views.share = (() => {
   function pageHtml(page) {
     const st = pubState(page);
     const shares = SH.pageShares(S.db, page.id);
+    const findSh = KFRGameSearch.finder(Z.shareQ || '');
+    const shownShares = shares.filter((sh) => !findSh || findSh([sh.title, sh.message, ...SH.resolveItems(sh, S.db, { clipTitle }).map((x) => x.title)]));
     const body = () => {
       if (Z.tab === 'names') return UI.names('pa', page.roster);
       if (Z.tab === 'views') return pageViewsHtml(page, shares);
-      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ まとめを追加</button> <span class="muted small">まとめを作って、このページに入れます</span></div>
-        ${shares.length ? shares.map((sh) => shareCard(page, sh)).join('') : '<div class="empty sm">まだ何も入れていません。</div>'}`;
+      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ まとめを追加</button> <span class="muted small">まとめを作って、このページに入れます</span>
+        <div class="hspacer"></div>${shares.length > 1 || Z.shareQ ? `<input type="search" class="inp sm sp-shq" id="spShareQ" value="${esc(Z.shareQ)}" placeholder="まとめの題名・ひとこと・中身で検索" aria-label="まとめを検索" autocomplete="off">` : ''}</div>
+        ${!shares.length ? '<div class="empty sm">まだまとめがありません。上の「＋ まとめを追加」から、選手に送るクリップやプレイリストを束ねて作れます。</div>'
+          : shownShares.length ? shownShares.map((sh) => shareCard(page, sh)).join('')
+          : '<div class="empty sm">条件に合うまとめがありません。検索の言葉を変えてください。<br><button class="btn sm sec" data-pa="clearq" style="margin-top:8px">検索を消す</button></div>'}`;
     };
     return `${UI.head({ act: 'pa', name: page.name || '（名前なし）', status: st.t, warn: st.k, main: 'publish', label: page.fileId ? '選手に反映する' : '公開する', strong: !page.fileId || st.changed })}
       <p class="muted small" style="margin:0 0 10px">今回だけ送る使い方です。「まとめ」を入れて LINE で送ります。いつも同じリンクで全員に見せたいときは、左の「選手サイト」を使います。</p>
@@ -271,7 +284,7 @@ S.views.share = (() => {
   function pageViewsHtml(page, shares) {
     if (!trackCfg()) return `<div class="sp-note">${isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください。' : '管理者が「⚙ 選手への共有の設定」で、視聴の記録を設定する必要があります。'}</div>`;
     if (!SH.cleanRoster(page.roster).length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm" data-pa="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
-    if (!shares.length) return '<div class="empty sm">まだ何も入れていません。</div>';
+    if (!shares.length) return '<div class="empty sm">まだまとめがありません。「中身」タブでまとめを作って公開すると、ここに視聴状況が出ます。<br><button class="btn sm sec" data-pa-tab="items" style="margin-top:8px">中身タブへ</button></div>';
     return `<div class="sp-bar"><button class="btn sec sm" data-pa="reload">読み直す</button></div>
       <div class="sp-card">${shares.map((sh) => `<div class="sp-it"><span class="t">${esc(sh.title || '（題名なし）')}</span>${viewsButton(page, sh, SH.resolveItems(sh, S.db, { clipTitle }))}</div>`).join('')}</div>`;
   }
@@ -404,6 +417,7 @@ S.views.share = (() => {
       del('shares', SH.pageShares(S.db, page.id).map((s) => s.id));
       del('sharePages', [page.id]);
       Z.page = ''; render();
+      toast(`「${page.name}」を削除しました（⌘Z では戻せません。クリップ・試合映像は残っています）`, '', 7000);
     }
   }
   async function sendBox(page, sh) {
@@ -484,7 +498,7 @@ S.views.share = (() => {
         const drawSrc = () => {
           const rows = sourceRows(kind, qEl.value);
           src.innerHTML = rows.length ? rows.map((x) => `<div class="sp-srow"><div class="t">${esc(x.t)} ${x.lock || ''}<small class="muted">${esc(x.s)}</small></div><button class="btn sm sec" data-add="${esc(x.id)}" data-k="${x.k}">＋</button></div>`).join('')
-            : '<div class="empty sm">見つかりません</div>';
+            : '<div class="empty sm">条件に合う項目が見つかりません。検索の言葉を変えてください。</div>';
         };
         const drawLite = () => { const b = $('#spLite', ov); if (b) b.hidden = !hasGame(); };
         const drawItems = () => { list.innerHTML = itemsHtml(); drawLite(); };
@@ -593,6 +607,19 @@ S.views.share = (() => {
 
   // ------------------------------------------------------------ 操作の受け取り
   el.addEventListener('change', (e) => { SITE.change && SITE.change(e.target); });
+  el.addEventListener('input', (e) => {
+    const t = e.target;
+    if (e.isComposing) return;
+    if (SITE.input && SITE.input(t)) return;
+    if (t.id === 'spPageQ') { Z.pageQ = t.value; render(); }
+    if (t.id === 'spShareQ') { Z.shareQ = t.value; render(); }
+  });
+  el.addEventListener('compositionend', (e) => {
+    const t = e.target;
+    if (SITE.input && SITE.input(t)) return;
+    if (t.id === 'spPageQ') { Z.pageQ = t.value; render(); }
+    if (t.id === 'spShareQ') { Z.shareQ = t.value; render(); }
+  });
   el.addEventListener('click', async (e) => {
     const t = e.target;
     if (t.closest('[data-spcfg]')) return configBox();
@@ -620,6 +647,7 @@ S.views.share = (() => {
       if (a === 'reload') return loadViews(true);
       if (a === 'line') return api.openExternal(lineUrl(`${page.name ? page.name + 'の' : ''}選手ページ\n${linkOf(page)}`));
       if (a === 'new') return editShare(page, null);
+      if (a === 'clearq') { Z.shareQ = ''; return render(); }
     }
     const sa = t.closest('[data-sa]');
     if (sa) {
@@ -631,6 +659,7 @@ S.views.share = (() => {
         if (!(await confirmBox(`「${sh.title}」を取り消しますか？`, '選手ページから消えます（クリップ・試合映像は消えません）。'))) return;
         del('shares', [sh.id]); render();
         if (page.fileId) publish(page.id, { quiet: true });
+        toast(`「${sh.title}」を取り消しました（⌘Z では戻せません。クリップ・試合映像は残っています）`, '', 7000);
       }
     }
   });
@@ -688,4 +717,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.27.1-web-20261229-121300 */
+/* kfr-build:2.28.0-web-20261229-132304 */
