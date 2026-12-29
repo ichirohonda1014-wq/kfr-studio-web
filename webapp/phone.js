@@ -94,4 +94,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.26.2-web-20261229-101842 */
+/* kfr-build:2.27.0-web-20261229-114353 */

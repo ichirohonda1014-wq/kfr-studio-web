@@ -232,6 +232,13 @@ textarea.inp { resize: vertical; width: 100%; }
 .code.rec { background: var(--c); border-color: var(--c); color: #fff; animation: blink 1.2s infinite; }
 .code.rec .cm b, .code.rec .cm em { color: #fff; }
 .code .recl { font-size: var(--fs-1); font-weight: 700; }
+.code.rec kbd { background: var(--panel); color: var(--text); }
+/* 最初のクリップの手順（分析の右の欄）。①②は実際の順番 */
+.guide { list-style: none; margin: var(--sp-1) 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-5); font-weight: 700; }
+.guide li { display: flex; gap: var(--sp-2); align-items: center; }
+.guide i { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accbg); color: var(--link); font-style: normal; font-size: var(--fs-3); }
+.guide li.past { color: var(--muted); font-weight: 400; }
+.guide-s { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-2); }
 .lgrp + .lgrp { margin-top: 6px; }
 .lgh { font-size: var(--fs-1); font-weight: 700; color: var(--muted); margin-bottom: 3px; letter-spacing: .04em; }
 .lgh small { font-weight: 400; margin-left: 6px; font-size: var(--fs-1); }
@@ -240,8 +247,6 @@ textarea.inp { resize: vertical; width: 100%; }
 .lbl kbd { font-size: var(--fs-1); line-height: 14px; min-width: 14px; }
 .lbl.on { background: var(--c); border-color: var(--c); color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.4); }
 .lbl:disabled { border-style: dashed; background: transparent; color: var(--muted); }
-.labels-off .lgh { opacity: .55; }
-.labeloff { margin: 0 0 var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--line2); border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-2); }
 #anSel .inp { width: 100%; margin-bottom: 6px; }
 .selrow { display: flex; gap: var(--sp-2); margin-bottom: 6px; }
 .selrow .sel { flex: 1; }
@@ -262,6 +267,11 @@ textarea.inp { resize: vertical; width: 100%; }
 .an-side .panel.folded > :not(.phrow) { display: none !important; }
 .an-side .panel.folded .foldbtn { transform: rotate(-90deg); }
 .an-side .panel.folded .ph { margin-bottom: 0; }
+/* 使えない欄は見出し1行（別ウィンドウに出したときも同じ） */
+.panel.unusable { flex: none !important; height: auto !important; min-height: 0 !important; }
+.panel.unusable > :not(.phrow):not(.ph), .panel.unusable .ck { display: none !important; }
+.panel.unusable .ph { margin-bottom: 0; }
+.panel.unusable .foldbtn { display: none; }
 #anList { flex: none; max-height: 1200px; }
 .gear.xs { width: 22px; height: 22px; font-size: var(--fs-2); border-radius: var(--r-sm); }
 /* 他の人のタイムライン（見るだけ） */
@@ -604,11 +614,13 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 .howrow { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); font-size: var(--fs-2); margin-bottom: 4px; }
 .howrow b { min-width: 60px; }
 .howrow .inp.num { width: 50px; padding: 2px 5px; margin: 0 2px; }
-/* チームのボタンは細く1行で */
-.code.team { min-height: 0; flex-direction: row; align-items: center; gap: var(--sp-2); padding: 6px 9px; }
+/* チームのボタン: 上に名前と記録中、下にキー・次の操作・本数 */
+.code.team { min-height: 0; align-items: stretch; gap: var(--sp-1); padding: 6px 9px; }
+.code.team .top { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .code.team .cn { flex: 1; min-width: 0; font-size: var(--fs-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.code.team .cm { flex: none; }
 .code.team .recl { flex: none; }
+.code.team .cm em { color: var(--text2); }
+.code.team.rec .cm em { color: #fff; font-weight: 700; }
 /* 記録中のラベル */
 .recnote { font-size: var(--fs-2); font-weight: 700; color: var(--red); margin-bottom: 6px; animation: blink 1.2s infinite; }
 .mfields .howrow .sel { width: auto; flex: 1 1 140px; }
@@ -1188,6 +1200,7 @@ button.pb:not(:disabled):hover { background: var(--hover); }
 body.padwin { overflow: hidden; }
 .padwin-in { height: 100vh; box-sizing: border-box; padding: 8px; display: flex; flex-direction: column; gap: var(--sp-2); overflow-y: auto; }
 .padwin-in > .panel { flex: none; height: auto !important; }
+.padwin .foldbtn { display: none; } /* 別ウィンドウでは欄をいつも開いて出すので、たたむ印は出さない */
 .padwin-off { display: none; }
 body.padwin.off .padwin-in { opacity: .25; pointer-events: none; }
 body.padwin.off .padwin-off { display: grid; place-items: center; position: fixed; inset: 0; font-weight: 700; }
@@ -1624,4 +1637,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 #anCodesH { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
 #tab-live .lv-head + p { max-width: 760px; line-height: 1.8; }
 
-/* kfr-build:2.26.2-web-20261229-101842 */
+/* kfr-build:2.27.0-web-20261229-114353 */

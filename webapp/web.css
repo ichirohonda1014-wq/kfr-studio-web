@@ -110,6 +110,8 @@ html.web .phone-only { display: none; }
   html.web .tl-split::after { content: ""; position: absolute; left: 50%; top: 5px; width: 44px; height: 4px; margin-left: -22px; border-radius: var(--r-sm); background: var(--line2); }
 }
 html.web .an-side > .panel { flex: none; }
+/* 別ウィンドウに出している欄の、高さを変える棒は出さない */
+html.web .an-side:has(> #anPadOut:not(.hidden)) > .card-split:is([data-card="codes"], [data-card="labels"]) { display: none; }
 html.web .an-side > .panel.sized { overflow-y: auto; min-height: 0; }
 html.web .an-side > .panel.grow.sized { display: flex; max-height: none; }
 html.web .an-side > .panel.grow.sized .clist { flex: 1; min-height: 0; max-height: none; }
@@ -389,4 +391,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.26.2-web-20261229-101842 */
+/* kfr-build:2.27.0-web-20261229-114353 */
