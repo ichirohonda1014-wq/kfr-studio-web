@@ -407,4 +407,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.28.0-web-20261229-132304 */
+/* kfr-build:2.29.0-web-20261229-172641 */

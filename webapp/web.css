@@ -181,7 +181,6 @@ html.phone .cl-bar { flex-wrap: wrap; padding: 8px 12px 4px; }
 html.phone .cl-bar .inp { flex: 1 1 100%; min-width: 0; }
 html.phone .cl-bar .sel { flex: 1; min-width: 0; }
 html.phone .cl-bar .btn { min-height: 38px; padding: 6px 10px; font-size: var(--fs-3); white-space: nowrap; }
-html.phone #clUpload { display: none; }
 html.phone .cl-acts { padding: 2px 12px 4px; min-height: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 html.phone .cl-acts > * { flex: none; white-space: nowrap; }
 html.phone .cl-bar, html.phone .cl-acts, html.phone .cl-prev > * { flex: none; } /* 画面が低いときに、ボタンがつぶれないように */
@@ -391,4 +390,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.28.0-web-20261229-132304 */
+/* kfr-build:2.29.0-web-20261229-172641 */

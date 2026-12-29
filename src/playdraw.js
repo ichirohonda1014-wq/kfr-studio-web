@@ -493,4 +493,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayDraw; else root.KFRPlayDraw = KFRPlayDraw;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.28.0-web-20261229-132304 */
+/* kfr-build:2.29.0-web-20261229-172641 */
