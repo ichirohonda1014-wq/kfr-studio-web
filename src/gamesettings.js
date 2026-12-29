@@ -1,7 +1,7 @@
 'use strict';
 /*
  * 試合ごとの「分析の設定」と「トリミング」の画面。
- * 試合映像タブの各試合の「…」メニューからだけ開く（分析タブには出さない。利用者の指定）。
+ * 試合映像タブの各試合の「編集 ▾」と、分析タブの試合名の横の「⚙ 分析の設定」から開く（同じ画面を共用）。
  */
 
 /** フィルムスタディのチームボタンの作り方（試合に保存。なければこのPCの以前の設定、なければ「開始/終了」） */
@@ -35,13 +35,13 @@ async function openGameSettings(gid) {
     }).join('');
     return `
       <p class="muted small" style="margin-top:0">${esc(g.date || '')} ${esc(g.title)} ・ この試合の設定です（チームで共有）。</p>
-      <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}" aria-pressed="${m === k}">${n}</button>`).join('')}</div></div>
       ${m === 'scout' ? teamSel('scoutTeam', 'スカウティングするチーム') : ''}
       ${m === 'study' ? `<div class="row2">${teamSel('teamA', 'チームA', sideColor(g, 'A'))}${teamSel('teamB', 'チームB', sideColor(g, 'B'))}</div>
         <div class="fld"><span>チームボタンの作り方</span>${howRows}</div>` : ''}
       ${m !== 'study' ? `<label class="fld"><span>コードリスト</span><select data-gs-g="codeListId">${lists.map((l) => `<option value="${l.id}"${l.id === gameList(g) ? ' selected' : ''}>${esc(l.name)}（${listCodes(l.id).length}）</option>`).join('')}</select></label>` : ''}
-      <label class="fld"><span>ラベルセット</span><select data-gs-g="labelSetId"><option value="">モードの既定（${esc(labelSetName(modeLabelSet(m)))}）</option>${labelSets().map((s) => `<option value="${s.id}"${s.id === g.labelSetId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-      ${m !== 'own' && !S.db.teams.length ? '<p class="muted small">チームは「設定」タブの「チーム」でまとめて登録できます。</p>' : ''}`;
+      <label class="fld"><span>ラベルセット</span><select data-gs-g="labelSetId"><option value="">分析のモードの既定（${esc(labelSetName(modeLabelSet(m)))}）</option>${labelSets().map((s) => `<option value="${s.id}"${s.id === g.labelSetId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      ${m !== 'own' && !S.db.teams.length ? '<p class="muted small">チームは「設定」の「コード設定」→「チーム」でまとめて登録できます。</p>' : ''}`;
   };
   await modal('分析の設定', `<div id="gsBody">${html()}</div>`, [['close', '閉じる', '']], {
     width: 560,
@@ -261,4 +261,4 @@ async function makeTrimmed(gid, ranges) {
   } catch (e) { jobError(e); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

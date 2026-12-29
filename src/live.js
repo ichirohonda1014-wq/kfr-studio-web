@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ライブコーディング（分析モードから入る。スマホでは出さない）: 映像なしで記録 → 確認・補正 → 映像のタイムラインに割り当て → クリップに確定。
+ * ライブコーディング（上のモードの最後と、分析の画面のボタンから入る。スマホでは出さない）: 映像なしで記録 → 確認・補正 → 映像のタイムラインに割り当て → クリップに確定。
  * 状態と計算は src/livecore.js、保存は Mac 版が lib/live.js、ウェブ版が webapp/livestore.js。
  */
 S.views.live = (() => {
@@ -145,7 +145,7 @@ S.views.live = (() => {
   function renderList() {
     el.innerHTML = `<div class="lv-page">
       <div class="lv-head">${toAnalyze()}<h2>ライブコーディング</h2><div class="hspacer"></div><button class="btn" data-lv="new">＋ 新しい記録</button></div>
-      <p class="muted small">試合会場で、映像なしでプレーの開始・終了を記録します。記録は${HERE}に保存され、インターネットは要りません。${window.KFR_WEB ? '<br>記録はこの端末のこのブラウザの中だけにあります。ブラウザのデータを消すと記録も消え、長く使わないとブラウザが消すこともあります。試合の後は早めに「映像に割り当て」からクリップに確定してください。' : ''}</p>
+      <p class="muted small">試合会場で、映像なしでプレーの開始・終了を記録します。記録は${HERE}の中だけに保存され、インターネットは要りません。<b>ほかの端末へ移すことはできません</b>（Mac 版とウェブ版の間も移せません）。映像に割り当ててクリップに確定して、初めてチームに共有されます。${window.KFR_WEB ? '<br>記録はこの端末のこのブラウザの中だけにあります。ブラウザのデータを消すと記録も消え、長く使わないとブラウザが消すこともあります。試合の後は早めに「映像に割り当て」からクリップに確定してください。' : ''}</p>
       ${V.broken.length ? `<div class="lv-alert">読めない記録があります（ファイルは残してあります）: ${esc(V.broken.join('、'))}</div>` : ''}
       ${V.list.map((x, i) => { const s = x.session; const done = Object.keys(s.confirmed).length; return `<div class="panel lv-card">
         <div><b>${esc(new Date(s.createdAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} ・ ${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b>
@@ -169,6 +169,7 @@ S.views.live = (() => {
     if (!lists.length || !sets.length) return toast('コードの設定がまだありません。コーチに「設定」で登録してもらってください', 'err', 6000);
     const opt = (xs, sel) => xs.map((x) => `<option value="${x.id}"${x.id === sel ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
     const r = await modal('新しいライブコーディング', `
+      <p class="sp-note" style="margin-top:0">記録は${HERE}の中だけに保存されます。ほかの端末へ移すことはできません。記録する端末を決めてから始めてください。</p>
       <div class="fld"><span>対象（あとから変えられません）</span>
         <label class="ck"><input type="radio" name="target" value="own" checked> 自チーム分析</label>
         <label class="ck"><input type="radio" name="target" value="scout"> スカウティング</label></div>
@@ -177,7 +178,7 @@ S.views.live = (() => {
       <label class="fld"><span>ラベルセット</span><select name="lset">${opt(sets, modeLabelSet('own'))}</select></label>
       <label class="fld"><span>相手チーム（スカウティングのとき）</span><select name="team"><option value="">（なし）</option>${opt(teams, '')}</select></label>
       <label class="fld"><span>記録中がこの秒数を超えたら知らせる</span><input type="number" name="warn" min="5" max="3600" value="${(() => { try { return +localStorage.getItem('kfr.live.warn') || 60; } catch (_) { return 60; } })()}"></label>
-      <label class="fld"><span>メモ（任意）</span><input type="text" name="memo" maxlength="80" placeholder="例: 秋リーグ 第3戦"></label>
+      <label class="fld"><span>記録のメモ（任意）</span><input type="text" name="memo" maxlength="80" placeholder="例: 秋リーグ 第3戦"></label>
       <div class="fld"><label class="ck"><input type="checkbox" name="useSides"${stored('kfr.live.useSides', true) ? ' checked' : ''}> 攻撃と守備を切り替えて記録する（出るコードが変わり、1回あたりの点が出ます）</label>
         <div class="lv-sidepick" id="lvSidePick">${sidePick(DEFAULT_LIST)}</div></div>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', '始める', '']], {
@@ -520,7 +521,7 @@ S.views.live = (() => {
           <div class="transport"><button data-seek="-10">«10</button><button data-seek="-1">‹1</button><button data-seek="play" class="play">▶</button><button data-seek="1">1›</button><button data-seek="10">10»</button>
             <button data-seek="f-1" title="1コマ戻る（, キー）">◂コマ</button><button data-seek="f1" title="1コマ進む（. キー）">コマ▸</button>
             <span class="tc" id="lvTc"></span><div class="hspacer"></div>
-            <div class="seg sm" id="lvRate" title="再生の速さ">${[0.5, 1, 2, 3].map((r) => `<button data-rate="${r}"${r === 1 ? ' class="on"' : ''}>${r}倍</button>`).join('')}</div>
+            <div class="seg sm" id="lvRate" title="再生の速さ">${[0.5, 1, 2, 3].map((r) => `<button data-rate="${r}"${r === 1 ? ' class="on"' : ''} aria-pressed="${r === 1}">${r}x</button>`).join('')}</div>
             <div class="seg sm" id="lvZoom"><button data-zoom="1">全体</button><button data-zoom="4">4倍</button><button data-zoom="16">16倍</button></div></div>
           <div class="panel"><div class="ph">タイムライン <small>クォーターを下からドラッグして置きます。置いたものはドラッグで動かせます</small></div>
             <div class="lv-tl" id="lvTL"><div class="lv-track" id="lvTrack"></div></div>
@@ -927,7 +928,7 @@ S.views.live = (() => {
     const seek = e.target.closest('[data-seek]');
     if (seek && V.player) { seek.blur(); V.player.clearRange(); const to = seek.dataset.seek; if (to[0] === 'f') return V.player.step(+to.slice(1)); return to === 'play' ? (V.player.toggle(), setTimeout(playhead, 50)) : V.player.skip(+to); }
     const rb = e.target.closest('[data-rate]');
-    if (rb && V.player) { rb.blur(); V.player.rate(+rb.dataset.rate); $$('[data-rate]', el).forEach((b) => b.classList.toggle('on', b === rb)); return; }
+    if (rb && V.player) { rb.blur(); V.player.rate(+rb.dataset.rate); $$('[data-rate]', el).forEach((b) => pressBtn(b, b === rb)); return; }
     const z = e.target.closest('[data-zoom]');
     if (z) { z.blur(); V.zoom = +z.dataset.zoom; return renderAssignParts(); }
     const b = e.target.closest('[data-lv]');
@@ -1006,4 +1007,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

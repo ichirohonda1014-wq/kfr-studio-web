@@ -94,6 +94,12 @@ function renderSignIn(msg, email) {
     : '<p>コーチから届いたリンクを開いてください。ここでのサインインはいりません。</p>'}</div>`;
   const or = '<div class="auth-or">または</div>';
   const el = authScreen((playerFirst ? player + or + coach : coach + or + player)
+    + `<details class="smore"><summary>はじめて使うコーチの方へ（手順）</summary>
+      ${KFRSetupCheck.html([
+        { id: 'share', title: '管理者に共有してもらう', state: 'ask', act: '', detail: '管理者に、チームの共有ドライブのメンバー（編集者）にしてもらってください。' },
+        { id: 'signin', title: 'メールアドレスを入れて「始める」', state: 'todo', act: '', detail: '共有された Google アカウントでサインインします。パスワードは Google の画面でだけ入れます。' },
+        { id: 'open', title: 'チームのフォルダが自動で開く', state: 'todo', act: '', detail: '開いたら、設定 →「はじめの設定」で残りの準備（名前・権限・鍵など）ができているか確かめられます。' },
+      ])}</details>`
     + '<button class="link" id="wNew">はじめて使うチームの方: 新しいチームのフォルダを作る</button>');
   if (msg) authMsg(msg);
   if (site) el.querySelector('#wPlayer').addEventListener('click', () => { location.href = KFR_WEB.playerUrl(site); });
@@ -270,7 +276,7 @@ function renderRetry(me, msg, reload = false, again = openTeam) {
 
 /** 進んでいる作業・送れていない変更がないか確かめてから離れる。離れてよければ true */
 async function leaveOk(title, body, okLabel) {
-  const busy = Object.values(JOBS).filter((j) => ['running', 'queued'].includes(j.state)).length;
+  const busy = activeJobs().length;
   if (!(await confirmBox(title, `${busy ? `進んでいる作業（${busy}件。アップロードなど）は途中で止まります。` : ''}${body}`, okLabel, ''))) return false;
   return (await api.teamFlush()) || confirmBox('送れていない変更があります', 'いまは Google ドライブに送れません。変更はこの端末に残り、次に同じアカウントでこのチームを開いたときに送ります。このまま進めますか？', '進める', '');
 }
@@ -294,7 +300,7 @@ async function changeTeamConfirm() {
 async function signOutConfirm() {
   if (!(await leaveOk('サインアウトしますか？', '変更はすべてチームのフォルダに保存してから終わります。サインアウトするのはこの端末だけです。この端末に保存した試合映像は消えます（チームのフォルダの映像はそのままです）。', 'サインアウト'))) return;
   await KFR_WEB.signOut();
-  location.reload();
+  KFR_WEB.leaving(); location.reload();
 }
 /** 新しく作った後: メンバーに使ってもらうための案内（共有するのは Google ドライブで、本人が行う） */
 async function shareGuide() {
@@ -406,4 +412,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

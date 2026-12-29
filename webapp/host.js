@@ -622,7 +622,12 @@
   window.addEventListener('online', () => { if (H.rec) { if (H.linked && !H.rec.offline) { flush(); poll(); } else comeBack(); } });
   window.addEventListener('offline', () => netDown());
   // 送れていない変更があるまま閉じようとしたら確かめる（変更はこの端末の控えにあり、次に開いたとき送る）
-  window.addEventListener('beforeunload', (e) => { if (H.rec && H.rec.dirty && !H.leaving && !(H.rec.offline && !H.rec.health().unkept)) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => {
+    if (H.leaving) return; // アプリが自分で開き直すとき（サインアウト・フォルダ変更など）は聞かない
+    let busy = false;
+    try { busy = typeof activeJobs === 'function' && activeJobs().length > 0; } catch (_) {} // 画面の読み込み途中は JOBS がまだない
+    if (busy || (H.rec && H.rec.dirty && !(H.rec.offline && !H.rec.health().unkept))) { e.preventDefault(); e.returnValue = ''; }
+  });
 
   /** サインインしたアカウントで見えるチームのフォルダを探す（Mac 版 lib/cloud.js findTeams と同じ探し方。読むだけ） */
   async function findTeams() {
@@ -1400,4 +1405,4 @@
   };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

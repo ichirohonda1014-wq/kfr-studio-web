@@ -122,6 +122,7 @@
       <div class="bo-index" id="boIndex">
         <div class="pagebar">
           <h2>プレーボード</h2>
+          <span id="boSitePending"></span>
           <div class="hspacer"></div>
           <input class="inp" id="boQ" type="search" placeholder="名前・シリーズ・タグで探す" aria-label="プレーを探す">
           <span class="muted small" id="boCount"></span>
@@ -134,11 +135,12 @@
       <div class="bo-ed hidden" id="boEd">
         <div class="bo-top">
           <button class="btn sm sec" data-bo="list">‹ 一覧</button>
-          <input class="inp" id="boTitle" type="text" placeholder="プレーの名前" aria-label="プレーの名前" autocomplete="off">
+          <input class="inp" id="boTitle" type="text" placeholder="プレーの名前（先に付けると一覧で見つけやすい）" aria-label="プレーの名前" autocomplete="off">
+          <span id="boSitePendingEdit"></span>
           <button class="btn sm sec" data-bo="undo" title="元に戻す（${comboLabel('Meta+z')}）">元に戻す</button>
           <button class="btn sm sec" data-bo="redo" title="やり直す（${comboLabel('Meta+Shift+z')}）">やり直す</button>
           <div class="hspacer"></div>
-          <button class="btn sm" data-bo="new">＋ 新規</button>
+          <button class="btn sm" data-bo="new">＋ 新しいプレー</button>
           <button class="ib" data-bo="menu" title="このプレーの操作" aria-label="このプレーの操作">⋯</button>
         </div>
         <div class="bo-body">
@@ -162,7 +164,7 @@
           </div>
         </div>
         <div class="bo-foot">
-          <button class="btn sm" data-bo="add" title="動いた後の形で、次のフレームを足す">＋ 追加</button>
+          <button class="btn sm" data-bo="add" title="動いた後の形で、次のフレームを足す">＋ フレームを追加</button>
           <div class="bo-pl">
             <button class="ib" data-bo="prev" title="前のフレーム（←）" aria-label="前のフレーム">‹</button>
             <button class="btn sm bo-play" data-bo="play" id="boPlay" title="再生・停止（Space）">▶ 再生</button>
@@ -779,6 +781,8 @@
     }
     $('#boIndex').classList.toggle('hidden', !!V.id);
     $('#boEd').classList.toggle('hidden', !V.id);
+    $('#boSitePending').innerHTML = sitePendingHtml();
+    $('#boSitePendingEdit').innerHTML = sitePendingHtml();
     if (V.id) renderEditor(); else renderList();
   }
 
@@ -844,11 +848,11 @@
       else if (c === 'Escape') { e.preventDefault(); if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); }
     },
   };
-  onChange((w) => { if (!w || w === 'plays' || w === 'members') render(); });
+  onChange((w) => { if (!w || ['plays', 'members', 'siteItems', 'playerSite', 'pbBlocks', 'playbooks'].includes(w)) render(); });
   // アプリを閉じる・ページを離れるとき: 書きかけの文字を保存する
   for (const t of ['pagehide', 'beforeunload']) window.addEventListener(t, flush, true);
   const keep = window.KFR_KEEP; // Mac 版を閉じるとき（main.js）。プレーブックの分（src/playbook.js）の前に、こちらの書きかけを渡す
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

@@ -11,9 +11,8 @@ function setTab(tab) {
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
   // 選手は「分析」のボタンがないので、試合を開いて分析の画面にいるときは「試合映像」を選んだ形にする
-  // コーチ・管理者のライブコーディングは分析モードの中の画面なので、「分析」を選んだ形にする
-  const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab === 'live' && S.role !== 'player' ? 'analyze' : tab;
-  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === shown));
+  const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab;
+  $$('#tabs button').forEach((b) => { const on = b.dataset.tab === shown; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const sb = $('#settingsBtn');
   if (sb) { sb.classList.toggle('on', tab === 'settings'); sb.setAttribute('aria-pressed', tab === 'settings' ? 'true' : 'false'); }
   $$('main .tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + tab));
@@ -29,11 +28,11 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
  * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js）・「プレーボード」（src/playboard.js）。どちらもスマホでは出さない＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
-// ライブコーディング（live）: 選手は上のモードから、コーチ・管理者は分析の画面から。スマホでは出さない
-// ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングはコーチ・管理者の上の並びにはないので最後）。設定は ⌘,
+// ライブコーディング（live）: 上のモードの最後にも出す（分析の画面のボタンからも入れる）。スマホでは出さない
+// ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングは最後で ⌘8）。設定は ⌘,
 const MODE_KEYS = ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share', 'live'];
 const modeKeyText = (tab) => (MODE_KEYS.includes(tab) ? comboLabel(`Meta+${MODE_KEYS.indexOf(tab) + 1}`) : '');
-const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share', 'live'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
@@ -80,6 +79,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップ'], ['Return', '選んでいるレーンの編集'], [L('Meta+e'), 'ラベルを選ぶ'], [L('Meta+a'), '全部選ぶ'],
       [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んでいるクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
       ...free([[pair('Shift+i', 'Shift+o'), '選んでいるクリップの開始 / 終了を、今の位置に', 'Shift+i', 'Shift+o'], ['P', '選んでいるクリップを再生', 'p'], ['J / K / L', '遅くする / 止める / 速くする', 'j', 'k', 'l']]),
+      [web ? '指で横になぞる / 2本指でつまむ' : '2本指で横 / 縦・ピンチ', 'タイムラインの表示を移動 / 拡大・縮小'], ['⇧クリック', 'クリップを複数選択'],
       [pair('Meta+Shift+,', 'Meta+Shift+.'), '映像とタイムラインの大きさを変える'],
     ]], video('映像')],
     clips: () => [['クリップ', [
@@ -263,4 +263,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

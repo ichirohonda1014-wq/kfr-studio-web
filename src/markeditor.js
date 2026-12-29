@@ -33,7 +33,7 @@ async function openMarkEditor(cid) {
         <div class="hspacer"></div>
         <button type="button" class="x" data-mk="del" title="この印を消す">×</button>
       </div>
-      <textarea class="inp" rows="2" maxlength="${M.MAX_TEXT}" data-mtext placeholder="コメント（なくてもよい）">${esc(m.text || '')}</textarea>
+      <textarea class="inp" rows="2" maxlength="${M.MAX_TEXT}" data-mtext placeholder="止める印のコメント（なくてもよい）">${esc(m.text || '')}</textarea>
       ${m.id === st.sel ? '<div class="mke-nudge">止める時刻 <button type="button" class="btn sec xs" data-mk="earlier">−0.1秒</button><button type="button" class="btn sec xs" data-mk="later">＋0.1秒</button></div>' : ''}
     </div>`).join('');
   };
@@ -50,11 +50,11 @@ async function openMarkEditor(cid) {
       <div class="mke-l">
         <div class="vwrap mke-video"><video preload="auto"></video><svg class="mke-svg" aria-hidden="true"></svg><div class="mke-preview"></div><div class="vmsg hidden"></div></div>
         <div class="tr-ctl">
-          <button type="button" class="btn sec sm" data-mk="b1" title="1秒戻る（←）">«1秒</button>
+          <button type="button" class="btn sec sm" data-mk="b1" title="1秒戻る（←）">‹1</button>
           <button type="button" class="btn sec sm" data-mk="bf" title="1コマ戻る（,）">‹</button>
           <button type="button" class="btn sm" data-mk="play" title="再生・停止（Space）">▶ / ❚❚</button>
           <button type="button" class="btn sec sm" data-mk="ff" title="1コマ進む（.）">›</button>
-          <button type="button" class="btn sec sm" data-mk="f1" title="1秒進む（→）">1秒»</button>
+          <button type="button" class="btn sec sm" data-mk="f1" title="1秒進む（→）">1›</button>
           <span class="mke-barwrap"><input type="range" class="tr-bar mke-bar" min="0" max="1000" step="1" value="0" aria-label="再生位置"><span class="mke-marks" aria-hidden="true"></span></span>
           <span class="mono tr-time mke-time">0:00</span>
         </div>
@@ -205,4 +205,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

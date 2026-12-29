@@ -62,4 +62,4 @@ const KFR_INSTALL = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFR_INSTALL;
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

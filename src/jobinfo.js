@@ -38,9 +38,18 @@
   /** 出す順番: 動いているもの → 待っているもの（順番の早い方から） */
   const order = (list) => [...list].sort((a, b) => (waiting(a) ? a.ahead : 0) - (waiting(b) ? b.ahead : 0));
 
-  const KFRJobInfo = { track, left, leftText, text, order };
+  /** 進んでいる・待っている処理だけ（終わった・失敗したものは含めない。閉じるときの警告に使う） */
+  const active = (list) => (Array.isArray(list) ? list : Object.values(list || {})).filter((j) => j && (j.state === 'running' || j.state === 'queued'));
+  /** 閉じようとしたときの説明（処理の名前を最大3件まで） */
+  function leaveDetail(list) {
+    const a = active(list);
+    if (!a.length) return '';
+    const names = a.slice(0, 3).map((j) => `・${j.label || '処理中'}`).join('\n');
+    return `${names}${a.length > 3 ? `\n・ほか ${a.length - 3}件` : ''}\n\n閉じると、進んでいる処理は途中で止まります。終わるまで開いたままにしてください。止めて閉じても、記録や元の映像は消えません（作りかけのものは、次に開いたときに続きからできるものと、やり直しになるものがあります）。`;
+  }
+  const KFRJobInfo = { track, left, leftText, text, order, active, leaveDetail };
   if (typeof module === 'object' && module.exports) module.exports = KFRJobInfo;
   else root.KFRJobInfo = KFRJobInfo;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

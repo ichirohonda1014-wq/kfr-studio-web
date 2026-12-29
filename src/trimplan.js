@@ -88,4 +88,4 @@
   else root.KFRTrim = KFRTrim;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

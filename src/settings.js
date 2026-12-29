@@ -28,7 +28,7 @@ S.views.settings = (() => {
   const el = $('#tab-settings');
   const RESERVED = { ' ': 'Space', j: '減速', k: '停止', l: '加速', p: 'クリップ再生' };
 
-  const ST = { list: null, lset: null };   // 表示中のコードリスト・ラベルセット
+  const ST = { list: null, lset: null, q: '', hit: '' };   // 表示中のコードリスト・ラベルセット、設定の検索の言葉、検索で飛んだ先
   const curLSet = () => { const ls = labelSets(); if (!ST.lset || !ls.some((l) => l.id === ST.lset)) ST.lset = (ls[0] || {}).id || DEFAULT_LSET; return ST.lset; };
   const curList = () => { const ls = codeLists(); if (!ST.list || !ls.some((l) => l.id === ST.list)) ST.list = (ls[0] || {}).id || DEFAULT_LIST; return ST.list; };
 
@@ -43,8 +43,11 @@ S.views.settings = (() => {
     const sid = meL ? setOfLabel(meL) : null;
     const l = S.db.labels.find((x) => x.id !== self && (x.key || '').toLowerCase() === k && (!sid || setOfLabel(x) === sid));
     if (l) return `ラベル「${l.name}」と重複`;
-    const pk = playerKeyUse(k); if (pk) return `プレイヤーの「${pk}」と重複（プレイヤーが優先）`;
-    if (RESERVED[k]) return `標準の「${RESERVED[k]}」より優先されます`;
+    const pk = playerKeyUse(k); if (pk) return `映像の操作「${pk}」と重複（映像の操作が優先され、キーでは使えません）`;
+    if ((k === '1' || k === '2') && meL) return 'フィルムスタディのチームボタンと同じキーです（ラベルが優先され、チームボタンはキーで押せなくなります）';
+    if (k === 'i' || k === 'o') return `⇧${k.toUpperCase()} の「選択中クリップの${k === 'i' ? '開始' : '終了'}を今の位置に」より優先され、そちらは使えなくなります`;
+    if (k === 'm') return '⇧M は「音を消す / 出す」に使われます（M だけなら、こちらが優先されます）';
+    if (RESERVED[k]) return `標準の「${RESERVED[k]}」より優先されます（標準の操作は使えなくなります）`;
     return '';
   }
 
@@ -133,6 +136,7 @@ S.views.settings = (() => {
 
   // 設定のメニュー（押した項目の欄だけを右に出す。選んだ項目はこのMacに覚える）
   const ST_MENU = [
+    ['setup', 'はじめの設定', '最初の準備ができているか、手順で確かめる'],
     ['admin', '管理者用', 'チームのフォルダ・メンバーと権限'],
     ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
     ['ui', '見た目・操作', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
@@ -141,6 +145,32 @@ S.views.settings = (() => {
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
   const menuItems = () => ST_MENU;
+  // 設定の検索（3-6）: [名前, メニュー, 飛ぶ先の欄 data-stfind, 探す言葉, よく使うか]。保存の形は変えない（画面だけ）
+  const ST_FIND = [
+    ['はじめの設定', 'setup', 'setup', 'はじめ 最初 セットアップ 手順 共有 メンバー 鍵 準備', 0],
+    ['明るさ・カラーテーマ', 'ui', 'ui', '明るさ ダーク ライト 色 テーマ カラー 見た目', 1],
+    ['公開範囲の初期値', 'ui', 'ui', '公開 自分だけ 全員 初期値 既定 クリップ', 1],
+    ['2本指の操作', 'ui', 'ui', 'トラックパッド ジェスチャー 向き スクロール', 0],
+    ['キーボード操作', 'keys', 'keys', 'キー ショートカット 速さ 秒数 早送り 戻し', 1],
+    ['コードリスト', 'lists', 'codes', 'コード ボタン キー リスト', 1],
+    ['ラベル', 'lists', 'labels', 'ラベル キー グループ セット', 1],
+    ['チーム', 'lists', 'teams', 'チーム 対戦相手 登録 名前', 0],
+    ['メンバーと権限', 'admin', 'members', 'メンバー 権限 管理者 コーチ 選手', 0],
+    ['あなた・チームのフォルダ', 'admin', 'account', '名前 フォルダ 共有 アカウント', 0],
+    ['データと保存', 'data', 'data', '保存場所 空き オフライン この端末 ディスク', 0],
+    ['アプリの情報・更新', 'about', 'about', 'バージョン アップデート 更新 情報', 0],
+  ];
+  const stNorm = (s) => String(s || '').toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  function stFindHtml() {
+    const q = stNorm(ST.q).trim();
+    const all = ST_FIND.filter(([, sg]) => sg !== 'admin' || isAdmin());
+    const hits = q ? all.filter(([n, , , words]) => stNorm(n + ' ' + words).includes(q)) : all.filter((x) => x[4]);
+    const btn = ([n, sg, find]) => `<button class="stfind-hit" data-stfind-go="${sg}:${find}">${esc(n)}</button>`;
+    return `<div class="stfind">
+      <input type="search" class="inp" id="stFind" placeholder="設定を探す（例: 色、キー、公開）" aria-label="設定を探す" value="${esc(ST.q)}" autocomplete="off">
+      <div class="stfind-list"><span class="muted small">${q ? (hits.length ? '見つかった設定' : '見つかりませんでした。別の言葉で試してください') : 'よく使う設定'}</span>${hits.map(btn).join('')}</div>
+    </div>`;
+  }
   /** ウェブ版: この端末に保存した映像と、取り置きの量 */
   async function drawWebData() {
     const w = await api.webStorage(); const el = $('#stWeb'); if (!el) return;
@@ -155,8 +185,12 @@ S.views.settings = (() => {
     } catch (e) { toast(e.message, 'err'); }
     drawWebData();
   }
-  function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} const m = menuItems(); return m.some(([k]) => k === v) ? v : (isAdmin() ? 'admin' : m.find(([k]) => k !== 'admin')[0]); }
+  function stMenu() { let v = ''; try { v = localStorage.getItem('kfr.stMenu') || ''; } catch (_) {} const m = menuItems(); return m.some(([k]) => k === v) ? v : (isAdmin() ? 'admin' : isCoach() ? 'lists' : 'setup'); }
 
+  function setupSummaryText() {
+    const s = KFRSetupCheck.summary(setupSteps());
+    return s.complete ? '必要な準備はできています' : `あと ${s.todo}件です（✓ ${s.done}／${s.total}）`;
+  }
   function render() {
     const s = S.db.settings;
     const lid = curList();
@@ -178,10 +212,16 @@ S.views.settings = (() => {
       <div class="stwrap">
       <nav class="stmenu" aria-label="設定のメニュー">
         <div class="ph"><span>設定</span>${S.prevTab ? '<button class="btn sm sec stback" data-stback>← 戻る</button>' : ''}</div>
-        ${menuItems().filter(([k]) => k !== 'admin' || isAdmin()).map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"><b>${n}</b><small>${d}</small></button>`).join('')}
+        ${stFindHtml()}
+        ${menuItems().filter(([k]) => k !== 'admin' || isAdmin()).map(([k, n, d]) => `<button class="stm${k === cur ? ' on' : ''}" data-stm="${k}"${k === cur ? ' aria-current="page"' : ''}><b>${n}</b><small>${d}</small></button>`).join('')}
       </nav>
       <div class="st${coach ? '' : ' ro'}" data-show="${cur}">
-        <section class="panel" data-sg="admin">
+        <section class="panel wide" data-sg="setup" data-stfind="setup">
+          <div class="ph">はじめの設定 <small>${setupSummaryText()}</small></div>
+          <p class="muted small">現在の状態から判定できるものは自動で ✓ になります。Google ドライブの共有など、アプリの外の作業は手順に書いてあります。${isAdmin() ? '管理者の手順を出しています。' : isCoach() ? 'コーチの手順を出しています。' : '選手の手順を出しています。'}</p>
+          ${KFRSetupCheck.html(setupSteps())}
+        </section>
+        <section class="panel" data-sg="admin" data-stfind="account">
           <div class="ph">あなた・チームのフォルダ</div>
           <div class="addrow"><input type="text" class="inp" id="stName" value="${esc(S.myName)}" placeholder="名前"><button class="btn sm sec" data-acct="name">名前を変更</button></div>
           <p class="small">${esc(S.me)} ・ ${esc(roleName)}</p>
@@ -191,17 +231,17 @@ S.views.settings = (() => {
             <button class="btn sm sec" data-acct="web">Google ドライブで共有設定を開く</button>
             <button class="btn sm sec" data-acct="change">フォルダを変更…</button>
           </div>
-          <p class="muted small">試合映像・クリップ・タグ・プレイリストはこのフォルダに保存され、${window.KFR_WEB ? 'Google ドライブを通してメンバーに' : 'Google ドライブ（パソコン版）の同期でメンバーのPCに'}届きます（数十秒〜数分）。試合の追加・クリップ作り・タグ付けは全員、コードリスト・ラベルの設定はコーチ・管理者ができます。</p>
+          <p class="muted small">試合映像・クリップ・コード・ラベル・プレイリストはこのフォルダに保存され、${window.KFR_WEB ? 'Google ドライブを通してメンバーに' : 'Google ドライブ（パソコン版）の同期でメンバーのPCに'}届きます（数十秒〜数分）。試合の追加・クリップ作り・ラベル付けは全員、コードリスト・ラベルの設定はコーチ・管理者ができます。</p>
         </section>
-        <section class="panel" data-sg="admin">
+        <section class="panel" data-sg="admin" data-stfind="members">
           <div class="ph">メンバー <small>${isAdmin() ? '権限を決められます（管理者）' : '権限の変更は管理者が行います'}</small></div>
           ${membersHTML()}
         </section>
         ${coach ? '' : '<div class="note-ro" data-sg="lists">コードリスト・ラベルの設定はコーチ・管理者だけが変更できます（ここでは確認のみ）。</div>'}
-        <section class="panel wide" data-sg="lists">
+        <section class="panel wide" data-sg="lists" data-stfind="codes">
           <div class="ph">コードリスト <small>分析タブで押すとクリップを作るボタンのまとまり。試合ごとに使うリストを選べます（自チーム映像・スカウティング）</small></div>
           <div class="cltabs">
-            ${lists.map((l) => `<button class="fchip${l.id === lid ? ' on' : ''}" data-list="${l.id}">${esc(l.name)}<small>${listCodes(l.id).length}</small></button>`).join('')}
+            ${lists.map((l) => `<button class="fchip${l.id === lid ? ' on' : ''}" aria-pressed="${l.id === lid}" data-list="${l.id}">${esc(l.name)}<small>${listCodes(l.id).length}</small></button>`).join('')}
             <button class="fchip add" data-lact="new">＋ 新しいリスト</button>
           </div>
           <div class="clbar">
@@ -229,7 +269,7 @@ S.views.settings = (() => {
           <p class="muted small">キーはリストの中で重ならないようにしてください（別のリストとは同じキーでも大丈夫です）。フィルムスタディの試合では、コードの代わりにチームのボタン（キー 1・2）を使います。</p>
         </section>
 
-        <section class="panel wide" data-sg="lists">
+        <section class="panel wide" data-sg="lists" data-stfind="teams">
           <div class="ph">チーム <small>フィルムスタディ・スカウティングで選ぶチーム。名前を変えると、そのチームのクリップにも反映されます（メンバー全員が登録できます）</small><div class="hspacer"></div><button class="btn sm sec" data-tact="bulk">まとめて登録</button></div>
           <div class="tgrid">${teamsSorted().map((t) => `<div class="trow" data-team-id="${t.id}">
               <input type="color" data-tk="color" value="${esc(t.color || '#2A7DE1')}">
@@ -240,15 +280,15 @@ S.views.settings = (() => {
           <div class="addrow"><input type="text" class="inp" id="newTeam" placeholder="チーム名（例：明治大学）"><button class="btn sm" data-tact="add">登録</button></div>
         </section>
 
-        <section class="panel wide" data-sg="lists">
-          <div class="ph">ラベル <small>クリップに付ける説明。ラベルセットごとに作り、モードや試合で切り替えます。「どれか1つ」のグループは自動で入れ替わります</small></div>
+        <section class="panel wide" data-sg="lists" data-stfind="labels">
+          <div class="ph">ラベル <small>クリップに付ける説明。ラベルセットごとに作り、分析のモードや試合ごとに切り替えます。「どれか1つ」のグループは自動で入れ替わります</small></div>
           <div class="cltabs">
-            ${labelSets().map((l) => `<button class="fchip${l.id === lsid ? ' on' : ''}" data-lset="${l.id}">${esc(l.name)}<small>${setLabels(l.id).length}</small></button>`).join('')}
+            ${labelSets().map((l) => `<button class="fchip${l.id === lsid ? ' on' : ''}" aria-pressed="${l.id === lsid}" data-lset="${l.id}">${esc(l.name)}<small>${setLabels(l.id).length}</small></button>`).join('')}
             <button class="fchip add" data-lsact="new">＋ 新しいラベルセット</button>
           </div>
           <div class="clbar">
             <b>${esc(labelSetName(lsid))}</b>
-            <span class="muted small">既定にするモード:</span>
+            <span class="muted small">既定にする分析のモード:</span>
             ${Object.entries(MODES).map(([m, n]) => `<label class="ck sm"><input type="checkbox" data-lsdef="${m}" ${modeLabelSet(m) === lsid ? 'checked' : ''}> ${n}</label>`).join('')}
             <div class="hspacer"></div>
             <button class="btn sm sec" data-add="labelGroups">＋ グループ</button>
@@ -263,14 +303,14 @@ S.views.settings = (() => {
           </div>
         </section>
 
-        <section class="panel wide" data-sg="ui">
+        <section class="panel wide" data-sg="ui" data-stfind="ui">
           <div class="ph">表示 <small>${HERE}の設定</small></div>
           <div class="fld"><span>明るさ</span>
-            <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}">${n}</button>`).join('')}</div>
+            <div class="seg" id="stTheme">${[['system', 'デバイスに合わせる'], ['light', 'ライト'], ['dark', 'ダーク']].map(([v, n]) => `<button data-theme-set="${v}" class="${themePref() === v ? 'on' : ''}" aria-pressed="${themePref() === v}">${n}</button>`).join('')}</div>
           </div>
           <p class="muted small">「デバイスに合わせる」は、${window.KFR_WEB ? '端末の設定' : 'Mac の「システム設定 → 外観」'}に合わせて自動で切り替わります。</p>
           <div class="fld" style="margin-top:10px"><span>カラーテーマ（選んだボタン・モード・リンクの色）</span>
-            <div class="accgrid" id="stAccent">${COLOR_THEMES.map(([k, n, d, c]) => `<button class="accopt${accentPref() === k ? ' on' : ''}" data-accent-set="${k}"><i class="sw${c ? '' : ' rainbow'}"${c ? ` style="background:${c}"` : ''}></i><span>${esc(n)}<small>${esc(d)}</small></span></button>`).join('')}</div>
+            <div class="accgrid" id="stAccent">${COLOR_THEMES.map(([k, n, d, c]) => `<button class="accopt${accentPref() === k ? ' on' : ''}" aria-pressed="${accentPref() === k}" data-accent-set="${k}"><i class="sw${c ? '' : ' rainbow'}"${c ? ` style="background:${c}"` : ''}></i><span>${esc(n)}<small>${esc(d)}</small></span></button>`).join('')}</div>
           </div>
           <p class="muted small">明るさ（ダーク・ライト）と組み合わせて使えます。${HERE}だけの設定で、ほかの人の画面は変わりません。</p>
           <label class="fld" style="margin-top:10px"><span>新しく作るクリップの公開範囲</span>
@@ -282,7 +322,7 @@ S.views.settings = (() => {
           <p class="muted small">映像やタイムラインの上で2本指を右へ動かすと進み、左へ動かすと戻ります。速く動かすほど大きく動きます。</p>
         </section>
 
-        <section class="panel" data-sg="data">
+        <section class="panel" data-sg="data" data-stfind="data">
           ${window.KFR_WEB ? `<div class="ph">この端末に保存した映像</div>
           <div id="stWeb"><p class="muted small">確認中…</p></div>
           <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。この端末には、「この端末に保存」した試合映像と、見た映像・サムネイルの取り置きだけが残ります。<b>端末の空きが少なくなったり、長い間（7日以上）開かなかったりすると、ブラウザが自動で消すことがあります</b>（チームのフォルダの映像はそのままです）。ホーム画面に追加して使うと消えにくくなります。</p>
@@ -291,14 +331,14 @@ S.views.settings = (() => {
           <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。このPCには、元の映像ファイルの場所・サムネイル・書き出した動画だけが残ります。内蔵ディスクの空き: <b id="stFree">確認中…</b></p>
         </section>`}
 
-        <section class="panel" data-sg="about">
+        <section class="panel" data-sg="about" data-stfind="about">
           <div class="ph">アプリの情報</div>
           <p class="small">Keio Film Studio <b>v${esc(S.version || '')}</b>${window.KFR_WEB ? '（ウェブ版）' : S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
           <p class="muted small">慶應義塾体育会バスケットボール部の試合映像を分析・クリップ化・共有するアプリです。データはチームの Google ドライブのフォルダに保存されます。</p>
         </section>
         ${updatePanelHTML().replace('<section class="panel">', '<section class="panel" data-sg="about">')}
 
-        <section class="panel wide" data-sg="keys">
+        <section class="panel wide" data-sg="keys" data-stfind="keys">
           <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div><button class="btn sm sec" data-kact="reset">初期設定に戻す</button></div>
           <div class="kgrid">
             <div>
@@ -341,6 +381,7 @@ S.views.settings = (() => {
       </div>
       </div>`;
     $$('.st > [data-sg]', el).forEach((x) => { x.hidden = x.dataset.sg !== cur; });
+    if (ST.hit) { const t = $(`[data-stfind="${ST.hit}"]`, el); ST.hit = ''; if (t && !t.hidden) { t.classList.add('st-hit'); t.scrollIntoView({ block: 'start' }); } }
     if (keepTop) { const ns = $('.st', el); if (ns) ns.scrollTop = keepTop; }
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     if (window.KFR_WEB) drawWebData();
@@ -357,8 +398,10 @@ S.views.settings = (() => {
       const cd = S.db.codes.find((x) => (x.key || '').toLowerCase() === c);
       if (l) hits.push(`ラベル「${l.name}」`);
       if (cd) hits.push(`コード「${cd.name}」`);
+      if (c === '1' || c === '2') hits.push('フィルムスタディのチームボタン');
+      if (RESERVED[c]) hits.push(`標準の「${RESERVED[c]}」`);
     }
-    return hits.length ? `<i class="warn" title="${esc(hits.join('・'))}のキーと重なっています。プレイヤーの操作が優先されます">!</i>` : '';
+    return hits.length ? `<i class="warn" title="${esc(hits.join('・'))}のキーと重なっています。映像の操作が優先されます">!</i>` : '';
   }
   function saveKeymap(id, side, combo) {
     const km = { ...(S.db.settings.keymap || {}) };
@@ -389,6 +432,12 @@ S.views.settings = (() => {
       const other = keymap().find((k) => (k.back === c || k.fwd === c || k.key === c) && !(k.id === id && k[side] === c));
       if (other) { toast(`「${other.label}」と重なっていたので、そちらを外しました`, '', 4000); saveKeymap(other.id, other.key === c ? 'key' : other.back === c ? 'back' : 'fwd', ''); }
       saveKeymap(id, side, c);
+      if (c.length === 1) { // コード・ラベル・チームボタン・標準の操作と重なったら、保存したうえで知らせる（勝手に書き換えない）
+        const hits = [...S.db.labels.filter((x) => (x.key || '').toLowerCase() === c).map((x) => `ラベル「${x.name}」`),
+          ...S.db.codes.filter((x) => (x.key || '').toLowerCase() === c).map((x) => `コード「${x.name}」`),
+          ...(c === '1' || c === '2' ? ['フィルムスタディのチームボタン'] : []), ...(RESERVED[c] ? [`標準の「${RESERVED[c]}」`] : [])];
+        if (hits.length) toast(`キー「${c.toUpperCase()}」は${hits.join('・')}と重なっています。映像の操作が優先され、そちらはキーで使えなくなります`, '', 9000);
+      }
       done();
     };
     // キーボードがない端末でもやめられるように、どこかを押したら取り消す
@@ -641,7 +690,7 @@ S.views.settings = (() => {
     const lid = curList();
     if (!get('codeLists', lid)) put('codeLists', { id: lid, name: listName(lid) || '基本', order: 0 }, { silent: true, history: false });
     const cs = listCodes(lid);
-    put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'toggle', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 }); // 新しいタグは「押して開始・もう一度押して終了」
+    put('codes', { listId: lid, name, color: PALETTE[cs.length % PALETTE.length], key: '', mode: 'toggle', pre: 5, post: 3, order: Math.max(0, ...cs.map((c) => c.order || 0)) + 1 }); // 新しいコードは「押して開始・もう一度押して終了」
     render(); $('#newCode').focus();
   }
   function addLabel(gid) {
@@ -729,7 +778,7 @@ S.views.settings = (() => {
     if (t.dataset.set) {
       const v = t.type === 'checkbox' ? t.checked : ['shareMaxMB', 'shareHeight'].includes(t.dataset.set) ? +t.value : t.value.trim();
       setSetting({ [t.dataset.set]: v });
-      toast('保存しました');
+      toast('保存しました', 'ok');
       return;
     }
     const row = t.closest('[data-coll]'); const k = t.dataset.k;
@@ -738,6 +787,7 @@ S.views.settings = (() => {
     if (k === 'key') v = String(v).toLowerCase().slice(0, 1);
     if (k === 'name' && !v) { render(); return; }
     put(row.dataset.coll, { id: row.dataset.id, [k]: v });
+    if (k === 'key' && v && keyUse(v, row.dataset.id)) toast(`キー「${String(v).toUpperCase()}」: ${keyUse(v, row.dataset.id)}`, '', 9000); // 保存はする。重なりだけ知らせる
     if (k === 'key' || k === 'mode') render();
   });
   // キー欄は押したキーをそのまま入れる（日本語入力でも英字になるように）
@@ -751,12 +801,31 @@ S.views.settings = (() => {
     e.target.value = k;
     e.target.dispatchEvent(new Event('change', { bubbles: true }));
   });
+  el.addEventListener('input', (e) => {
+    if (e.target.id !== 'stFind') return;
+    ST.q = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const inp = $('#stFind', el); if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (_) {} }
+  });
   // Shift・⌘ を押しながら行を押したときは、文字の選択にしない
   el.addEventListener('mousedown', (e) => { if ((e.shiftKey || cmdKey(e)) && e.target.closest('.lrow[data-coll="labels"], .lbox-h[data-coll="labelGroups"]')) e.preventDefault(); });
   el.addEventListener('click', (e) => {
     if (pickClick(e)) return;
     const lcb = e.target.closest('[data-lclip]'); if (lcb) return clipAction(lcb.dataset.lclip, lcb);
     if (e.target.closest('[data-stback]')) { setTab(S.prevTab || 'library'); return; }
+    const fg = e.target.closest('[data-stfind-go]');
+    if (fg) { const [sg, find] = fg.dataset.stfindGo.split(':'); try { localStorage.setItem('kfr.stMenu', sg); } catch (_) {} ST.hit = find; render(); return; }
+    const sa = e.target.closest('[data-setup-act]');
+    if (sa) {
+      const a = sa.dataset.setupAct;
+      if (a === 'profile') return editProfile();
+      if (a === 'share') return api.teamWebUrl().then((u) => (u ? api.openExternal(u) : toast('Google ドライブの中のフォルダではないか、まだ同期されていません', 'err')));
+      if (a === 'members') return openSection('admin');
+      if (a === 'codes') return openSection('lists');
+      if (a === 'key' || a === 'site') { if (S.views.share && S.views.share.openSite) S.views.share.openSite(); else setTab('share'); return; }
+      return;
+    }
     const m = e.target.closest('[data-stm]');
     if (m) { try { localStorage.setItem('kfr.stMenu', m.dataset.stm); } catch (_) {} render(); el.scrollTop = 0; return; }
     const t = e.target;
@@ -790,8 +859,8 @@ S.views.settings = (() => {
     const lsa = t.closest('[data-lsact]'); if (lsa) return labelSetAction(lsa.dataset.lsact);
     if (t.closest('[data-kact="reset"]')) { confirmBox('キー操作を初期設定に戻しますか？', '自分で変えたキーと、速さ・秒数がすべて初期設定に戻ります。', '初期設定に戻す').then((ok) => { if (ok) { setSetting({ keymap: {} }); toast('キー操作を初期設定に戻しました'); render(); } }); return; }
     // テーマのボタン（<html> にも data-theme があるので、別の名前の属性で見分ける）
-    const th = t.closest('[data-theme-set]'); if (th) { const v = th.dataset.themeSet; setTheme(v).then(() => { $$('#stTheme button').forEach((x) => x.classList.toggle('on', x.dataset.themeSet === v)); toast('テーマを変更しました'); }); return; }
-    const ac2 = t.closest('[data-accent-set]'); if (ac2) { const v = ac2.dataset.accentSet; setAccent(v); $$('#stAccent .accopt').forEach((x) => x.classList.toggle('on', x.dataset.accentSet === v)); ac2.blur(); toast('カラーテーマを変更しました'); return; }
+    const th = t.closest('[data-theme-set]'); if (th) { const v = th.dataset.themeSet; setTheme(v).then(() => { $$('#stTheme button').forEach((x) => pressBtn(x, x.dataset.themeSet === v)); toast('テーマを変更しました', 'ok'); }); return; }
+    const ac2 = t.closest('[data-accent-set]'); if (ac2) { const v = ac2.dataset.accentSet; setAccent(v); $$('#stAccent .accopt').forEach((x) => pressBtn(x, x.dataset.accentSet === v)); ac2.blur(); toast('カラーテーマを変更しました', 'ok'); return; }
     if (t.closest('[data-add="codes"]')) return addCode();
     if (t.closest('[data-add="labelGroups"]')) return addGroup();
     const al = t.closest('[data-addlabel]'); if (al) return addLabel(al.dataset.addlabel);
@@ -803,11 +872,11 @@ S.views.settings = (() => {
     if (t.closest('[data-del]')) return remove(row.dataset.coll, row.dataset.id);
   });
 
-  onChange((w) => { if (S.tab === 'settings' && ['teams', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'members', 'role', 'games', 'fr_config'].includes(w) && !el.contains(document.activeElement)) render(); });
+  onChange((w) => { if (S.tab === 'settings' && ['teams', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'members', 'role', 'games', 'fr_config', 'shareConfig', 'playerSite', 'siteItems'].includes(w) && !el.contains(document.activeElement)) render(); });
 
   /** 右上の名前のメニューから、設定の項目を指定して開く */
   function openSection(k) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (S.tab === 'settings') render(); else setTab('settings'); }
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

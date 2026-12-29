@@ -63,9 +63,10 @@ S.views.share = (() => {
       put('sharePages', { id: pageId, fileId: r.fileId, publishedAt: Date.now(), pubHash: r.waiting ? '' : hashOf(payload) });
       verify(pageId);
       if (moved) toast('選手ページのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
-      if (r.waiting) { again(); if (!quiet) toast(`届いたものから選手ページに出しました。あと ${r.waiting}本は Google ドライブに届いたら自動で足します（このアプリを開いたままにしてください）`, '', 8000); }
-      else if (startedAt) toast(`「${page.name}」に全部そろいました`);
-      else if (!quiet) toast('選手ページを公開しました');
+      const seePlayer = ['選手画面で確認 ↗', () => { const u = linkOf(get('sharePages', pageId) || page); if (u) api.openExternal(u); }];
+      if (r.waiting) { again(); if (!quiet) toast(`届いたものから選手ページに出しました。あと ${r.waiting}本は Google ドライブに届いたら自動で足します（このアプリを開いたままにしてください）`, '', 9000, seePlayer); }
+      else if (startedAt) toast(`「${page.name}」に全部そろいました`, 'ok', 9000, seePlayer);
+      else if (!quiet) toast('選手ページを公開しました', 'ok', 9000, seePlayer);
       render();
       return true;
     } catch (e) {
@@ -212,10 +213,10 @@ S.views.share = (() => {
           <button class="btn sec sm" data-${act}="copy"${off}>コピー</button><button class="btn sm" data-${act}="line"${off}>LINEで送る</button>
           <button class="btn sec sm" data-${act}="openurl" title="選手の画面を開いて確かめます"${off}>開いて確かめる ↗</button></div></div>`;
     },
-    tabs: (act, cur) => `<div class="sp-bar"><div class="seg">${[['items', '中身'], ['views', '視聴状況'], ['names', '名前の一覧']].map(([k, l]) => `<button data-${act}-tab="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>`,
+    tabs: (act, cur) => `<div class="sp-bar"><div class="seg">${[['items', '中身'], ['views', '視聴状況'], ['names', '名前の一覧']].map(([k, l]) => `<button data-${act}-tab="${k}" class="${cur === k ? 'on' : ''}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div></div>`,
     names: (act, roster) => {
       const names = SH.cleanRoster(roster);
-      return `<div class="sp-card"><div class="sp-card-h"><b>選手の名前</b><span class="small muted">${names.length}人</span><div class="hspacer"></div><button class="btn sec sm" data-${act}="roster">${names.length ? '直す' : '＋ 追加'}</button></div>
+      return `<div class="sp-card"><div class="sp-card-h"><b>選手の名前</b><span class="small muted">${names.length}人</span><div class="hspacer"></div><button class="btn sec sm" data-${act}="roster">${names.length ? '直す' : '＋ 名前を追加'}</button></div>
         <p class="muted small">選手は初めて開いたときに、この中から自分の名前を選びます。名前があると、だれが見たかが分かります。</p>
         <div class="sp-card-i">${names.map((n) => `<span class="bdg sub">${esc(n)}</span>`).join('')}</div></div>`;
     },
@@ -233,10 +234,10 @@ S.views.share = (() => {
       <div class="sp">
         <aside class="sp-pages">
           ${SITE.navHtml(onSite)}
-          <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 追加</button></div>
-          <p class="muted small sp-help">グループごとに、まとめを送る</p>
+          <div class="ph">選手ページ<div class="hspacer"></div><button class="btn sm" id="spNew">＋ 選手ページ</button></div>
+          <p class="muted small sp-help">今回だけ送る「まとめ」を、グループごとに分ける</p>
           ${list.map((p) => `<button class="plrow${page && p.id === page.id ? ' on' : ''}" data-page="${esc(p.id)}"><b>${esc(p.name || '（名前なし）')}</b>
-            <small>${SH.pageShares(S.db, p.id).length}件のまとめ${p.fileId ? '' : ' ・ 未公開'}</small></button>`).join('')}
+            <small>${SH.pageShares(S.db, p.id).length}件のまとめ ${pubBadgeState(p.fileId ? 'site' : 'siteWait')}</small></button>`).join('')}
           ${isAdmin() ? '<button class="btn sec sm" id="spCfg" style="width:100%">⚙ 選手への共有の設定</button>' : ''}
         </aside>
         <div class="sp-main">${onSite ? SITE.html() : page ? pageHtml(page) : emptyHtml()}</div>
@@ -248,7 +249,7 @@ S.views.share = (() => {
   }
   function emptyHtml() {
     return `<div class="empty big"><h3>選手にクリップを送る</h3>
-      <p>クリップ・プレイリスト・試合まるごとを「まとめ」にして、選手ページに入れます。<br>選手は LINE で届いたリンクを開くだけで、サインインなしで見られます。</p>
+      <p>いつも同じリンクで全員に見せるなら、左の「選手サイト」を使います。<br>今回だけ送るなら、クリップ・プレイリスト・試合まるごとを「まとめ」にして、選手ページに入れます。選手は LINE で届いたリンクを開くだけで、サインインなしで見られます。</p>
       <button class="btn" id="spNew2">＋ 選手ページを作る</button></div>`;
   }
   function pageHtml(page) {
@@ -257,10 +258,11 @@ S.views.share = (() => {
     const body = () => {
       if (Z.tab === 'names') return UI.names('pa', page.roster);
       if (Z.tab === 'views') return pageViewsHtml(page, shares);
-      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ 追加</button> <span class="muted small">まとめを作って、このページに入れます</span></div>
+      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ まとめを追加</button> <span class="muted small">まとめを作って、このページに入れます</span></div>
         ${shares.length ? shares.map((sh) => shareCard(page, sh)).join('') : '<div class="empty sm">まだ何も入れていません。</div>'}`;
     };
     return `${UI.head({ act: 'pa', name: page.name || '（名前なし）', status: st.t, warn: st.k, main: 'publish', label: page.fileId ? '選手に反映する' : '公開する', strong: !page.fileId || st.changed })}
+      <p class="muted small" style="margin:0 0 10px">今回だけ送る使い方です。「まとめ」を入れて LINE で送ります。いつも同じリンクで全員に見せたいときは、左の「選手サイト」を使います。</p>
       ${UI.keyNote()}
       ${UI.link({ act: 'pa', url: linkOf(page), note: 'このページのリンク（届いたまとめが新しい順に並びます）' })}
       ${UI.tabs('pa', Z.tab)}
@@ -362,7 +364,7 @@ S.views.share = (() => {
     const roster = SH.cleanRoster(r.vals.roster);
     put('sharePages', { id: page.id, roster });
     if (page.fileId) publish(page.id, { quiet: true });
-    toast(roster.length ? `名前の一覧を保存しました（${roster.length}人）` : '名前の一覧を空にしました（視聴状況は記録しません）');
+    toast(roster.length ? `名前の一覧を保存しました（${roster.length}人）` : '名前の一覧を空にしました（視聴状況は記録しません）', 'ok');
     if (roster.length && !trackCfg()) toast(isAdmin() ? '視聴を記録するには「⚙ 選手への共有の設定」でフォームとスプレッドシートを入れてください' : '視聴を記録するには、管理者の設定（フォームとスプレッドシート）が必要です', '', 8000);
   }
 
@@ -424,10 +426,10 @@ S.views.share = (() => {
     if (kind === 'clip') {
       return [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
         .filter((c) => hit(clipTitle(c)) || hit(gameLabel(game(c.gameId))) || hit(c.note)).slice(0, 300)
-        .map((c) => ({ k: 'clip', id: c.id, t: clipTitle(c), s: `${gameLabel(game(c.gameId))} ・ ${fmtDur(c.end - c.start)}`, lock: isPrivate(c) }));
+        .map((c) => ({ k: 'clip', id: c.id, t: clipTitle(c), s: `${gameLabel(game(c.gameId))} ・ ${fmtDur(c.end - c.start)}`, lock: pubBadge('clip', c, { compact: true }) }));
     }
     if (kind === 'playlist') {
-      return S.db.playlists.filter((p) => hit(p.name)).map((p) => ({ k: 'playlist', id: p.id, t: p.name || '（名前なし）', s: `${(p.items || []).filter((id) => get('clips', id)).length}本`, lock: isPrivate(p) }));
+      return S.db.playlists.filter((p) => hit(p.name)).map((p) => ({ k: 'playlist', id: p.id, t: p.name || '（名前なし）', s: `${(p.items || []).filter((id) => get('clips', id)).length}本`, lock: pubBadge('playlist', p, { compact: true }) }));
     }
     return realGames().filter((g) => hit(g.title) || hit(g.opponent)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
       .map((g) => ({ k: 'game', id: g.id, t: g.title || '試合', s: `${g.date || ''} ・ ${fmtTime(g.duration || 0)}${gameRel(g) ? '' : ' ・ 映像がまだない'}` }));
@@ -469,7 +471,7 @@ S.views.share = (() => {
           <div id="spItems" class="sp-items">${itemsHtml()}</div>
         </div>
         <div class="sp-ed-r">
-          <div class="seg" id="spKind"><button data-k="clip" class="on">クリップ</button><button data-k="playlist">プレイリスト</button><button data-k="game">試合まるごと</button></div>
+          <div class="seg" id="spKind"><button data-k="clip" class="on" aria-pressed="true">クリップ</button><button data-k="playlist" aria-pressed="false">プレイリスト</button><button data-k="game" aria-pressed="false">試合まるごと</button></div>
           <input class="inp" id="spQ" placeholder="さがす（題名・試合・キャプション）" style="width:100%;margin:8px 0">
           <div id="spSrc" class="sp-src"></div>
         </div>
@@ -481,7 +483,7 @@ S.views.share = (() => {
         const src = $('#spSrc', ov), list = $('#spItems', ov), qEl = $('#spQ', ov);
         const drawSrc = () => {
           const rows = sourceRows(kind, qEl.value);
-          src.innerHTML = rows.length ? rows.map((x) => `<div class="sp-srow"><div class="t">${x.lock ? '🔒 ' : ''}${esc(x.t)}<small class="muted">${esc(x.s)}</small></div><button class="btn sm sec" data-add="${esc(x.id)}" data-k="${x.k}">＋</button></div>`).join('')
+          src.innerHTML = rows.length ? rows.map((x) => `<div class="sp-srow"><div class="t">${esc(x.t)} ${x.lock || ''}<small class="muted">${esc(x.s)}</small></div><button class="btn sm sec" data-add="${esc(x.id)}" data-k="${x.k}">＋</button></div>`).join('')
             : '<div class="empty sm">見つかりません</div>';
         };
         const drawLite = () => { const b = $('#spLite', ov); if (b) b.hidden = !hasGame(); };
@@ -489,7 +491,7 @@ S.views.share = (() => {
         drawLite();
         $('#spKind', ov).addEventListener('click', (e) => {
           const b = e.target.closest('[data-k]'); if (!b) return;
-          kind = b.dataset.k; $$('#spKind button', ov).forEach((x) => x.classList.toggle('on', x === b)); drawSrc();
+          kind = b.dataset.k; $$('#spKind button', ov).forEach((x) => pressBtn(x, x === b)); drawSrc();
         });
         qEl.addEventListener('input', drawSrc);
         src.addEventListener('click', (e) => {
@@ -585,7 +587,7 @@ S.views.share = (() => {
     }
     put('shareConfig', { id: 'main', apiKey: String(r.vals.apiKey || '').trim(), viewerUrl: String(r.vals.viewerUrl || '').trim() || SH.DEFAULT_VIEWER, track });
     Z.views = null;
-    toast('保存しました'); render();
+    toast('保存しました', 'ok'); render();
     if (track) pages().filter((p) => p.fileId && SH.cleanRoster(p.roster).length).forEach((p) => publish(p.id, { quiet: true }));
   }
 
@@ -663,16 +665,27 @@ S.views.share = (() => {
   }
 
   // ------------------------------------------------------------ 選手サイト（src/siteadmin.js）
-  const SITE = createSiteAdmin({ ui: UI, cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, cutting: Z.cutting, canCut, render,
+  const SITE = createSiteAdmin({ ui: UI, cfg, trackCfg, hashOf, copy, lineUrl, ago, when: (ms) => ago(ms), verify, accessState, loadViews, views: () => Z.views, cutting: Z.cutting, canCut, render, changedSince: siteChanged,
     open: () => { Z.page = KFRSite.PAGE; render(); } });
 
-  /** 選手サイトに、まだ選手に出していない変更があるか（上のモードの印。src/app.js）。まだ公開していなければ false */
+  /**
+   * 選手サイトに、まだ選手に出していない変更があるか（上のモードの印・各画面の「選手には未反映」・選手サイトの画面で共通）。
+   * まだ公開していなければ false。中身を作り直すのは重いので、記録が変わる（S.dataRev）まで結果を覚える
+   */
+  let siteCache = { rev: -1, key: '', val: false };
   function siteChanged() {
     const s = KFRSite.siteOf(S.db);
-    return !!s.fileId && hashOf(KFRSite.build(S.db, { clipTitle, track: trackCfg() }).payload) !== s.pubHash;
+    if (!s.fileId) return false;
+    const key = `${s.fileId}|${s.pubHash || ''}`;
+    if (siteCache.rev === S.dataRev && siteCache.key === key) return siteCache.val;
+    const val = hashOf(KFRSite.build(S.db, { clipTitle, track: trackCfg() }).payload) !== s.pubHash;
+    siteCache = { rev: S.dataRev, key, val };
+    return val;
   }
+  /** ほかの画面の「選手に反映する…」から: 「選手に送る」の選手サイトを開く */
+  function openSite() { Z.page = KFRSite.PAGE; setTab('share'); }
 
-  return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged };
+  return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

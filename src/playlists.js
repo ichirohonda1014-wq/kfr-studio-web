@@ -168,6 +168,7 @@ S.views.playlists = (() => {
       box.innerHTML = `
         <div class="pagebar">
           <h2>プレイリスト</h2>
+          <span id="plSitePending"></span>
           <span class="muted">押すと中を開いて、並べ替え・再生・書き出しができます</span>
           <div class="hspacer"></div>
           <input type="search" class="inp" id="plQ" placeholder="名前・行の名前・作った人で検索" aria-label="プレイリストを検索" autocomplete="off">
@@ -185,6 +186,7 @@ S.views.playlists = (() => {
     const sk = sortKey();
     const sortSel = `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="plSort">${PL_SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
     $('#plQ').hidden = !all.length;
+    $('#plSitePending').innerHTML = sitePendingHtml();
     $('#plIdxTools').innerHTML = all.length ? ownerSel + (all.length > 1 ? sortSel : '') + viewToggle('playlist') : '';
 
     const clips = new Map(S.db.clips.map((c) => [c.id, c]));
@@ -205,7 +207,7 @@ S.views.playlists = (() => {
         <div class="pltr head"><span></span><span>プレイリスト</span><span>行</span><span>クリップ</span><span>長さ</span><span>作った人</span><span>更新</span><span></span></div>
         ${pls.map((p) => { const st = stats.get(p.id); return `<div class="pltr" data-openpl="${p.id}">
           <div class="plthumb sm">${st.first ? `<img data-clipthumb="${st.first}" alt="">` : ''}</div>
-          <div class="gt"><b>${lockIcon(p)}${esc(p.name)}</b>${strip(st.rows)}</div>
+          <div class="gt"><b>${esc(p.name)} ${pubBadge('playlist', p)}</b>${strip(st.rows)}</div>
           <span>${st.rows.length}行</span><span>${st.n}本</span><span>${fmtTime(st.dur)}</span>
           <span class="small">${who(p)}</span><span class="small muted">${fmtDay(p.updatedAt)}</span>
           <div class="gacts"><button class="btn sm">開く</button></div>
@@ -215,7 +217,7 @@ S.views.playlists = (() => {
       body = `<div class="plgrid">${pls.map((p) => { const st = stats.get(p.id); return `<div class="plcard" data-openpl="${p.id}">
         <div class="plthumb">${st.first ? `<img data-clipthumb="${st.first}" alt="">` : '<span class="muted small">クリップなし</span>'}<span class="dur">${fmtTime(st.dur)}</span></div>
         <div class="plcbody">
-          <div class="gtitle">${lockIcon(p)}${esc(p.name)}</div>
+          <div class="gtitle">${esc(p.name)} ${pubBadge('playlist', p)}</div>
           ${strip(st.rows)}
           <div class="muted small">${st.rows.length}行・${st.n}本 ・ ${who(p)} ・ ${fmtDay(p.updatedAt)}</div>
         </div>
@@ -243,9 +245,11 @@ S.views.playlists = (() => {
         <div class="plhead">
           <button class="btn sm sec" data-a="back" title="プレイリストの一覧に戻る">← 一覧</button>
           <input class="inp title" id="plName">
+          <span id="plPub"></span>
           <select class="sel sm" id="plVis" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}">${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>
           <button class="btn sm sec" data-a="plmenu" id="plMenu">編集 ▾</button>
           <span class="muted" id="plStat"></span>
+          <span id="plSitePendingEdit"></span>
           <div class="hspacer"></div>
           <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
           <button class="btn sm danger" data-a="delpl">削除</button>
@@ -256,11 +260,11 @@ S.views.playlists = (() => {
             <div class="vwrap"><video id="plVideo" preload="auto"></video><div class="vmsg hidden" id="plMsg"></div><div class="pltelop" id="plTelop"></div></div>
             <div class="plseek" id="plSeek"><div class="fill"></div><div class="head"></div></div>
             <div class="pltrans">
-              <button class="tp" data-a="prev" title="前のクリップ（⇧Tab）">${ICON.first}</button>
-              <button class="tp" data-a="b5" title="5秒戻る">${ICON.back}</button>
-              <button class="tp play" data-a="toggle" id="plPlay" title="再生・停止（Space）">${ICON.play}</button>
-              <button class="tp" data-a="f5" title="5秒進む">${ICON.fwd}</button>
-              <button class="tp" data-a="next" title="次のクリップ（Tab）">${ICON.last}</button>
+              <button class="tp" data-a="prev" title="前のクリップ（⇧Tab）" aria-label="前のクリップ">${ICON.first}</button>
+              <button class="tp" data-a="b5" title="5秒戻る" aria-label="5秒戻る">${ICON.back}</button>
+              <button class="tp play" data-a="toggle" id="plPlay" title="再生・停止（Space）" aria-label="再生・停止">${ICON.play}</button>
+              <button class="tp" data-a="f5" title="5秒進む" aria-label="5秒進む">${ICON.fwd}</button>
+              <button class="tp" data-a="next" title="次のクリップ（Tab）" aria-label="次のクリップ">${ICON.last}</button>
               <div class="times">
                 <div><label>映像の時間</label><span id="plRel" class="mono">00:00 / 00:00</span></div>
                 <div><label>試合映像の時間</label><span id="plAbs" class="mono">00:00</span></div>
@@ -314,6 +318,8 @@ S.views.playlists = (() => {
     const mine = pl.createdBy === S.me;
     $('#plMenu').classList.toggle('hidden', !isCoach());
     const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? visHelp(pl.visibility || 'all') : '公開範囲は作った人だけが変えられます';
+    $('#plPub').innerHTML = pubBadge('playlist', pl);
+    $('#plSitePendingEdit').innerHTML = sitePendingHtml();
     renderRows();
   }
 
@@ -687,9 +693,9 @@ S.views.playlists = (() => {
     handlePlayerKey(e, L.player, { onToggle: toggle, keepRange: true });
   }
 
-  onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels'].includes(w)) render(); });
+  onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels', 'siteItems', 'playerSite'].includes(w)) render(); });
 
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

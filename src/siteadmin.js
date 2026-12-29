@@ -22,7 +22,7 @@ function createSiteAdmin(h) {
   const isOn = (id) => !!(get('siteItems', id) || {}).on;
   const link = () => (site().fileId ? SH.viewerLink(h.cfg(), site().fileId) : '');
   const nameOf = () => site().name || '選手サイト';
-  const changedSince = () => { const s = site(); return !!s.fileId && h.hashOf(build().payload) !== s.pubHash; };
+  const changedSince = h.changedSince; // 未反映の判定は sharepages.js の siteChanged と共通（判定を二重にしない）
   /** 新しい形式で公開されていたら、この版では反映できない（中身が消えるため）。理由の文を返す。できるときは '' */
   const blockedText = () => (ST.publishGuard(site()).ok ? ''
     : `選手サイトは新しい版のアプリで公開されています。この版で「${upLabel()}」を押すと中身が消えてしまうため、止めています。アプリを更新してから、もう一度押してください。`);
@@ -79,13 +79,13 @@ function createSiteAdmin(h) {
   }
   async function pick(kind) {
     const list = (kind === 'book' ? [...S.db.playbooks].sort(KFRPlaybook.byOrder) : kind === 'game' ? realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [...S.db.playlists].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)))
-      .map((x) => ({ id: ST.itemId(kind, x.id), t: nameIn(kind, x), lock: isPrivate(x),
+      .map((x) => ({ id: ST.itemId(kind, x.id), t: nameIn(kind, x), lock: pubBadge(kind, x, { compact: true }),
         s: kind === 'book' ? bookSub(x).text : kind === 'game' ? `${x.date || ''} ・ ${fmtTime(x.duration || 0)}` : `${(x.items || []).filter((id) => get('clips', id)).length}本` }));
     if (!list.length) return toast(`${KIND[kind]}がまだありません`);
     const r = await modal(`選手サイトに見せる${KIND[kind]}`, `
       ${kind === 'book' ? '<p class="muted small" style="margin-top:0">「コーチだけ」を付けた行のほかは、全部の行が出ます。選手サイトのリンクを知っている人は、だれでも読めます。</p>' : ''}
       <input class="inp" id="siteQ" placeholder="名前で探す" style="width:100%;margin-bottom:8px">
-      <div class="sp-src">${list.map((x, i) => `<label class="sp-srow" data-t="${esc(x.t.toLowerCase())}"><input type="checkbox" name="i${i}"${isOn(x.id) ? ' checked' : ''}><span class="t">${x.lock ? '🔒 ' : ''}${esc(x.t)}<small class="muted">${esc(x.s)}</small></span></label>`).join('')}</div>`,
+      <div class="sp-src">${list.map((x, i) => `<label class="sp-srow" data-t="${esc(x.t.toLowerCase())}"><input type="checkbox" name="i${i}"${isOn(x.id) ? ' checked' : ''}><span class="t">${esc(x.t)} ${x.lock}<small class="muted">${esc(x.s)}</small></span></label>`).join('')}</div>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', '決める', '']], { width: 520, onOpen: (ov) => {
       ov.querySelector('#siteQ').addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); ov.querySelectorAll('.sp-srow').forEach((x) => { x.style.display = x.dataset.t.includes(q) ? '' : 'none'; }); });
     } });
@@ -142,8 +142,9 @@ function createSiteAdmin(h) {
       run.at = Date.now();
       put('playerSite', { id: 'main', gen: run.gen, fileId: r.fileId, publishedAt: run.at, pubHash: run.hash, pubWait: r.waiting || 0, pubFmt: ST.FORMAT, pubApp: S.version || '' });
       if (old && old !== r.fileId) toast('選手サイトのリンクが変わりました。選手に新しいリンクを送ってください', 'err', 10000);
-      if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトに反映しました', '', 8000);
-      else if (!r.waiting) toast('選手サイトに全部そろいました');
+      const seePlayer = ['選手画面で確認 ↗', () => { const u = link(); if (u) api.openExternal(u); }];
+      if (first) toast(r.waiting ? `準備ができているものから選手サイトに出しました。あと ${r.waiting}本は、できたら自動で足します（この画面を開いたままにしてください）` : '選手サイトに反映しました', r.waiting ? '' : 'ok', 9000, seePlayer);
+      else if (!r.waiting) toast('選手サイトに全部そろいました', 'ok', 9000, seePlayer);
       if (first || !r.waiting) h.verify(ST.PAGE);
     }
     // 前に作った映像が空だったものは、1回だけ作り直す
@@ -220,13 +221,14 @@ function createSiteAdmin(h) {
   // ------------------------------------------------------------ 画面
   function navHtml(on) {
     const n = ST.KINDS.reduce((a, k) => a + ST.shown(S.db, k).length, 0);
-    const sub = !site().fileId ? '未公開' : changedSince() ? '<span class="sp-warn">未公開の変更あり</span>' : '公開中';
-    return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>全員に1つのリンク</small><small>${n}件 ・ ${sub}</small></button>`;
+    const sub = pubBadgeState(!site().fileId ? 'siteWait' : changedSince() ? 'sitePending' : 'site');
+    return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>常設リンクで全員に見せる</small><small>${n}件 ・ ${sub}</small></button>`;
   }
   function html() {
     const st = state();
     const body = () => (W.tab === 'views' ? viewsHtml() : W.tab === 'names' ? h.ui.names('site', site().roster) : ST.KINDS.map(listHtml).join(''));
     return `${h.ui.head({ act: 'site', name: nameOf(), status: st.t, warn: st.k, main: 'update', label: W.starting ? '更新中…' : W.run ? '準備中…' : upLabel(), strong: st.changed || !site().fileId, disabled: W.starting || W.run })}
+      <p class="muted small" style="margin:0 0 10px">いつも同じリンクを選手全員に渡しておく使い方です。見せるものを決めて「選手に反映する」を押すと、選手の画面が変わります。</p>
       ${h.ui.keyNote()}
       ${h.ui.link({ act: 'site', url: link(), note: '選手サイトのリンク（中身を反映しても、リンクは変わりません）' })}
       ${h.ui.tabs('site', W.tab)}
@@ -249,12 +251,12 @@ function createSiteAdmin(h) {
         return [wBdg, esc(text), i.rows ? '' : '<span class="sp-warn">選手に出る行がないので、出ません</span>', mine ? `<span class="sp-warn">「自分だけ」の${esc(privText(p))}は、更新のときに公開するか聞きます</span>` : outs[x.id] ? `<span class="sp-warn">見られない映像 ${outs[x.id]}本は出ません</span>` : ''];
       }
       if (kind === 'game') return [wBdg, x.obj.date || '', fmtTime(x.obj.duration || 0), !wait && !(x.obj.shareLite && x.obj.shareLite.state === 'ready') ? `<span class="sp-warn">${gameRel(x.obj) ? '軽い版をまだ作っていません（更新のときに作ります。できるまで選手には出ません）' : '映像がまだありません'}</span>` : ''];
-      if (isPrivate(x.obj)) return ['<span class="sp-warn">🔒「自分だけ」なので、選手には出ません</span>'];
+      if (isPrivate(x.obj)) return ['<span class="sp-warn">選手には出ません（「全員に公開」にすると出ます）</span>'];
       const cs = (x.obj.items || []).map((id) => get('clips', id)).filter(Boolean); const mine = cs.filter(isPrivate).length; const hid = hiddenIn(x.obj);
       return [wBdg, `${cs.length}本`, SH.fmtLen(cs.reduce((a, c) => a + c.end - c.start, 0)), mine ? `<span class="sp-warn">「自分だけ」${mine}本は、更新のときに公開するか聞きます</span>` : '', hid ? `<span class="sp-warn">ほかの人の「自分だけ」${hid}本は出ません</span>` : ''];
     };
-    return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ 追加</button></div>
-      ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc(nameIn(kind, x.obj))}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
+    return `<div class="sp-card"><div class="sp-card-h"><b>${KIND[kind]}</b><span class="small muted">${list.length}件</span><div class="hspacer"></div><button class="btn sec sm" data-site-pick="${kind}">＋ ${KIND[kind]}を追加</button></div>
+      ${list.map((x, i) => `<div class="sp-it" data-id="${esc(x.id)}"><span class="n">${i + 1}</span><span class="t">${esc(nameIn(kind, x.obj))} ${pubBadge(kind, x.obj)}<small class="muted">${sub(x).filter(Boolean).join(' ・ ')}</small></span>
         <button class="x" data-site-mv="-1" title="上へ"${i ? '' : ' disabled'}>↑</button><button class="x" data-site-mv="1" title="下へ"${i < list.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sec sm" data-site-off>見せない</button></div>`).join('') || '<div class="empty sm">まだ選んでいません。</div>'}</div>`;
   }
 
@@ -334,7 +336,7 @@ function createSiteAdmin(h) {
     [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 480 });
     if (r.act !== 'ok') return;
     put('playerSite', { id: 'main', roster: SH.cleanRoster(r.vals.roster) });
-    toast(`名前の一覧を保存しました。「${upLabel()}」を押すと選手の画面に反映されます`, '', 7000);
+    toast(`名前の一覧を保存しました。「${upLabel()}」を押すと選手の画面に反映されます`, 'ok', 7000);
   }
   async function menu(anchor) {
     const s = site();
@@ -389,4 +391,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

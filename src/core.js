@@ -15,6 +15,8 @@ const S = {
   paths: {},
   font: false,
   tab: 'library',
+  dataRev: 0,         // 記録が変わるたびに増える（選手サイトの未反映判定を覚えておくための印）
+  receivedAt: 0,      // ほかの人の変更を最後に受け取った時刻（この画面を開いてから。0 = まだ分からない）
   views: {},          // tab -> { render, show, hide, onKey }
   listeners: [],
 };
@@ -73,7 +75,51 @@ const visHelp = (v) => (v === 'private'
 const visToast = (v, prefix = '') => toast(`${prefix}「${VIS[v]}」にしました。${v === 'private' ? '他のメンバーの画面には出ません。' : 'チームの全員が見られます。'}`, '', 6000);
 /** 新しく作るものの公開範囲。クリップ（kind = 'clips'）は ver2 から「自分だけ」が既定（設定で「全員に公開」にしたときだけ全員）。プレイリストは今までどおり「全員」が既定 */
 const defaultVisibility = (kind) => { const v = ((S.db && S.db.settings) || {}).defaultVisibility; return kind === 'clips' ? (v === 'all' ? 'all' : 'private') : (v === 'private' ? 'private' : 'all'); };
-const lockIcon = (x) => (isPrivate(x) ? '<span class="lock" title="自分だけ（他のメンバーには表示されません）">🔒</span>' : '');
+/**
+ * 公開状態のバッジ（1-1。全画面共通の言葉と見た目。決まりは src/pubstate.js）。
+ * kind: 'clip'|'playlist'|'book'|'game'。クリップは選手サイトに直接は出ないので「自分だけ／全員に公開」だけ。
+ * compact は密な一覧用（「全員に公開」は出さない）。未反映はコーチ・管理者にだけ付ける
+ */
+const SITE_KIND = { playlist: 'playlist', book: 'book', game: 'game' };
+function pubBadge(kind, obj, opts) {
+  if (!obj) return '';
+  const sk = SITE_KIND[kind];
+  const siteOn = !!(sk && S.db && (S.db.siteItems || []).some((x) => x.id === `${sk}:${obj.id}` && x.on));
+  const site = S.db && (S.db.playerSite || []).find((x) => x.id === 'main');
+  let pending = false;
+  try { pending = !!(siteOn && isCoach() && S.views.share && S.views.share.siteChanged()); } catch (_) {}
+  return KFRPubState.html(KFRPubState.stateOf({ visibility: obj.visibility, siteOn, published: !!(site && site.fileId), pending }), opts);
+}
+/** 状態を直接指定するバッジ（選手ページなど、もの自体に公開範囲がない画面用） */
+const pubBadgeState = (k, opts) => KFRPubState.html(k, opts);
+/** 自分が作った「自分だけ」のクリップ（公開範囲を変えられるのは作った人だけ） */
+function myPrivateClips(clips, me) {
+  const m = String(me || '').toLowerCase();
+  return m ? (clips || []).filter((c) => c && c.visibility === 'private' && String(c.createdBy || '').toLowerCase() === m) : [];
+}
+/**
+ * この端末の元ファイルが見つからないときの文（見つかっている・元から結び付けていないときは null）。
+ * playable は今の再生元があるか（gameSource(g).url）。再生できるのに警告のままにしない
+ */
+function localFileNotice(L, playable, here = 'このMac') {
+  if (!L || !L.file || L.fileOk) return null;
+  return playable
+    ? { cls: 'sub', text: `${here}に元ファイルがありません（再生は可能）`, help: `チームのフォルダの映像で再生できます。${here}の元ファイルで再生したいときは、選び直してください` }
+    : { cls: 'warn', text: `${here}に元ファイルがなく、再生もできません`, help: '元ファイルを選び直すか、「詳細」で状態を確かめてください' };
+}
+/**
+ * 「選手には未反映」の印と、反映しに行くボタン（選手サイトに関わる画面の見出しに置く。コーチ・管理者だけ）。
+ * 未反映かどうかは「選手に送る」と同じ判定（sharepages.js siteChanged）を使う。まだ公開していないときは出さない。
+ * 押すと「選手に送る」の選手サイトを開く（「自分だけ」のものや「（未定）」の確認を飛ばして反映しないため）
+ */
+function sitePendingHtml() {
+  try { if (!isCoach() || !S.views.share || !S.views.share.siteChanged()) return ''; } catch (_) { return ''; }
+  return '<span class="site-pending"><span class="bdg warn" title="選手サイトの内容を変えましたが、まだ選手の画面には出ていません">選手には未反映</span>'
+    + '<button type="button" class="btn xs sec" data-site-pending title="「選手に送る」の選手サイトを開きます。そこで「選手に反映する」を押すと選手の画面に出ます">選手に反映する…</button></span>';
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-site-pending]') && S.views.share && S.views.share.openSite) S.views.share.openSite();
+});
 /** 画面に出すメールアドレス。ほかの人のものは管理者にだけ見せる（ほかの人には空） */
 const emailText = (email) => (email && (isAdmin() || lc(email) === lc(S.me)) ? email : '');
 const userName = (email) => (email === S.me ? '自分' : S.users[email] || (email ? String(email).split('@')[0] : ''));
@@ -222,6 +268,7 @@ function clipItems(ids) {
 
 /** 変更を通知（各タブが必要なら再描画する） */
 function changed(what) {
+  S.dataRev++;
   for (const fn of S.listeners) { try { fn(what); } catch (e) { console.error(e); } }
 }
 const onChange = (fn) => S.listeners.push(fn);
@@ -324,6 +371,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** 変更を記録に書き、画面に知らせる。together の中では、まとめて1回にする */
 let BATCH = null;
 function written(ops, coll) {
+  if (ops.length) S.dataRev++; // silent な変更（ラベルの名前など）でも、選手サイトの中身は変わることがある
   if (BATCH) { BATCH.ops.push(...ops); if (coll) BATCH.colls.add(coll); return; }
   teamWrite(ops);
   if (coll) changed(coll);
@@ -531,8 +579,9 @@ function startSync(data, onFirstLoad) {
     if (team) { TEAM.team = team; applyMerge(false); return changed('sync'); } // 管理者が引き継がれた（チーム.json が変わった）
     if (file === TEAM.mine && !self) return; // self: 同じブラウザの別のタブでの自分の変更（ウェブ版）
     if (d) TEAM.files[file] = d; else delete TEAM.files[file];
+    if (!self) S.receivedAt = Date.now(); // ほかの人の変更が届いた時刻（保存の状態の鮮度表示）
     clearTimeout(TEAM.timer);
-    TEAM.timer = setTimeout(() => { applyMerge(false); changed('sync'); }, 150);
+    TEAM.timer = setTimeout(() => { applyMerge(false); changed('sync'); renderSaveState(); }, 150);
   });
   if (onFirstLoad) onFirstLoad();
 }
@@ -729,19 +778,26 @@ function cssVar(name) { return getComputedStyle(document.documentElement).getPro
 const VIEW_DEFAULT = { library: 'list', clips: 'list', playlist: 'list' };
 function viewMode(key) { try { return localStorage.getItem('kfr.view.' + key) || VIEW_DEFAULT[key] || 'grid'; } catch (_) { return VIEW_DEFAULT[key] || 'grid'; } }
 function setViewMode(key, v) { try { localStorage.setItem('kfr.view.' + key, v); } catch (_) {} }
+/** 切り替え・トグルの「選択中」を、見た目（.on）と読み上げ（aria-pressed）の両方に付ける */
+const pressBtn = (b, on) => { if (!b) return; b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); };
 /** 切り替えボタンの「選択中」表示を合わせる */
-function syncViewToggle(root, key) { const v = viewMode(key); $$(`[data-vtog="${key}"] button`, root).forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
+function syncViewToggle(root, key) { const v = viewMode(key); $$(`[data-vtog="${key}"] button`, root).forEach((b) => pressBtn(b, b.dataset.v === v)); }
 function viewToggle(key) {
   const v = viewMode(key);
-  return `<div class="seg sm vtog" data-vtog="${key}" title="表示の切り替え"><button data-v="grid" class="${v === 'grid' ? 'on' : ''}" title="カード表示">▦ カード</button><button data-v="list" class="${v === 'list' ? 'on' : ''}" title="リスト表示">☰ リスト</button></div>`;
+  return `<div class="seg sm vtog" data-vtog="${key}" title="表示の切り替え"><button data-v="grid" class="${v === 'grid' ? 'on' : ''}" aria-pressed="${v === 'grid'}" title="カード表示">▦ カード</button><button data-v="list" class="${v === 'list' ? 'on' : ''}" aria-pressed="${v === 'list'}" title="リスト表示">☰ リスト</button></div>`;
 }
 
 // ------------------------------------------------------------------ UI 小物
 
 function toast(msg, kind = '', ms = 3200, action = null) {
+  // エラーは長めに出す（通常 3.2 秒。読み上げでも気づけるように）。成功（ok）も少し長め
+  if (kind === 'err') ms = Math.max(ms, 8000);
+  if (kind === 'ok') ms = Math.max(ms, 6000);
   const t = document.createElement('div');
   t.className = 'toast ' + kind;
-  t.textContent = msg;
+  t.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  t.setAttribute('aria-live', kind === 'err' ? 'assertive' : 'polite');
+  t.textContent = (kind === 'ok' ? '✓ ' : '') + msg;
   if (action) { // [ボタンの文字, 押したときの処理]（例: 元に戻す）
     const b = document.createElement('button');
     b.className = 'toast-act'; b.textContent = action[0];
@@ -772,21 +828,25 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
           if (!(await beforeClose(act, ov))) { closing = false; return; }
         } catch (_) { closing = false; return; }
       }
-      ov.remove(); document.removeEventListener('keydown', onKey, true); resolve({ act, root: ov });
+      ov.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('keyup', onKeyUp, true); resolve({ act, root: ov });
       if (back && back.isConnected && back !== document.body && back.focus && !$('.ov')) try { back.focus({ preventScroll: true }); } catch (_) {}
     };
     const last = buttons[buttons.length - 1];
     const onKey = (e) => {
       if (!ov.isConnected || ov !== $$('.ov').pop()) return; // いちばん上のモーダルだけ
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done('cancel'); }
-      if (e.key === 'Tab') { // 文字を入れる欄の間だけで移る（ボタンへは移らない。利用者の指定）
+      if (e.key === ' ') { // Space は再生・停止だけ。モーダルの中でもボタンは押さない（文字の欄では空白）
+        if (!isTextField(e.target)) { e.preventDefault(); e.stopPropagation(); }
+        return;
+      }
+      if (e.key === 'Tab') { // モーダルの中だけは、入力欄・選択欄・ボタンの全部を Tab で回れる（画面のボタン間は今までどおり移らない）
         e.preventDefault(); e.stopPropagation();
-        if (!isTextField(document.activeElement)) return;
-        const fs = $$('input:not(:disabled), textarea:not(:disabled)', ov).filter((x) => x.offsetParent !== null && isTextField(x));
-        if (fs.length < 2) return;
+        const fs = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])', ov)
+          .filter((x) => x.type !== 'hidden' && x.offsetParent !== null);
+        if (!fs.length) return;
         const i = fs.indexOf(document.activeElement);
         const n = e.shiftKey ? (i <= 0 ? fs.length - 1 : i - 1) : (i < 0 || i === fs.length - 1 ? 0 : i + 1);
-        e.preventDefault(); e.stopPropagation(); fs[n].focus();
+        fs[n].focus();
         return;
       }
       if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.isComposing) {
@@ -797,9 +857,11 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
         done(last[0]);
       }
     };
+    const onKeyUp = (e) => { if (e.key === ' ' && ov.isConnected && ov === $$('.ov').pop() && !isTextField(e.target)) { e.preventDefault(); e.stopPropagation(); } };
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) done('cancel'); });
     ov.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && ov.contains(b)) { const vals = collect(ov); ov._vals = vals; done(b.dataset.act); } });
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keyup', onKeyUp, true);
     $('#layer').appendChild(ov);
     const f = ov.querySelector('input:not([type=hidden]),textarea,select');
     // 入力欄があればそこへ。なければ決定のボタンへ（削除などはキャンセル側へ。Enter だけで実行しないように）
@@ -938,7 +1000,7 @@ function labelPicker(anchor, clipIds) {
     const draw = () => {
       m.innerHTML = `<div class="lp-h"><b>${clips.length > 1 ? `${clips.length}本の` : ''}ラベル</b><small>欄外をクリックで反映、Esc で取り消し</small></div>
         ${groups.filter(([, ls]) => ls.length).map(([g, ls]) => `<div class="lp-g"><div class="pop-head">${esc(g.name)}${g.exclusive ? '（どれか1つ）' : ''}</div>
-          <div class="lp-items">${ls.map((l) => `<button class="lp-i ${st[l.id]}" data-l="${l.id}" style="--c:${esc(g.color || '#6E7891')}"><span class="lp-box">${st[l.id] === 'all' ? '✓' : st[l.id] === 'some' ? '−' : ''}</span>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div></div>`).join('')}
+          <div class="lp-items">${ls.map((l) => `<button class="lp-i ${st[l.id]}" data-l="${l.id}" aria-pressed="${st[l.id] === 'all' ? 'true' : st[l.id] === 'some' ? 'mixed' : 'false'}" style="--c:${esc(g.color || '#6E7891')}"><span class="lp-box">${st[l.id] === 'all' ? '✓' : st[l.id] === 'some' ? '−' : ''}</span>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div></div>`).join('')}
         <div class="lp-f"><button class="link" data-lp="none">すべて外す</button><div class="hspacer"></div><button class="btn sm" data-lp="done" title="欄の外を押しても同じ。Esc で取り消し">完了</button></div>`;
     };
     draw();
@@ -996,6 +1058,8 @@ function labelPicker(anchor, clipIds) {
 // ------------------------------------------------------------------ ジョブ表示
 
 const JOBS = {};
+/** 進んでいる・待っている処理（閉じるとき・離れるときの警告に使う。終わったものは含めない） */
+const activeJobs = () => KFRJobInfo.active(JOBS);
 function startJob(label) {
   const id = 'j' + rid();
   JOBS[id] = { id, label, state: 'queued', ratio: 0, message: '待機中…' };
@@ -1140,7 +1204,7 @@ const typing = () => { const a = document.activeElement; return a && (/^(INPUT|T
 /*
  * キーの決まり（アプリ全体。利用者の指定）
  * - Space と Tab で、選んでいるボタンを押したり、隣のボタンへ移ったりしない。キーボードの入力と、キーの割り当てどおりの操作だけにする
- *   （文字を入れる欄の中の Space は空白。モーダルの中では、Tab で文字を入れる欄の間だけ移れる）
+ *   （文字を入れる欄の中の Space は空白。モーダルの中だけは例外で、Tab で入力欄・選択欄・ボタンを回れる。Space はモーダルでもボタンを押さない）
  * - 映像があるときの操作を最優先にする: マウスで押したボタン・チェック・スライダー・選択欄にフォーカスが残っていても、
  *   矢印や文字のキーはその部品を動かさず、映像・画面のキー操作に回す
  * どのキー操作より先に動くよう、ここ（core.js を読み込んだとき）で一番先に登録する。
@@ -1155,9 +1219,9 @@ document.addEventListener('keydown', (e) => {
   const onPart = a && a !== document.body && a !== document.documentElement;
   const inModal = !!document.querySelector('.ov');
   if (e.key === ' ' || e.key === 'Tab') {
+    if (e.key === 'Tab' && inModal) return; // モーダルの中は Tab で回れる（modal() の中で扱う）
     if (isTextField(a)) {
       if (e.key === ' ') return; // 文字としての空白
-      if (inModal) return;        // モーダルの中の入力欄の間は Tab で移れる（modal() の中で扱う）
       e.preventDefault(); return; // 入力欄の外へは移らない
     }
     e.preventDefault(); // ボタンを押す・チェックを付ける・次のボタンへ移る、をしない
@@ -1186,6 +1250,7 @@ function setHealth(h) {
   const was = S.offline, first = !S.health;
   const joined = !first && S.health.cutOff && !(h && h.cutOff); // すぐ開いた後、Google ドライブにつなぎ終わった
   S.health = h;
+  if (h) SAVE.savedAt = Math.max(SAVE.savedAt, h.savedAt || 0, (h.cloud && h.cloud.savedAt) || 0);
   S.offline = !!(h && h.offline);
   renderHealth();
   if (first && h && h.cloud && h.cloud.dirty) saveBegan(0); // Mac 版: 前に送れなかった変更が残っている
@@ -1208,12 +1273,44 @@ function offlineStop(what) {
   return true;
 }
 function healthWho(x) { const e = lc(x && x.email); return `${esc(S.users[e] || (x && x.name) || emailText(e) || e.split('@')[0] || '名前の分からない人')}さん`; }
-function healthItems() {
-  const h = S.health; if (!h) return handoverItems();
-  const here = HERE;
-  const out = handoverItems();
+/**
+ * はじめの設定の手順（3-8。決まりは src/setupcheck.js）。現在の状態から判定できるものは自動で ✓ になる。
+ * 鍵は入っているかどうかだけを見る（値は画面・記録に出さない）
+ */
+function setupSteps() {
+  const db = S.db || {};
+  const people = Object.keys(S.users || {}).filter((e) => !isOut(e));
+  const site = (db.playerSite || []).find((x) => x.id === 'main') || {};
+  return KFRSetupCheck.steps({
+    role: S.role, folderOpen: !!S.team.dir, cloud: !!S.team.cloud,
+    nameSet: !!S.myName && S.myName !== String(S.me || '').split('@')[0],
+    memberCount: people.length,
+    staffCount: people.filter((e) => e === S.owner || ['admin', 'coach'].includes((get('members', e) || {}).role)).length,
+    shareKey: !!((get('shareConfig', 'main') || {}).apiKey),
+    sitePublished: !!site.fileId,
+    rosterCount: Array.isArray(site.roster) ? site.roster.filter(Boolean).length : 0,
+    codeCount: (db.codes || []).length, labelCount: (db.labels || []).length,
+  });
+}
+/** 未完了があるときだけ、上の帯に1行出す（閉じたら、同じ未完了の間は出さない） */
+function setupBannerItems() {
+  if (!S.db || !S.team.dir || !S.me) return [];
+  let list;
+  try { list = setupSteps(); } catch (_) { return []; }
+  const todo = list.filter((x) => x.state === 'todo');
+  if (!todo.length) return [];
+  const key = `kfr.setupDismiss|${S.team.dir}|${S.me}`;
+  try { if (localStorage.getItem(key) === todo.map((x) => x.id).join(',')) return []; } catch (_) {}
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
-  if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>タグ・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
+  return [{ kind: 'info', html: `<b>はじめの設定が ${todo.length}件残っています</b>（${todo.map((x) => esc(x.title)).join('・')}）。`,
+    btns: btn('setup', '手順を見る', false) + btn('setupDismiss', '閉じる') }];
+}
+function healthItems() {
+  const h = S.health; if (!h) return [...handoverItems(), ...setupBannerItems()];
+  const here = HERE;
+  const out = [...handoverItems(), ...setupBannerItems()];
+  const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
+  if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>コード・ラベル・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
   if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。${h.unkept ? `${here}の控えにも書けていないので、<b>保存できるまでこの画面を閉じないでください</b>。` : `変更は${here}に控えてあり、保存できしだい送ります。`}${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
   const upd = btn('update', window.KFR_WEB ? '開き直す' : 'アップデートを確かめる', false);
   if (h.locked) out.push({ kind: 'err', html: `<b>チームの記録が新しい形になりました。${window.KFR_WEB ? 'ページを開き直して' : 'アプリを新しくして'}ください。</b>この版ではチームに保存しません。${window.KFR_WEB ? 'この画面でのこれからの変更は残らないことがあります。' : `変更は${here}に控えてあり、新しいアプリで開くと送ります。`}`, btns: upd });
@@ -1254,21 +1351,39 @@ function renderHealth() {
  * - ウェブ版: 記録の係（webapp/records.js）の知らせ 'saving' をそのまま使う
  * - Mac 版: 変更を渡した後、チームのフォルダ（Google でサインインのときは Google ドライブ）に書き終わるまで、1秒ごとに確かめる
  */
-const SAVE = { pending: false, failed: false, auth: false, at: 0, timer: 0 };
-/** 出す文を決める（画面に関係しない。test/uxstatus.test.js） → { k: 'ok'|'busy'|'off'|'err', t: 文, sub?: せまい画面では省く文, help } */
-function saveStateOf(h, { pending, failed, auth } = {}, here = 'この端末') {
+const SAVE = { pending: false, failed: false, auth: false, at: 0, timer: 0, savedAt: 0 };
+/** 時刻の短い表示（今日なら 14:32、今日でなければ 12/28 14:32） */
+function fmtClock(ms, now = Date.now()) {
+  if (!ms) return '';
+  const d = new Date(ms), n = new Date(now);
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+/**
+ * 出す文を決める（画面に関係しない。test/uxstatus.test.js） → { k: 'ok'|'busy'|'off'|'err', t: 文, sub?: せまい画面では省く文, help }
+ * 鮮度は、分かる範囲だけ出す: 最後に保存できた時刻（h.savedAt・h.cloud.savedAt・savedAt の新しい方）と、
+ * ほかの人の変更を最後に受け取った時刻（receivedAt）。ほかのメンバーに届いたかどうかは分からないので、そう書く
+ */
+function saveStateOf(h, { pending, failed, auth, savedAt, receivedAt, now } = {}, here = 'この端末') {
   if (!h) return null;
+  const saved = Math.max(savedAt || 0, h.savedAt || 0, (h.cloud && h.cloud.savedAt) || 0);
+  const fresh = [
+    saved ? `最後に保存できたのは ${fmtClock(saved, now)} です` : '',
+    receivedAt ? `ほかの人の変更を最後に受け取ったのは ${fmtClock(receivedAt, now)} です（その後に受け取っていないのは、変更がないだけかもしれません）`
+      : 'ほかの人の変更を受け取った時刻は、まだ分かりません（この画面を開いてから、まだ届いていません）',
+  ].filter(Boolean).join('。');
   if (h.locked) return { k: 'err', t: '保存を止めています', help: '画面の上の案内を見てください' };
   if (h.unkept || failed || (h.saveError && !(h.offline && h.cloud))) return { k: 'err', t: '保存できていません', help: h.unkept || failed ? '保存できるまで、この画面を閉じないでください' : `変更は${here}に控えてあります。保存できしだい送ります` };
-  if (h.offline) return { k: 'off', t: 'オフライン', sub: '（控えに保存）', help: `変更は${here}に控えてあります。閉じても消えません。インターネットにつながったら送ります` };
+  if (h.offline) return { k: 'off', t: 'オフライン', sub: '（控えに保存）', help: `変更は${here}に控えてあります。閉じても消えません。インターネットにつながったら送ります。${fresh}` };
   if (auth && (pending || h.cutOff)) return { k: 'off', t: '確認待ち', sub: '（控えに保存）', help: `変更は${here}に控えてあります。「続ける」を押すと送ります` };
   if (h.cutOff) return { k: 'busy', t: 'つないでいます…', help: `変更は${here}に控えてあります。つながったら送ります` };
   if (pending) return { k: 'busy', t: '保存中…', help: '「保存済み」になるまで、少し待ってから閉じてください' };
-  return { k: 'ok', t: '保存済み', help: '記録の変更は、全部保存しました（映像の追加や書き出しは、左に出る進み具合を見てください）' };
+  return { k: 'ok', t: '保存済み', sub: saved ? `・${fmtClock(saved, now)}` : '',
+    help: `記録の変更は、全部保存しました。${fresh}。ほかのメンバーに届いたかどうかは分かりません（試合映像が届いたかは、試合の「詳細」で見られます。映像の追加や書き出しは、左に出る進み具合を見てください）` };
 }
 function renderSaveState() {
   const el = $('#saveState'); if (!el) return;
-  const s = saveStateOf(S.health, SAVE, HERE);
+  const s = saveStateOf(S.health, { ...SAVE, receivedAt: S.receivedAt }, HERE);
   el.className = `websave savest${s ? ' ' + s.k : ''}`;
   el.innerHTML = s ? `<i></i><b>${esc(s.t)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ''}` : '';
   el.title = s ? `${s.t}: ${s.help}` : '';
@@ -1288,11 +1403,15 @@ async function checkSaved() {
   const at = SAVE.at;
   const h = await api.teamHealth().catch(() => null);
   if (at !== SAVE.at) return; // 確かめている間に、次の変更があった（そちらが確かめる）
-  if (savedSince(h, at)) { SAVE.pending = false; return renderSaveState(); }
+  if (savedSince(h, at)) {
+    SAVE.pending = false;
+    SAVE.savedAt = Math.max(SAVE.savedAt, h.savedAt || 0, (h.cloud && h.cloud.savedAt) || 0);
+    return renderSaveState();
+  }
   clearTimeout(SAVE.timer); SAVE.timer = setTimeout(checkSaved, 1000);
 }
 if (window.KFR_WEB) {
-  api.on('saving', (s) => { Object.assign(SAVE, { pending: !!s.pending, failed: !!s.error && !s.auth, auth: !!s.auth }); renderSaveState(); });
+  api.on('saving', (s) => { Object.assign(SAVE, { pending: !!s.pending, failed: !!s.error && !s.auth, auth: !!s.auth }); if (s.savedAt) SAVE.savedAt = Math.max(SAVE.savedAt, s.savedAt); renderSaveState(); });
   api.on('auth', (a) => { SAVE.auth = !a.ok; renderSaveState(); });
 }
 
@@ -1302,6 +1421,12 @@ document.addEventListener('click', async (e) => {
   try {
     if (act === 'flush') { const ok = await api.teamFlush(); toast(ok ? 'チームのフォルダに保存しました' : 'まだ保存できません。しばらくして、もう一度試してください', ok ? '' : 'err'); }
     if (act === 'note') await api.teamDismissNote();
+    if (act === 'setup' && S.views.settings) S.views.settings.open('setup');
+    if (act === 'setupDismiss') {
+      const todo = setupSteps().filter((x) => x.state === 'todo').map((x) => x.id).join(',');
+      try { localStorage.setItem(`kfr.setupDismiss|${S.team.dir}|${S.me}`, todo); } catch (_) {}
+      renderHealth();
+    }
     if (act === 'update') { if (window.KFR_WEB) location.reload(); else checkUpdateNow(true); }
     if (act === 'restore') { await api.teamRestoreMember(f); toast('チームのフォルダに戻しました'); }
     if (act === 'forget') {
@@ -1319,7 +1444,7 @@ const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレ�
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
   sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行', plays: 'プレーボードのプレー' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', opened: 'プレーブックに入れて公開', coachOnly: 'コーチだけ', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
-  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: 'モード', video: '映像', caption: 'キャプション' };
+  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: '分析のモード', video: '映像', caption: 'キャプション' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
   admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
 const fmtWhen = (t) => (t ? new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
@@ -1354,7 +1479,7 @@ function auditWhat(x) {
   const coll = x.k.slice(0, x.k.indexOf('/'));
   const del = x.flds.find(([f]) => f === '_del');
   const act = del ? (del[1] ? '削除' : '削除の取り消し') : x.flds.some(([f]) => f === 'createdBy') ? '追加' : '変更';
-  const fl = act === '変更' ? [...new Set(x.flds.map(([f]) => (coll === 'plays' && KFRPlayCore.isFrameKey(f) ? 'フレーム' : FIELD_NAME[f])).filter(Boolean))].join('・') : '';
+  const fl = act === '変更' ? [...new Set(x.flds.map(([f]) => (coll === 'plays' && KFRPlayCore.isFrameKey(f) ? 'フレーム' : f === 'note' && coll === 'clips' ? 'キャプション' : FIELD_NAME[f])).filter(Boolean))].join('・') : '';
   return `${COLL_NAME[coll] || coll}「${esc(auditItemName(x.k))}」を${act}${fl ? `（${esc(fl)}）` : ''}`;
 }
 
@@ -1415,4 +1540,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

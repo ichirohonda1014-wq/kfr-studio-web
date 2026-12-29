@@ -18,8 +18,8 @@ S.views.clips = (() => {
         <div class="vsplit" id="clVSplit1" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <div class="cl-main">
           <div class="cl-bar">
-            <div class="seg" id="clView"><button data-view="list">一覧</button><button data-view="stats" title="本数と成功率を表で見る。マスを押すと再生">集計</button></div>
-            <input type="search" class="inp" id="clQ" placeholder="タイトル・ラベル・メモ・試合名で検索">
+            <div class="seg" id="clView"><button data-view="list" aria-pressed="true">一覧</button><button data-view="stats" aria-pressed="false" title="本数と成功率を表で見る。マスを押すと再生">集計</button></div>
+            <input type="search" class="inp" id="clQ" placeholder="タイトル・ラベル・キャプション・試合名で検索">
             <select class="sel" id="clSort">
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
             </select>
@@ -35,10 +35,11 @@ S.views.clips = (() => {
           <div class="vwrap sm"><video id="clVideo" preload="auto"></video><div class="vmsg hidden" id="clMsg"></div></div>
           <div class="pctl">
             <button data-p="prev" title="前のクリップ (⇧Tab)">◀ 前</button>
-            ${[0.25, 0.5, 1].map((r) => `<button data-rate="${r}">${r === 1 ? '通常' : r + 'x'}</button>`).join('')}
-            <button data-p="back" title="3秒戻る">↺3秒</button>
-            <button data-p="loop">ループ</button>
+            <button data-p="back" title="3秒戻る">«3</button>
+            <button data-p="fwd" title="3秒進む">3»</button>
             <button data-p="next" title="次のクリップ (Tab)">次 ▶</button>
+            ${[0.25, 0.5, 1].map((r) => `<button data-rate="${r}" aria-pressed="${r === 1}" title="再生の速さ ${r}x">${r}x</button>`).join('')}
+            <button data-p="loop" aria-pressed="false" title="同じクリップを繰り返す">ループ</button>
             <button data-p="zoom" title="拡大表示 (X)">⤢ 拡大</button>
           </div>
           <div class="pinfo" id="clInfo"><p class="muted small">クリップをクリックすると、ここで再生します。</p></div>
@@ -124,7 +125,7 @@ S.views.clips = (() => {
   function renderFilter() {
     const T = ST.tally(S.db.clips, { teamOf: clipTeam, singles: new Set(S.db.games.filter(isSingle).map((g) => g.id)) }); // 全部のクリップを見るのは1回だけ
     const num = (m, k) => m.get(k) || 0;
-    const chip = (on, attr, label, color, n) => `<button class="fchip${on ? ' on' : ''}" ${attr}>${color ? `<i class="dot" style="background:${esc(color)}"></i>` : ''}${esc(label)}<small>${n}</small></button>`;
+    const chip = (on, attr, label, color, n) => `<button class="fchip${on ? ' on' : ''}" aria-pressed="${!!on}" ${attr}>${color ? `<i class="dot" style="background:${esc(color)}"></i>` : ''}${esc(label)}<small>${n}</small></button>`;
     const games = realGames().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const groups = sorted('labelGroups');
     const any = C.games.size || C.codes.size || C.labels.size || C.teams.size || C.owners.size || C.vis || C.q || C.statIds;
@@ -148,24 +149,42 @@ S.views.clips = (() => {
     }
     $('#clFilter').innerHTML = `
       <div class="fh">絞り込み${any ? '<button class="link" data-clear>クリア</button>' : ''}</div>
+      <div class="fhow">
+        <p><b>絞り込み方</b>: コード・試合・チーム・作成者は選んだ<b>どれか</b>、ラベルは選んだ<b>すべて</b>に合うクリップ。違う欄どうしは、両方に合うものだけ出ます。</p>
+        <p class="flegend">一覧の印: ${pubBadgeState('private')} は他のメンバーに出ていません（印がなければ全員に公開）／ <i class="dot fdot"></i> 色の丸はコードの色（フィルムスタディはチームの色）</p>
+      </div>
       ${savedHtml(any)}
       ${secs.map((x) => `<div class="fsec${C.fopen.has(x.k) ? ' open' : ''}">
-        <button class="fl" data-fsec="${esc(x.k)}"><i class="fcaret">▸</i>${esc(x.title)}${x.sel ? `<b class="fsel">${x.sel}</b>` : ''}</button>
+        <button class="fl" data-fsec="${esc(x.k)}" aria-expanded="${C.fopen.has(x.k)}"><i class="fcaret">▸</i>${esc(x.title)}${x.sel ? `<b class="fsel">${x.sel}</b>` : ''}</button>
         <div class="fchips">${x.chips.map((c) => chip(c.on, c.attr, c.label, c.color, c.n)).join('')}</div>
-      </div>`).join('') || '<p class="muted small">まだクリップがありません</p>'}
-      <p class="muted small">コード・試合・チームは「どれか」、ラベルは「すべて」に一致するクリップを表示します。</p>`;
+      </div>`).join('') || '<p class="muted small">まだクリップがありません</p>'}`;
+  }
+
+  /** 自分が作った「自分だけ」のクリップの件数（常時表示）と、一括公開のボタン */
+  function privHtml() {
+    const n = myPrivateClips(S.db.clips, S.me).length;
+    return `<span class="muted" title="自分が作った「自分だけ」のクリップの数です（全部の試合）。他のメンバーの画面には出ていません">🔒 自分だけ ${n}本</span>`
+      + (n ? `<button class="btn sm sec" data-a="pubmine" title="自分が作った「自分だけ」のクリップを、全部まとめて全員に公開します">${n}本を公開</button>` : '');
+  }
+  async function publishMine() {
+    const ids = myPrivateClips(S.db.clips, S.me).map((c) => c.id);
+    if (!ids.length) return;
+    if (!(await confirmBox(`「自分だけ」の ${ids.length}本を全員に公開しますか？`, '自分が作った「自分だけ」のクリップ（全部の試合）が、チームの全員のクリップタブに出るようになります。', '全員に公開する', ''))) return;
+    put('clips', ids.map((id) => ({ id, visibility: 'all' })));
+    const step = HISTORY.commit();
+    toast(`${ids.length}本を全員に公開しました`, 'ok', 8000, ['元に戻す', () => runHistory(true, step)]);
   }
 
   function renderActs(L) {
     const n = C.sel.size;
     const stTag = C.statIds ? `<span class="bdg">集計: ${esc(C.statIds.name)}<button type="button" class="link" data-a="clearstat" style="margin-left:5px;font-size:11px">× 解除</button></span>` : '';
     $('#clActs').innerHTML = n ? `
-      ${stTag}<b>${n}本を選択中</b>
+      ${stTag}${sitePendingHtml()}${privHtml()}<b>${n}本を選択中</b>
       <button class="btn sm" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
-      ${stTag}<span class="muted">${L.length}本のクリップ ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
+      ${stTag}${sitePendingHtml()}${privHtml()}<span class="muted">${L.length}本のクリップ ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
       <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
   }
 
@@ -178,8 +197,8 @@ S.views.clips = (() => {
     { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
     { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
     { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => `<span class="mono">${fmtDur(c.end - c.start)}</span>` },
-    { k: 'labels', head: 'ラベル', w: 'minmax(120px, 2fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>`; } },
-    { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${esc(c.note || '')}">${c.note ? '📝' : ''}</span>` },
+    { k: 'labels', head: 'ラベル', w: 'minmax(100px, 1.2fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>`; } },
+    { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? '📝' : ''}</span>` },
   ];
   let shownCols = COLS;
   const ownerName = (c) => (c.createdBy === S.me ? S.myName || '自分' : userName(c.createdBy));
@@ -188,7 +207,7 @@ S.views.clips = (() => {
     const playing = C.queue[C.qi] === c.id;
     return `<div class="ccard lrow${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
       <i class="dot" style="background:${esc(clipColor(c))}"></i>
-      <div class="ct2"><b>${lockIcon(c)}${esc(clipTitle(c))}</b>${isSingle(g) ? '' : `<small>${esc(gameLabel(g))}</small>`}</div>
+      <div class="ct2"><b title="${esc(clipTitle(c))}">${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${isSingle(g) ? '' : `<small title="${esc(gameLabel(g))}">${esc(gameLabel(g))}</small>`}</div>
       ${shownCols.map((col) => col.cell(c)).join('')}
     </div>`;
   }
@@ -231,7 +250,7 @@ S.views.clips = (() => {
     if (!canStats()) C.view = 'list';
     const stats = C.view === 'stats';
     $('#clView').classList.toggle('hidden', !canStats());
-    $$('#clView button').forEach((b) => b.classList.toggle('on', b.dataset.view === C.view));
+    $$('#clView button').forEach((b) => pressBtn(b, b.dataset.view === C.view));
     for (const [s, off] of [['#clGrid', stats], ['#clSort', stats], ['#clStats', !stats]]) $(s).classList.toggle('hidden', off);
     if (stats) return renderStats(L);
     renderActs(L);
@@ -243,7 +262,7 @@ S.views.clips = (() => {
     C.cond = cond; C.limit = Math.min(L.length, Math.max(PAGE, C.limit));
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
     shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['owner', 'team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
-    grid.style.setProperty('--clcols', `14px minmax(160px, 3fr) ${shownCols.map((col) => col.w).join(' ')}`);
+    grid.style.setProperty('--clcols', `14px minmax(220px, 4fr) ${shownCols.map((col) => col.w).join(' ')}`);
     const emptyBody = S.db.clips.length
       ? '<p>絞り込み条件を減らしてください。</p><button class="btn sm sec" data-clear>絞り込みをクリア</button>'
       : (isCoach() && !window.KFR_PHONE
@@ -327,12 +346,12 @@ S.views.clips = (() => {
   function renderStatActs(list) {
     const ids = cellIds();
     $('#clActs').innerHTML = ids.length ? `
-      <b class="cs-name">${esc(cellName())}</b><span class="muted">${ids.length}本</span>
+      ${sitePendingHtml()}${privHtml()}<b class="cs-name">${esc(cellName())}</b><span class="muted">${ids.length}本</span>
       <button class="btn sm" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="tolist" title="この${ids.length}本を選んだ形で一覧を開く">一覧で見る</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>`
-      : `<span class="muted">${list.length}本を集計${list.length ? '。マスを押すと、そのクリップを続けて再生します' : ''}</span>`;
+      : `${sitePendingHtml()}${privHtml()}<span class="muted">${list.length}本を集計${list.length ? '。マスを押すと、そのクリップを続けて再生します' : ''}</span>`;
   }
   function onStatsClick(t) {
     const v = t.closest('[data-view]');
@@ -370,10 +389,11 @@ S.views.clips = (() => {
         </div>
         <div class="pctl zv-ctl">
           <button data-z="prev" title="前のクリップ (⇧Tab)">◀ 前</button>
-          ${[0.25, 0.5, 1].map((r) => `<button data-zrate="${r}">${r === 1 ? '通常' : r + 'x'}</button>`).join('')}
-          <button data-z="back" title="3秒戻る">↺3秒</button>
-          <button data-z="loop">ループ</button>
+          <button data-z="back" title="3秒戻る">«3</button>
+          <button data-z="fwd" title="3秒進む">3»</button>
           <button data-z="next" title="次のクリップ (Tab)">次 ▶</button>
+          ${[0.25, 0.5, 1].map((r) => `<button data-zrate="${r}" aria-pressed="${r === 1}" title="再生の速さ ${r}x">${r}x</button>`).join('')}
+          <button data-z="loop" aria-pressed="false" title="同じクリップを繰り返す">ループ</button>
         </div>
       </div>
       <aside class="zv-info"></aside>
@@ -417,6 +437,7 @@ S.views.clips = (() => {
       if (z === 'prev') return zoomStep(-1);
       if (z === 'next') return zoomStep(1);
       if (z === 'back') { Z.P.v.currentTime = Math.max(c ? c.start : 0, Z.P.time - 3); return; }
+      if (z === 'fwd') { Z.P.v.currentTime = Math.min(c ? c.end : Z.P.time + 3, Z.P.time + 3); return; }
       if (z === 'loop') { Z.loop = !Z.loop; Z.P.loop = Z.loop; return zoomInfo(); }
       if (!c) return;
       if (a === 'labels') { await labelPicker(b, [c.id]); return zoomInfo(); }
@@ -442,7 +463,7 @@ S.views.clips = (() => {
     return pls.map((p) => {
       const rows = typeof plRows === 'function' ? plRows(p) : [];
       const i = rows.findIndex((r) => r.items.includes(cid));
-      return `<button class="zv-pl" data-openpl="${p.id}" title="このプレイリストを開く">${lockIcon(p)}${esc(p.name)}${i >= 0 && rows.length > 1 ? `<small>#${i + 1} ${esc(rows[i].name || '')}</small>` : ''}</button>`;
+      return `<button class="zv-pl" data-openpl="${p.id}" title="このプレイリストを開く">${esc(p.name)} ${pubBadge('playlist', p, { compact: true })}${i >= 0 && rows.length > 1 ? `<small>#${i + 1} ${esc(rows[i].name || '')}</small>` : ''}</button>`;
     }).join('');
   }
   /** このクリップの止める印の数（ないときは何も出さない） */
@@ -461,13 +482,13 @@ S.views.clips = (() => {
     const cd = code(c.codeId);
     box.innerHTML = `
       <div class="muted small">${Z.i + 1} / ${Z.ids.length}</div>
-      <h2>${lockIcon(c)}${esc(clipTitle(c))}</h2>
+      <h2>${esc(clipTitle(c))} ${pubBadge('clip', c)}</h2>
       <div class="zv-meta">
         ${cd ? `<div><span>コード</span><b><i class="dot" style="background:${esc(cd.color)}"></i> ${esc(cd.name)}</b></div>` : ''}
         ${clipTeam(c) ? `<div><span>チーム</span><b>${esc(clipTeam(c))}</b></div>` : ''}
         <div><span>試合</span><b>${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}</b></div>
         <div><span>位置</span><b>${[c.period, isSingle(g) ? '' : fmtTime(c.start) + '〜' + fmtTime(c.end), fmtDur(c.end - c.start)].filter(Boolean).map(esc).join(' ・ ')}</b></div>
-        <div><span>作成</span><b>${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))} ・ ${VIS[c.visibility || 'all']}</b></div>
+        <div><span>作成</span><b>${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))}</b></div>
         <div><span>プレイリスト</span><b class="zv-pls">${clipPlaylistsHTML(c.id)}</b></div>
       </div>
       <div class="tags zv-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('') || '<em class="muted small">ラベルなし</em>'}</div>
@@ -480,8 +501,8 @@ S.views.clips = (() => {
         <button class="btn sm sec" data-zact="add">${addClipsLabel()}</button>
       </div>
       <p class="muted small">Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ 2本指で横に動かすと前後 ／ Esc 閉じる</p>`;
-    $$('[data-zrate]', Z.ov).forEach((b) => b.classList.toggle('on', +b.dataset.zrate === Z.rate));
-    const lp = Z.ov.querySelector('[data-z="loop"]'); if (lp) lp.classList.toggle('on', Z.loop);
+    $$('[data-zrate]', Z.ov).forEach((b) => pressBtn(b, +b.dataset.zrate === Z.rate));
+    const lp = Z.ov.querySelector('[data-z="loop"]'); if (lp) pressBtn(lp, Z.loop);
   }
   function closeZoom() {
     const Z = C.zoom; if (!Z) return;
@@ -647,8 +668,8 @@ S.views.clips = (() => {
       ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
       ${markLine(c)}
       <label class="ck"><input type="checkbox" id="clAuto" ${C.auto ? 'checked' : ''}> 終わったら次のクリップへ</label>`;
-    $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate));
-    $('[data-p="loop"]', el).classList.toggle('on', C.loop);
+    $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate));
+    pressBtn($('[data-p="loop"]', el), C.loop);
   }
   function step(d) {
     if (!C.queue.length) return;
@@ -689,6 +710,7 @@ S.views.clips = (() => {
   }
   async function act(a, btn) {
     let ids = selIds();
+    if (a === 'pubmine') return publishMine();
     if (a === 'all') { C.sel = new Set(C.visible); return render(); }
     if (a === 'none') { C.cell = null; C.sel.clear(); return render(); }
     if (a === 'play') return playQueue(ids, 0);
@@ -789,13 +811,14 @@ S.views.clips = (() => {
       if (t.closest('[data-fsave]')) return saveFilter();
       const sx = t.closest('[data-fsvx]'); if (sx) return dropFilter(sx.dataset.fsvx);
       const sv = t.closest('[data-fsv]'); if (sv) return useFilter(sv.dataset.fsv);
-      const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => b.classList.toggle('on', +b.dataset.rate === C.rate)); return; }
+      const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate)); return; }
       const p = t.closest('[data-p]');
       if (p) {
         if (p.dataset.p === 'prev') step(-1);
         if (p.dataset.p === 'next') step(1);
         if (p.dataset.p === 'back') { C.player.v.currentTime = Math.max(0, C.player.time - 3); }
-        if (p.dataset.p === 'loop') { C.loop = !C.loop; C.player.loop = C.loop; p.classList.toggle('on', C.loop); }
+        if (p.dataset.p === 'fwd') { const c = get('clips', C.queue[C.qi]); C.player.v.currentTime = Math.min(c ? c.end : C.player.time + 3, C.player.time + 3); }
+        if (p.dataset.p === 'loop') { C.loop = !C.loop; C.player.loop = C.loop; pressBtn(p, C.loop); }
         if (p.dataset.p === 'zoom') { const id = C.queue[C.qi] || [...C.sel][0]; if (id) openZoom(id); else toast('クリップを選んでください'); }
       }
     });
@@ -841,7 +864,7 @@ S.views.clips = (() => {
     handlePlayerKey(e, C.player, { keepRange: true });
   }
 
-  onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists'].includes(w)) refresh(); });
+  onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists', 'siteItems', 'playerSite', 'playbooks', 'pbBlocks'].includes(w)) refresh(); });
   /** 一覧と、右の情報・拡大表示の情報も新しくする（⌘Z や他の人の変更のあと） */
   function refresh() {
     render();
@@ -852,4 +875,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

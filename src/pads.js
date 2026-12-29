@@ -65,11 +65,11 @@ const KFRPads = (() => {
       if (it.t === 'text') return `<div class="pb text${fill}" style="${css}"><span class="pn">${esc(i.name)}</span></div>`;
       if (it.t === 'label') {
         const K1 = esc(i.key.toUpperCase()), clash = i.key && playerKeyUse(i.key);
-        return `<button class="pb label${fill}${st.on.has(it.ref) ? ' on' : ''}" data-label="${esc(it.ref)}" style="${css}" title="${esc(i.name)}${clash ? `（キー ${K1} は映像の操作に使われているので、キーでは付けられません）` : ''}" ${st.can ? '' : 'disabled'}>${clash ? face({ ...i, key: '' }, `<kbd class="clash">${K1}!</kbd>`) : face(i)}</button>`;
+        return `<button class="pb label${fill}${st.on.has(it.ref) ? ' on' : ''}" data-label="${esc(it.ref)}" aria-pressed="${st.on.has(it.ref)}" style="${css}" title="${esc(i.name)}${clash ? `（キー ${K1} は映像の操作に使われているので、キーでは付けられません）` : ''}" ${st.can ? '' : 'disabled'}>${clash ? face({ ...i, key: '' }, `<kbd class="clash">${K1}!</kbd>`) : face(i)}</button>`;
       }
       const rec = st.rec.has(it.ref);
       const attr = it.ref.startsWith('team:') ? `data-team="${esc(it.ref.slice(5))}"` : `data-code="${esc(it.ref)}"`;
-      return `<button class="pb pcode${fill}${rec ? ' rec' : ''}" ${attr} style="${css}" title="${esc(i.name)}${it.stop ? '（押すと、記録中のほかのボタンが終わります）' : ''}">${face(i, `<b>${rec ? '●' : st.counts[it.ref] || ''}</b>`)}</button>`;
+      return `<button class="pb pcode${fill}${rec ? ' rec' : ''}" ${attr} aria-pressed="${rec}" style="${css}" title="${esc(i.name)}${it.stop ? '（押すと、記録中のほかのボタンが終わります）' : ''}">${face(i, `<b>${rec ? '●' : st.counts[it.ref] || ''}</b>`)}</button>`;
     };
     const z = K.sizeOf(items);
     return `<div class="padfit"><div class="padsize"><div class="padgrid" data-w="${z.w}" data-h="${z.h}" style="width:${z.w}px;height:${z.h}px">${items.map(one).join('')}</div></div></div>${n ? `<p class="muted small padmiss">この配置に置いていないボタンが${n}個あります${isCoach() ? '（「✎ 配置を編集」で置けます）' : ''}。キーでは使えます。</p>` : ''}`;
@@ -448,4 +448,4 @@ const KFRPads = (() => {
   return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */

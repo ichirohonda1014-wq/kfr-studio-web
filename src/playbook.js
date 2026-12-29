@@ -232,7 +232,7 @@
       return `<div class="pb-card" data-open-book="${esc(b.id)}">
         <div class="pb-card-top">
           <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
-          ${st.pub ? '<span class="bdg pb-bdg-pub">選手サイト公開中</span>' : '<span class="bdg sub">非公開</span>'}
+          ${pubBadge('book', b)}
           <div class="hspacer"></div>
           <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
         </div>
@@ -250,7 +250,7 @@
       return `<div class="pb-lrow" data-open-book="${esc(b.id)}">
         <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
         <b class="pb-lrow-name">${esc(b.name || '名前のない冊')}</b>
-        ${st.pub ? '<span class="bdg pb-bdg-pub">公開中</span>' : '<span class="bdg sub">非公開</span>'}
+        ${pubBadge('book', b)}
         <span class="muted small">見出し ${st.heads} ・ 映像 ${st.vids}${st.und ? ` ・ <em class="pb-card-und">未定 ${st.und}</em>` : ''}</span>
         <span class="muted small pb-lrow-date">${st.updated ? fmtDateShort(st.updated) : ''}</span>
         <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
@@ -262,8 +262,8 @@
       const list = filtered.filter((b) => bookKind(b) === k);
       if (!list.length && V.filter === 'all' && q) return '';
       return `<section class="pb-sec">
-        <div class="pb-sec-h"><h3>${esc(title)}</h3><small class="muted">${esc(desc)}</small><span class="bdg sub">${list.length}冊</span><div class="hspacer"></div><button class="btn sm sec" data-pb="new:${k}">＋ 追加</button></div>
-        ${list.length ? (isList ? `<div class="pb-list-rows">${list.map(listRow).join('')}</div>` : `<div class="pb-grid">${list.map(card).join('')}</div>`) : `<div class="pb-sec-empty muted small">まだ冊がありません。「＋ 追加」から作れます。</div>`}
+        <div class="pb-sec-h"><h3>${esc(title)}</h3><small class="muted">${esc(desc)}</small><span class="bdg sub">${list.length}冊</span></div>
+        ${list.length ? (isList ? `<div class="pb-list-rows">${list.map(listRow).join('')}</div>` : `<div class="pb-grid">${list.map(card).join('')}</div>`) : `<div class="pb-sec-empty muted small">まだ冊がありません。上の「＋ 新しい冊」から作れます（種類を選べます）。</div>`}
       </section>`;
     };
     const focusQ = document.activeElement && document.activeElement.id === 'pbListQ';
@@ -271,6 +271,7 @@
     wrap.innerHTML = `
       <div class="pagebar">
         <h2>プレーブック</h2>
+        ${sitePendingHtml()}
         <div class="hspacer"></div>
         <div class="seg sm" id="pbCatFilter">
           <button data-pb="cat:all" class="${V.filter === 'all' ? 'on' : ''}">すべて (${counts.all})</button>
@@ -286,7 +287,7 @@
       </div>
       ${bs.length
         ? `<div class="pb-index-body">${BOOK_KINDS.map(([k, t, d]) => section(k, t, d)).join('') || '<div class="empty"><p>条件に合う冊が見つかりません。</p></div>'}</div>`
-        : `<div class="empty big"><h3>プレーブックがありません</h3><p>シーズンの「基本のプレーブック」や「スペシャル・ストック」に分けて、見出し・本文・映像でチームの決まりごとをまとめられます。</p><button class="btn" data-pb="new">＋ 新しい冊を作る</button></div>`}`;
+        : `<div class="empty big"><h3>プレーブックがありません</h3><p>シーズンの「基本のプレーブック」や「スペシャル・ストック」に分けて、見出し・本文・映像でチームの決まりごとをまとめられます。上の「＋ 新しい冊」から作ってください。</p></div>`}`;
     const qIn = $('#pbListQ', wrap);
     if (qIn) {
       qIn.addEventListener('input', (e) => { if (!e.isComposing) { V.listQ = e.target.value; renderList(); } });
@@ -312,7 +313,7 @@
     $('#pbBook').innerHTML = groups;
     const curBook = get('playbooks', V.book);
     const pub = S.views.share.site.menuItem('book', V.book).checked;
-    $('#pbSite').innerHTML = `<span class="bdg${bookKind(curBook) === 'stock' ? ' warn' : ''}">${bookKind(curBook) === 'stock' ? 'スペシャル・ストック' : '基本'}</span> <span class="muted small">${pub ? '選手サイトに公開中' : '非公開'}</span>`;
+    $('#pbSite').innerHTML = `<span class="bdg${bookKind(curBook) === 'stock' ? ' warn' : ''}">${bookKind(curBook) === 'stock' ? 'スペシャル・ストック' : '基本'}</span> ${pubBadge('book', curBook)} ${sitePendingHtml()}`;
     renderDoc(); renderToc(); renderTools(); renderFind();
   }
 
@@ -1344,8 +1345,8 @@ ${tocHtml}
     const LIMIT = 200, q = { k: 'clip', text: '', reelUrl: '', reelTitle: '' }, on = new Map();
     const all = {
       play: [...(S.db.plays || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'play', id: p.id, title: p.title || '名前のないプレー', sub: `${KFRPlayCore.frameIds(p).length || 1}コマ`, lock: '', hay: [p.title, p.series, ...[].concat(p.tags || [])] })),
-      clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId); return { k: 'clip', id: c.id, title: clipTitle(c), sub: [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: lockIcon(c), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
-      playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: lockIcon(p), hay: [p.name] })),
+      clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId); return { k: 'clip', id: c.id, title: clipTitle(c), sub: [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: pubBadge('clip', c, { compact: true }), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
+      playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: pubBadge('playlist', p, { compact: true }), hay: [p.name] })),
     };
     for (const l of Object.values(all)) for (const x of l) x.hay = KFRGameSearch.norm(x.hay.filter(Boolean).join('\n'));
     const r = await modal(title, `<p class="muted small">${esc(hint)}</p>
@@ -1517,7 +1518,7 @@ ${tocHtml}
       else if (c === 'Enter' && !V.sel.size && V.now && block(V.now)) { e.preventDefault(); edit(V.now, (block(V.now).text || '').length); }
     },
   };
-  onChange((w) => { if (!w || ['playbooks', 'pbBlocks', 'siteItems', 'clips', 'playlists', 'plays', 'games', 'codes', 'labels'].includes(w)) render(); });
+  onChange((w) => { if (!w || ['playbooks', 'pbBlocks', 'siteItems', 'playerSite', 'clips', 'playlists', 'plays', 'games', 'codes', 'labels'].includes(w)) render(); });
   // アプリを閉じる・ページを離れるとき: 書きかけを保存する（ウェブ版の送る処理より先に動くよう、先に受け取る）
   const keep = () => { V.composing = false; flush(); };
   for (const t of ['pagehide', 'beforeunload']) window.addEventListener(t, keep, true);
@@ -1525,4 +1526,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.25.0-web-20261229-011221 */
+/* kfr-build:2.26.0-web-20261229-090204 */
