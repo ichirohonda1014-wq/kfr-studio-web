@@ -34,7 +34,7 @@
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; line-break: strict; }
 body { min-height: 100vh; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .p-msg { padding: 40px 20px; text-align: center; color: var(--muted); line-height: 1.8; }
@@ -43,7 +43,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 
 /* 一覧 */
 .p-head { padding: 18px 16px 10px; border-bottom: 1px solid var(--line); }
-.p-brand { font-size: var(--fs-2); letter-spacing: .12em; color: var(--p-accent); font-weight: 700; }
+.p-brand { font-size: var(--fs-2); color: var(--p-accent); font-weight: 700; }
 .p-name { font-size: var(--fs-6); font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }
 .p-list { padding: 8px 12px 40px; }
 .p-bundle { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; margin: 10px 0; }
@@ -86,17 +86,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-point { background: var(--panel); border-left: 4px solid var(--p-accent); padding: 10px 12px; min-height: 22px; }
 .p-point .it { font-weight: 700; font-size: var(--fs-5); }
 .p-point .nt { color: var(--text2); font-size: var(--fs-5); margin-top: 3px; white-space: pre-wrap; line-height: 1.5; }
-.p-point .lbl { font-size: var(--fs-1); letter-spacing: .12em; color: var(--p-accent); font-weight: 700; }
+.p-point .lbl { font-size: var(--fs-1); color: var(--p-accent); font-weight: 600; }
 .p-bar { padding: 12px 14px 4px; }
 .p-bar input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: var(--p-accent); }
 .p-time { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
 .p-ctl { display: flex; gap: var(--sp-2); padding: 6px 12px; }
-.p-ctl button { flex: 1; height: 54px; border-radius: var(--r-lg); background: var(--panel2); font-size: var(--fs-5); font-weight: 700; padding: 0 2px; white-space: nowrap; }
+.p-ctl button { flex: 1; height: 54px; border-radius: var(--r-lg); background: var(--panel2); font-size: var(--fs-5); font-weight: 600; padding: 0 2px; white-space: nowrap; }
 .p-ctl button.main { background: var(--p-accent); color: #fff; font-size: var(--fs-6); }
 .p-ctl button:disabled { opacity: .35; }
 .p-ctl button.on { background: var(--panel2); box-shadow: inset 0 0 0 2px var(--navy2); }
 .p-speed { display: flex; gap: var(--sp-2); padding: 6px 12px; }
-.p-speed button { flex: 1; height: 44px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); font-size: var(--fs-5); font-weight: 700; }
+.p-speed button { flex: 1; height: 44px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); font-size: var(--fs-5); font-weight: 600; }
 .p-speed button.on { background: var(--p-accent); border-color: var(--p-accent); color: #fff; }
 .p-msgbox { margin: 8px 12px 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--panel); color: var(--text2); font-size: var(--fs-4); white-space: pre-wrap; }
 .p-items { padding: 8px 12px 40px; }
@@ -108,7 +108,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-item .d { color: var(--muted); font-size: var(--fs-2); }
 .p-item .ok { color: var(--p-ok); width: 16px; }
 .p-end { padding: 18px 14px; text-align: center; }
-.p-btn { display: inline-block; padding: 12px 18px; border-radius: var(--r-md); background: var(--panel2); font-weight: 700; margin: 4px; }
+.p-btn { display: inline-block; padding: 12px 18px; border-radius: var(--r-md); background: var(--panel2); font-weight: 600; margin: 4px; }
 .p-btn.red { background: var(--p-accent); color: #fff; }
 .p-diag { margin: 10px 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--p-hdr); color: var(--muted); font: 12px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 
@@ -150,18 +150,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-stage:-webkit-full-screen video { height: 100%; max-height: 100%; }
 
 /* 選手サイト（プレイリスト・試合映像の見出し、行の名前、まだ見ていない印） */
-.p-sec { font-size: var(--fs-3); font-weight: 700; color: var(--muted); letter-spacing: .06em; margin: 18px 4px 0; }
+.p-sec { font-size: var(--fs-3); font-weight: 700; color: var(--muted); margin: 18px 4px 0; }
 .p-bundle .tt { min-width: 0; overflow-wrap: anywhere; }
 .p-bundle .t .p-new { flex: none; }
 .p-bundle .s b { color: var(--p-warn); font-weight: 600; }
-.p-row { font-size: var(--fs-3); font-weight: 700; color: var(--text2); margin: 14px 2px 4px; overflow-wrap: anywhere; }
+.p-row { font-size: var(--fs-3); font-weight: 600; color: var(--text2); margin: 14px 2px 4px; overflow-wrap: anywhere; }
 .p-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--p-accent); }
 
 /* プレーブック（文書: 目次と本文の棲み分け・階層インデント） */
 .p-stick { position: -webkit-sticky; position: sticky; top: 0; z-index: 5; background: var(--p-hdr); }
 .p-find-tog { min-width: 38px; text-align: center; }
 .p-modebar { display: flex; gap: var(--sp-1); padding: 0 10px 8px; background: var(--p-hdr); }
-.p-modebar button { flex: 1; height: 34px; border-radius: var(--r-md); background: var(--panel); color: var(--muted); font-size: var(--fs-3); font-weight: 700; }
+.p-modebar button { flex: 1; height: 34px; border-radius: var(--r-md); background: var(--panel); color: var(--muted); font-size: var(--fs-3); font-weight: 600; }
 .p-modebar button.on { background: var(--accbg); color: var(--text); box-shadow: inset 0 0 0 1px var(--navy2); }
 .p-prog { height: 3px; background: var(--line); overflow: hidden; }
 .p-prog i { display: block; height: 100%; background: var(--p-ok); transition: width .25s; width: 0; }
@@ -282,4 +282,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pv-memo { margin: 8px 0 0; white-space: pre-wrap; }
 .pv-memo:empty { display: none; }
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */

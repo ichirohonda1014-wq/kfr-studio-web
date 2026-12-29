@@ -70,4 +70,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayView; else root.KFRPlayView = KFRPlayView;
 })(typeof window !== 'undefined' ? window : this);
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */

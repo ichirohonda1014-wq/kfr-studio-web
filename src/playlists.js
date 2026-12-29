@@ -338,7 +338,7 @@ S.views.playlists = (() => {
         const c = get('clips', id); if (!c) return '';
         const col = code(c.codeId) || c.side ? clipColor(c) : (bg && bg !== '#000000' ? bg : '#C9CED8');
         const cls = ['blk', L.sel && L.sel.cid === id ? 'sel' : '', L.now && L.now.cid === id ? 'cur' : ''].join(' ');
-        const tip = `${clipTitle(c)}  ${fmtDur(c.end - c.start)}${c.note ? '\n📝 ' + c.note.slice(0, 80) : ''}`;
+        const tip = `${clipTitle(c)}  ${fmtDur(c.end - c.start)}${c.note ? '\nキャプション: ' + c.note.slice(0, 80) : ''}`;
         if (window.KFR_PHONE) return `<div class="${cls}" data-cid="${c.id}"><i class="dot" style="background:${esc(col)}"></i><span><b>${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtDur(c.end - c.start)}</em></div>`; // スマホ: 色の帯ではなく、題名の一覧
         return `<div class="${cls}" draggable="true" data-cid="${c.id}" title="${esc(tip)}" style="width:${blockW(c)}px;background:${esc(col)}">${c.note ? '<i class="nt"></i>' : ''}<span class="bn">${esc(clipTitle(c))}</span></div>`;
       }).join('');
@@ -698,4 +698,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */

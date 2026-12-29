@@ -149,8 +149,8 @@ S.views.clips = (() => {
     }
     $('#clFilter').innerHTML = `
       <div class="fh">絞り込み${any ? '<button class="link" data-clear>クリア</button>' : ''}</div>
-      <div class="fhow">
-        <p><b>絞り込み方</b>: コード・試合・チーム・作成者は選んだ<b>どれか</b>、ラベルは選んだ<b>すべて</b>に合うクリップ。違う欄どうしは、両方に合うものだけ出ます。</p>
+      <div class="fhow" title="違う欄どうしは、両方に合うクリップだけが出ます">
+        <p><b>絞り込み方</b>: コード・試合・チーム・作成者は選んだ<b>どれか</b>、ラベルは選んだ<b>すべて</b></p>
         <p class="flegend">一覧の印: ${pubBadgeState('private')} は他のメンバーに出ていません（印がなければ全員に公開）／ <i class="dot fdot"></i> 色の丸はコードの色（フィルムスタディはチームの色）</p>
       </div>
       ${savedHtml(any)}
@@ -188,6 +188,8 @@ S.views.clips = (() => {
       <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
   }
 
+  /** キャプションがある印（絵文字ではなく、ほかとそろえた線の絵） */
+  const NOTE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="キャプションあり"><path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h3"/></svg>';
   /** リスト表示の1行 */
   // 一覧の列。どのクリップでも空の列（チーム・期・位置・ラベル・メモ）は出さない（利用者の指定）。
   // 空の列も「編集 ▾」→「情報を編集」で値を入れると出てくる
@@ -198,7 +200,7 @@ S.views.clips = (() => {
     { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
     { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => `<span class="mono">${fmtDur(c.end - c.start)}</span>` },
     { k: 'labels', head: 'ラベル', w: 'minmax(100px, 1.2fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags">${ls.slice(0, 5).map((l) => `<span>${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span>+${ls.length - 5}</span>` : ''}</div>`; } },
-    { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? '📝' : ''}</span>` },
+    { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? NOTE_ICON : ''}</span>` },
   ];
   let shownCols = COLS;
   const ownerName = (c) => (c.createdBy === S.me ? S.myName || '自分' : userName(c.createdBy));
@@ -492,7 +494,7 @@ S.views.clips = (() => {
         <div><span>プレイリスト</span><b class="zv-pls">${clipPlaylistsHTML(c.id)}</b></div>
       </div>
       <div class="tags zv-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('') || '<em class="muted small">ラベルなし</em>'}</div>
-      ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
+      ${c.note ? `<div class="coach"><b>コーチのひとこと</b>${esc(c.note)}</div>` : ''}
       ${markLine(c, true)}
       <div class="zv-acts">
         <button class="btn sm sec" data-zact="labels">ラベルを編集</button>
@@ -665,7 +667,7 @@ S.views.clips = (() => {
       <h3>${esc(clipTitle(c))}</h3>
       <div class="muted small">${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}<br>${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)}〜${fmtTime(c.end)}（${fmtDur(c.end - c.start)}）</div>
       <div class="tags pl-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('')}<button class="link" data-a="editlabels" data-cid="${c.id}">＋ ラベルを編集</button><button class="link" data-a="editinfo" data-cid="${c.id}">情報を編集</button></div>
-      ${c.note ? `<div class="coach"><b>COACH'S POINT</b>${esc(c.note)}</div>` : ''}
+      ${c.note ? `<div class="coach"><b>コーチのひとこと</b>${esc(c.note)}</div>` : ''}
       ${markLine(c)}
       <label class="ck"><input type="checkbox" id="clAuto" ${C.auto ? 'checked' : ''}> 終わったら次のクリップへ</label>`;
     $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate));
@@ -875,4 +877,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */

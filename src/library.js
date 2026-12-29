@@ -375,7 +375,7 @@ S.views.library = (() => {
         <div class="hspacer"></div>
         <input type="search" class="inp" id="libQ" placeholder="名前・相手・日付・試合のメモで検索" aria-label="試合映像を検索" autocomplete="off">
         <span id="libTools"></span>
-        <button class="btn" id="libAdd">＋ 試合映像を追加</button>
+        <button class="btn" id="libAdd" title="チームのフォルダ（Google ドライブ）で共有します。複数のファイルを一緒に選ぶと、1つの試合につなげられます">＋ 試合映像を追加</button>
       </div>
       <div id="libBody"></div>`;
     $('#libQ').value = query;
@@ -390,7 +390,7 @@ S.views.library = (() => {
     const sk = sortKey();
     const games = KFRGameSearch.sort(all.filter((g) => KFRGameSearch.matches(g, query, searchWords(g))), sk, counts);
     const filtered = !!query.trim() && !!all.length;
-    $('#libCount').textContent = filtered ? `${all.length}本のうち ${games.length}本` : `${all.length}本 ・ チームのフォルダ（Google ドライブ）で共有。複数のファイルを一緒に選ぶと1つの試合につなげられます`;
+    $('#libCount').textContent = filtered ? `${all.length}本のうち ${games.length}本` : `${all.length}本`;
     $('#libQ').hidden = !all.length;
     $('#libSitePending').innerHTML = sitePendingHtml();
     const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length ? viewToggle('library') : ''}`;
@@ -759,4 +759,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */

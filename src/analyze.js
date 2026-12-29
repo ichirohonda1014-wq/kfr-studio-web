@@ -39,7 +39,7 @@ S.views.analyze = (() => {
 
   // ---------------------------------------------------------------- 骨組み
   /** 映像なしで記録する画面（ライブコーディング。src/live.js）への切り替え */
-  const liveSwitch = () => (S.views.live && !window.KFR_PHONE ? '<button class="btn sm" data-goto="live" title="映像なしで、試合を見ながらタイマーに合わせて記録します">● ライブコーディング（映像なしで記録）</button>' : '');
+  const liveSwitch = () => (S.views.live && !window.KFR_PHONE ? '<button class="btn sm sec" data-goto="live" title="映像なしで、試合を見ながらタイマーに合わせて記録します">● ライブコーディング（映像なしで記録）</button>' : '');
   // 右の欄のチーム・ラベルはたためる（高さが低い画面で「この試合のクリップ」を出すため。このMacに覚える）
   const foldState = () => { try { return JSON.parse(localStorage.getItem('kfr.anFold') || '{}'); } catch (_) { return {}; } };
   const folded = (k) => (foldState()[k] ? ' folded' : '');
@@ -1372,4 +1372,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.26.0-web-20261229-090204 */
+/* kfr-build:2.26.1-web-20261229-095559 */
