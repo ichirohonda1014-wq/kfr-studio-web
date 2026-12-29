@@ -688,4 +688,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.27.0-web-20261229-114353 */
+/* kfr-build:2.27.1-web-20261229-121300 */

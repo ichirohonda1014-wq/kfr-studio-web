@@ -234,11 +234,6 @@ textarea.inp { resize: vertical; width: 100%; }
 .code .recl { font-size: var(--fs-1); font-weight: 700; }
 .code.rec kbd { background: var(--panel); color: var(--text); }
 /* 最初のクリップの手順（分析の右の欄）。①②は実際の順番 */
-.guide { list-style: none; margin: var(--sp-1) 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-2); font-size: var(--fs-5); font-weight: 700; }
-.guide li { display: flex; gap: var(--sp-2); align-items: center; }
-.guide i { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accbg); color: var(--link); font-style: normal; font-size: var(--fs-3); }
-.guide li.past { color: var(--muted); font-weight: 400; }
-.guide-s { margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-2); }
 .lgrp + .lgrp { margin-top: 6px; }
 .lgh { font-size: var(--fs-1); font-weight: 700; color: var(--muted); margin-bottom: 3px; letter-spacing: .04em; }
 .lgh small { font-weight: 400; margin-left: 6px; font-size: var(--fs-1); }
@@ -1637,4 +1632,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 #anCodesH { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
 #tab-live .lv-head + p { max-width: 760px; line-height: 1.8; }
 
-/* kfr-build:2.27.0-web-20261229-114353 */
+/* kfr-build:2.27.1-web-20261229-121300 */

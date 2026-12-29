@@ -97,7 +97,6 @@ S.views.analyze = (() => {
           <div class="panel${folded('codes')}" data-foldp="codes">
             <div class="phrow">${foldBtn('codes', 'チーム')}<div class="ph" id="anCodesH"></div></div>
             <div class="padbar" id="anPadBar"></div>
-            <div id="anGuide"></div>
             <div class="codegrid" id="anCodes"></div>
           </div>
           <div class="panel${folded('labels')}" data-foldp="labels">
@@ -132,7 +131,7 @@ S.views.analyze = (() => {
     attachScrub($('.vwrap', el), { getPlayer: () => A.player });
 
     // コード・ラベルの欄は別ウィンドウへ移すことがあるので、探し直さずに覚えておく（src/pads.js）
-    A.ui = Object.fromEntries(['anCodesH', 'anGuide', 'anPadBar', 'anCodes', 'anLabelsH', 'anLabelGear', 'anCont', 'anContBar', 'anLabels'].map((id) => [id, $('#' + id)]));
+    A.ui = Object.fromEntries(['anCodesH', 'anPadBar', 'anCodes', 'anLabelsH', 'anLabelGear', 'anCont', 'anContBar', 'anLabels'].map((id) => [id, $('#' + id)]));
     bindEvents();
     new ResizeObserver(() => sizeCanvas()).observe($('#anTLWrap'));
     const side = A.ui.anCodes.closest('.an-side'); let padW = 0;
@@ -433,23 +432,6 @@ S.views.analyze = (() => {
   /** 今のモードの小さな表示（変えるのは試合映像タブの「編集 ▾」から） */
   const modeHint = () => `<small class="mhint" title="分析のモードです。変えるには、試合名の横の「⚙ 分析の設定」を押してください">分析のモード: ${esc(MODES[mode()])}</small>`;
 
-  /** 手順の文。noun=ボタンの呼び方、hows=各ボタンの作り方 [{ how: 'toggle'|'window', pre, post }] */
-  function guideSteps(noun, hows) {
-    const toggles = hows.filter((h) => h.how === 'toggle').length;
-    if (toggles === hows.length) return [`${noun}を押して開始`, 'もう一度押して終了'];
-    if (toggles) return [`${noun}を押すと、クリップを作れます（「押して開始」のボタンは、もう一度押して終了）`];
-    const { pre, post } = hows[0];
-    const same = hows.every((h) => h.pre === pre && h.post === post);
-    return [`${noun}を押すと、${same ? `前${pre}秒〜後${post}秒の` : ''}クリップができます`];
-  }
-  /** この試合の自分のクリップが0本なら大きな手順、1本できた後は小さい1行。記録中は「次に押す」②を目立たせる */
-  function guideHtml(noun, hows) {
-    if (!hows.length) return '';
-    const steps = guideSteps(noun, hows);
-    if (myClips().length) return `<p class="guide-s">${esc(steps.join(' → '))}</p>`;
-    const two = steps.length > 1;
-    return `<ol class="guide">${steps.map((t, i) => `<li${two && i === 0 && recording() ? ' class="past"' : ''}>${two ? `<i>${i + 1}</i>` : ''}<span>${esc(t)}</span></li>`).join('')}</ol>`;
-  }
   function renderCodes() {
     const g = curGame();
     if (!g) return;
@@ -464,7 +446,6 @@ S.views.analyze = (() => {
     if (mode() === 'study') {
       const t = studyTeams(g);
       A.ui.anCodesH.innerHTML = `チーム<div class="hspacer"></div>${modeHint()}`;
-      A.ui.anGuide.innerHTML = guideHtml('チームのボタン', [studyHow('A'), studyHow('B')]);
       if (!pad) A.ui.anCodes.innerHTML = ['A', 'B'].map((side) => {
         const id = 'team:' + side, rec = A.active[id] !== undefined, sh = studyHow(side);
         return `<button class="code team${rec ? ' rec' : ''}" data-team="${side}" aria-pressed="${rec}" style="--c:${esc(sideColor(g, side))}" title="${sh.how === 'toggle' ? '押して開始・もう一度押して終了' : `押した位置の${sh.pre}秒前〜${sh.post}秒後`}">
@@ -476,7 +457,6 @@ S.views.analyze = (() => {
       const lid = gameList(g);
       A.ui.anCodesH.innerHTML = `コード <small>${esc(listName(lid))}${mode() === 'scout' && gameTeamName(g, 'scoutTeam') ? ` ・ ${esc(gameTeamName(g, 'scoutTeam'))}` : ''}</small><div class="hspacer"></div>${modeHint()}<button class="link" data-goto="settings">編集</button>`;
       const cs = activeCodes();
-      A.ui.anGuide.innerHTML = guideHtml('コードのボタン', cs.map((c) => ({ how: c.mode === 'toggle' ? 'toggle' : 'window', pre: c.pre, post: c.post })));
       if (!pad) A.ui.anCodes.innerHTML = cs.map((c) => {
         const rec = A.active[c.id] !== undefined;
         return `<button class="code${rec ? ' rec' : ''}" data-code="${c.id}" aria-pressed="${rec}" style="--c:${esc(c.color)}" title="${c.mode === 'toggle' ? '押して開始・もう一度押して終了' : `押した位置の${c.pre}秒前〜${c.post}秒後`}">
@@ -1394,4 +1374,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.27.0-web-20261229-114353 */
+/* kfr-build:2.27.1-web-20261229-121300 */
