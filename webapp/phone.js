@@ -71,7 +71,7 @@
   function list() {
     const cs = S.db.clips.filter((c) => c.gameId === V.gameId).sort((a, b) => a.start - b.start);
     V.ov.querySelector('.phv-l').innerHTML = `<div class="ph">この試合のクリップ <small>${cs.length}本</small><div class="hspacer"></div>${V.cid ? '<button class="btn xs sec" data-v="whole">続きから試合を見る</button>' : ''}</div>`
-      + (cs.map((c) => `<button class="phv-i${c.id === V.cid ? ' on' : ''}" data-pc="${c.id}"><i class="dot" style="background:${esc(clipColor(c))}"></i><span><b>${lockIcon(c)}${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtTime(c.start)}</em></button>`).join('')
+      + (cs.map((c) => `<button class="phv-i${c.id === V.cid ? ' on' : ''}" data-pc="${c.id}"><i class="dot" style="background:${esc(clipColor(c))}"></i><span><b>${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtTime(c.start)}</em></button>`).join('')
         || '<p class="muted small">この試合のクリップはまだありません。</p>');
   }
   async function openGame(id, t) {
@@ -94,4 +94,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.26.1-web-20261229-095559 */
+/* kfr-build:2.26.2-web-20261229-101842 */

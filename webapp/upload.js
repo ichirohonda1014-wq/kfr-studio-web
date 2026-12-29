@@ -112,4 +112,4 @@ const KFRUpload = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFRUpload;
 
-/* kfr-build:2.26.1-web-20261229-095559 */
+/* kfr-build:2.26.2-web-20261229-101842 */

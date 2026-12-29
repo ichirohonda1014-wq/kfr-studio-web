@@ -448,4 +448,4 @@ const KFRPads = (() => {
   return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.26.1-web-20261229-095559 */
+/* kfr-build:2.26.2-web-20261229-101842 */

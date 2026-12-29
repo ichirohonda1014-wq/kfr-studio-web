@@ -217,4 +217,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.26.1-web-20261229-095559 */
+/* kfr-build:2.26.2-web-20261229-101842 */
