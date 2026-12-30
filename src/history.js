@@ -130,7 +130,9 @@
       }
     }
 
-    return { record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget };
+    const canUndo = (only = () => true) => pending.length > 0 || undo.some((s) => only(s.tag));
+    const canRedo = (only = () => true) => redo.some((s) => only(s.tag));
+    return { record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget, canUndo, canRedo };
   }
 
   /** プレーボード。フレームは1枚ずつ別の項目（f_○○）で、消したフレームは null */
@@ -178,4 +180,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

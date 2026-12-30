@@ -41,6 +41,20 @@
     const url = `https://www.instagram.com/${kind}/${code}/`;
     return { kind, code, url, embed: `${url}embed/` };
   }
+  /** 単体クリップの Instagram リール・投稿情報（なければ null） */
+  const clipReel = (c) => (c && c.reelUrl ? parseReelUrl(c.reelUrl) : null);
+  const isReelClip = (c) => !!clipReel(c);
+  const reelLabel = (r) => (r && r.kind === 'p' ? 'Instagram 投稿' : 'Instagram リール');
+  /** Google ドキュメント風の行頭入力ショートカット判定（IME 非変換中・半角スペース入力時） */
+  function detectShortcut(text, caret) {
+    if (typeof text !== 'string' || typeof caret !== 'number' || caret <= 0) return null;
+    const head = text.slice(0, caret);
+    const mh = /^(#{1,4}) $/.exec(head);
+    if (mh) return { kind: 'heading', lv: mh[1].length, rest: text.slice(caret) };
+    if (/^[-*] $/.test(head)) return { kind: 'list', list: 'ul', rest: text.slice(caret) };
+    if (/^1\. $/.test(head)) return { kind: 'list', list: 'ol', rest: text.slice(caret) };
+    return null;
+  }
   const isMedia = (b) => !!b && ((b.t === 'clip' && !!b.clipId) || (b.t === 'playlist' && !!b.playlistId) || (b.t === 'play' && !!b.playId) || (b.t === 'reel' && !!parseReelUrl(b.reelUrl)));
   const lvOf = (b) => clamp(Math.round(num(b.lv, 1)), 1, MAX_LV);
   const indentOf = (b) => clamp(Math.round(num(b.indent)), 0, MAX_INDENT);
@@ -618,10 +632,10 @@
     return { matched: inName || inBody, inName, inBody, hitCount };
   }
 
-  const KFRPlaybook = { parseReelUrl, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
+  const KFRPlaybook = { parseReelUrl, clipReel, isReelClip, reelLabel, detectShortcut, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

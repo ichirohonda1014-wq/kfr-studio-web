@@ -101,6 +101,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
     settings: () => (isCoach() ? [['コード・ラベルの設定', [undo]]] : []),
     playbook: () => [['プレーブックを書く', [
       ['Return', '次の行'], [L('Shift+Enter'), '見出しのすぐ下に本文の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
+      [pair('Meta+Shift+8', 'Meta+Shift+7'), '箇条書き / 番号付きリスト'], ['# 〜 #### ・ - ・ 1. + Space', '行頭で見出し・リストに変換'],
       ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], undo, ['Esc', '書くのを終える・映像を閉じる'],
     ]], video('映像（開いているとき）')],
     playboard: () => [['プレーボード（プレーを開いているとき）', [
@@ -270,4 +271,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

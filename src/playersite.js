@@ -25,7 +25,7 @@
    * 公開のたびに記録（playerSite.pubFmt）と公開用ファイル（fmt）に残し、自分より新しい形式で公開されていたら
    * 古い版では「選手に反映する」を止める（中身が消える事故を防ぐ。src/siteadmin.js）。項目を足すだけの記録の変更とは別
    */
-  const FORMAT = 2;
+  const FORMAT = 3;
   const KINDS = ['book', 'playlist', 'game'];
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const isPrivate = (x) => !!x && x.visibility === 'private';
@@ -87,8 +87,9 @@
    *   key:   book:<冊>:<見出し>:<クリップ>。見出しごとに「見た」を数えるので、同じクリップでも見出しが違えば別の1件（映像のファイルは1つ）。最初の見出しより前は top
    *   out:   出せない映像の数（消えた・「自分だけ」・映像がない）
    */
-  function bookDoc(db, id, itemOf, prefix) {
+  function bookDoc(db, id, itemOf, prefix, clipTitle = (c) => c.title || 'クリップ') {
     const plays = new Map((db.plays || []).map((p) => [p.id, p]));
+    const clips = new Map((db.clips || []).map((c) => [c.id, c]));
     const pls = new Map((db.playlists || []).map((p) => [p.id, p])), items = new Map(); let out = 0, head = TOP;
     const add = (cid) => { const it = itemOf(cid, head); if (!it) { out++; return ''; } items.set(it.key, it); return it.key; };
     const ref = (m) => {
@@ -98,7 +99,12 @@
         const board = PC.toBoard(rec);
         return { k: 'play', title: rec.title || m.title || 'プレーの図', m: [`${prefix}:${head}:play:${m.id}`], board: { settings: board.settings, data: board.data } };
       }
-      if (m.k === 'clip') { const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null; }
+      if (m.k === 'clip') {
+        const c = clips.get(m.id);
+        const r = c && PB.clipReel(c);
+        if (r && !isPrivate(c)) return { k: 'reel', title: clipTitle(c), ...(c.note ? { note: c.note } : {}), url: r.url, embed: r.embed };
+        const key = add(m.id); return key ? { k: 'clip', title: items.get(key).title, m: [key] } : null;
+      }
       const pl = pls.get(m.id); if (!pl || isPrivate(pl)) { out++; return null; }
       const got = rowsOf(pl).flatMap((r) => r.items.map((cid) => ({ key: add(cid), n: r.name }))).filter((x) => x.key);
       if (!got.length) return null;
@@ -156,14 +162,16 @@
     const media = {};
     const bundles = [];
     const clipItem = (c, key, extra) => {
+      const r = PB.clipReel(c);
+      if (r) return { key, kind: 'reel', title: clipTitle(c), note: c.note || '', url: r.url, embed: r.embed, ...extra };
       const src = SH.cutRel(c); const title = clipTitle(c); const marks = KM ? KM.forShare(c, true) : [];
       media[src] = { type: 'cut', id: c.id, gameId: c.gameId, rel: videoOf(games.get(c.gameId)), start: num(c.start), end: num(c.end), title };
       return { key, kind: 'clip', title, note: c.note || '', src, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), ...extra, ...(marks.length ? { marks } : {}) };
     };
-    const usable = (c) => c && !isPrivate(c) && videoOf(games.get(c.gameId));
+    const usable = (c) => c && !isPrivate(c) && (!!PB.clipReel(c) || !!videoOf(games.get(c.gameId)));
     const outs = {};
     for (const { id, obj: bk } of only ? [{ id: itemId('book', only.id), obj: only }] : shown(db, 'book')) {
-      const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; }, id);
+      const { doc, items, out } = bookDoc(db, bk.id, (cid, head) => { const c = clips.get(cid); return usable(c) ? clipItem(c, `${id}:${head}:${cid}`) : null; }, id, clipTitle);
       outs[id] = out;
       if (doc.length) bundles.push({ id, kind: 'book', cat: bk.kind === 'stock' ? 'stock' : 'base', title: bk.name || '', items, doc });
     }
@@ -288,4 +296,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

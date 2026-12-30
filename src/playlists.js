@@ -109,9 +109,9 @@ S.views.playlists = (() => {
   const el = $('#tab-playlists');
   // cur: 今のプレイリスト、now: 再生中 { rowId, cid }、sel: 選んだブロック（右クリック・Delete 用）
   // stage: 'list'（プレイリスト一覧）/ 'edit'（プレイリストの中の編集）
-  const L = { cur: null, built: false, player: null, now: null, playing: false, drag: null, owner: '', q: '', sel: null, stage: 'list', capState: '', capCid: '' };
+  const L = { cur: null, built: false, player: null, now: null, playing: false, drag: null, owner: '', q: '', sel: null, stage: 'list', capState: '', capCid: '', reelSrc: '' };
   const scale = () => { try { return +localStorage.getItem('kfr.plBlockScale') || 1.6; } catch (_) { return 1.6; } };
-  const blockW = (c) => Math.max(10, Math.min(170, (c.end - c.start) * scale()));
+  const blockW = (c) => (isReelClip(c) ? Math.max(48, Math.min(170, 20 * scale())) : Math.max(10, Math.min(170, (c.end - c.start) * scale())));
   const curPl = () => get('playlists', L.cur);
 
   function build() {
@@ -214,7 +214,8 @@ S.views.playlists = (() => {
     const rows = plRows(p);
     const ids = rows.flatMap((r) => r.items);
     const cs = ids.map((id) => clips.get(id)).filter(Boolean);
-    return { rows, n: cs.length, hidden: ids.length - cs.length, dur: cs.reduce((t, c) => t + (c.end - c.start), 0), first: cs.length ? cs[0].id : '' };
+    const firstVid = cs.find((c) => !isReelClip(c));
+    return { rows, n: cs.length, hidden: ids.length - cs.length, dur: cs.reduce((t, c) => t + (isReelClip(c) ? 0 : (c.end - c.start)), 0), first: firstVid ? firstVid.id : '' };
   }
   const PL_SORTS = KFRGameSearch.PL_SORTS;
   /** 並べ替えはこの端末に覚える */
@@ -321,6 +322,7 @@ S.views.playlists = (() => {
           <div class="plplayer">
             <div class="plclip" id="plClip"></div>
             <div class="vwrap"><video id="plVideo" preload="auto"></video><div class="vmsg hidden" id="plMsg"></div><div class="pltelop" id="plTelop"></div></div>
+            <div class="pl-reel hidden" id="plReel"><div class="pl-reel-bar"><span class="muted small" id="plReelKind">Instagram</span><button class="btn xs sec" data-a="openreel">Instagram で開く ↗</button></div><iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram"></iframe></div>
             <div class="plseek" id="plSeek"><div class="fill"></div><div class="head"></div></div>
             <div class="pltrans">
               <button class="tp" data-a="prev" title="前のクリップ（⇧Tab）" aria-label="前のクリップ">${ICON.first}</button>
@@ -410,10 +412,11 @@ S.views.playlists = (() => {
       const bg = r.color || '';
       const blocks = r.items.map((id) => {
         const c = get('clips', id); if (!c) return '';
-        const col = code(c.codeId) || c.side ? clipColor(c) : (bg && bg !== '#000000' ? bg : '#C9CED8');
-        const cls = ['blk', L.sel && L.sel.cid === id ? 'sel' : '', L.now && L.now.cid === id ? 'cur' : ''].join(' ');
-        const tip = `${clipTitle(c)}  ${fmtDur(c.end - c.start)}${c.note ? '\nキャプション: ' + c.note.slice(0, 80) : ''}`;
-        if (window.KFR_PHONE) return `<div class="${cls}" data-cid="${c.id}"><i class="dot" style="background:${esc(col)}"></i><span><b>${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="mono">${fmtDur(c.end - c.start)}</em></div>`; // スマホ: 色の帯ではなく、題名の一覧
+        const rl = clipReel(c);
+        const col = code(c.codeId) || c.side ? clipColor(c) : rl ? '#E1306C' : (bg && bg !== '#000000' ? bg : '#C9CED8');
+        const cls = ['blk', rl ? 'blk-ig' : '', L.sel && L.sel.cid === id ? 'sel' : '', L.now && L.now.cid === id ? 'cur' : ''].filter(Boolean).join(' ');
+        const tip = `${clipTitle(c)}  ${rl ? reelLabel(rl) : fmtDur(c.end - c.start)}${c.note ? '\nキャプション: ' + c.note.slice(0, 80) : ''}`;
+        if (window.KFR_PHONE) return `<div class="${cls}" data-cid="${c.id}"><i class="dot" style="background:${esc(col)}"></i><span><b>${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="${rl ? 'small muted' : 'mono'}">${rl ? (rl.kind === 'p' ? '投稿' : 'リール') : fmtDur(c.end - c.start)}</em></div>`; // スマホ: 色の帯ではなく、題名の一覧
         return `<div class="${cls}" draggable="true" data-cid="${c.id}" title="${esc(tip)}" style="width:${blockW(c)}px;background:${esc(col)}">${c.note ? '<i class="nt"></i>' : ''}<span class="bn">${esc(clipTitle(c))}</span></div>`;
       }).join('');
       const n = r.items.filter((id) => get('clips', id)).length;
@@ -445,6 +448,14 @@ S.views.playlists = (() => {
   }
   function findNow() { const q = queue(); return { q, i: L.now ? q.findIndex((x) => x.cid === L.now.cid && x.rowId === L.now.rowId) : -1 }; }
 
+  function clearPlReel() {
+    const rb = $('#plReel'), ifr = rb && rb.querySelector('iframe');
+    if (rb) rb.classList.add('hidden');
+    if (ifr && L.reelSrc) { ifr.removeAttribute('src'); L.reelSrc = ''; }
+    const vw = $('.plplayer .vwrap'), sk = $('#plSeek');
+    if (vw) vw.classList.remove('hidden');
+    if (sk) sk.classList.remove('hidden');
+  }
   async function playItem(rowId, cid, auto = true) {
     const c = get('clips', cid); if (!c || !L.player) return;
     saveCaption(false);
@@ -454,6 +465,18 @@ S.views.playlists = (() => {
     $$('#plRows .prow[data-row]').forEach((row) => row.classList.toggle('cur-row', row.dataset.row === rowId));
     showInfo();
     const blk = $(`#plRows .blk[data-cid="${cid}"]`); if (blk) blk.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const rl = clipReel(c);
+    if (rl) {
+      L.player.unload();
+      const vw = $('.plplayer .vwrap'), sk = $('#plSeek'), rb = $('#plReel'), ifr = rb && rb.querySelector('iframe'), rk = $('#plReelKind');
+      if (vw) vw.classList.add('hidden');
+      if (sk) sk.classList.add('hidden');
+      if (rb) rb.classList.remove('hidden');
+      if (rk) rk.textContent = reelLabel(rl);
+      if (ifr && L.reelSrc !== rl.embed) { ifr.src = L.reelSrc = rl.embed; }
+      return;
+    }
+    clearPlReel();
     const ok = await L.player.playRange(c.gameId, c.start, c.end, { loop: $('#plLoop').checked, autoplay: auto, onEnd: () => { if (L.playing && $('#plAuto').checked) step(1); } });
     if (ok && !auto) L.player.offerPlay();
   }
@@ -480,8 +503,9 @@ S.views.playlists = (() => {
     const rows = plRows(pl);
     const prog = plProgress(rows, L.now, (id) => !!get('clips', id));
     const c = L.now && get('clips', L.now.cid);
+    const rl = clipReel(c);
     showTelop();
-    const gt = c ? (game(c.gameId) || {}).title || '' : '';
+    const gt = c ? (rl ? reelLabel(rl) : (game(c.gameId) || {}).title || '') : '';
     const ct = c ? clipTitle(c) : '';
     const rowDot = prog.rowColor ? `<i style="background:${esc(prog.rowColor)}"></i>` : '';
     $('#plClip').innerHTML = c
@@ -491,6 +515,7 @@ S.views.playlists = (() => {
         + (gt && gt !== ct ? `<span class="muted" title="${esc(gt)}">${esc(gt)}</span>` : '')
       : `<span class="muted">${prog.total ? `全${prog.total}本 ・ クリップを押すと再生します` : 'クリップを入れると再生できます'}</span>`;
     const tr = plTransportState(prog);
+    if (rl) { tr.b5 = true; tr.toggle = true; tr.f5 = true; }
     for (const [a, v] of Object.entries(tr)) {
       const btn = $(`.pltrans [data-a="${a}"]`);
       if (btn) btn.disabled = v;
@@ -523,7 +548,7 @@ S.views.playlists = (() => {
       : '<span class="muted">クリップを押して選ぶと、ここで動かせます</span>';
     const off = { cprev: !p || p.i <= 0, cnext: !p || p.i >= p.n - 1, crow: !p || p.rows.length < 2, crm: !p };
     for (const [a, v] of Object.entries(off)) box.querySelector(`[data-a="${a}"]`).disabled = v;
-    const mk = $('#plMarks'); mk.classList.toggle('hidden', !isCoach()); mk.disabled = !(L.now && get('clips', L.now.cid));
+    const mk = $('#plMarks'); mk.classList.toggle('hidden', !isCoach()); mk.disabled = !(L.now && get('clips', L.now.cid) && !isReelClip(get('clips', L.now.cid)));
   }
   /** 映像の左下のテロップ: Aa の行は「#番号 行名」（大きい文字）、キャプションがあれば小さい文字で */
   function showTelop(capText) {
@@ -565,6 +590,12 @@ S.views.playlists = (() => {
 
   function updTime() {
     const c = L.now && get('clips', L.now.cid); if (!c || !L.player || !$('#plRel')) return;
+    if (isReelClip(c)) {
+      $('#plRel').textContent = 'Instagram';
+      $('#plAbs').textContent = '—';
+      $('#plSeek .fill').style.width = '0%'; $('#plSeek .head').style.left = '0%';
+      return;
+    }
     const t = L.player.time; const len = Math.max(0.01, c.end - c.start); const rel = clamp(t - c.start, 0, len);
     $('#plRel').textContent = `${fmtTime(rel)} / ${fmtTime(len)}`;
     $('#plAbs').textContent = fmtTime(t);
@@ -608,6 +639,7 @@ S.views.playlists = (() => {
   /** 一覧に戻る */
   function backToList() {
     saveCaption(false);
+    clearPlReel();
     L.playing = false; if (L.player) L.player.pause();
     L.stage = 'list'; render();
   }
@@ -685,8 +717,11 @@ S.views.playlists = (() => {
     const s = S.db.settings;
     const q = queue();
     if (!q.length) return toast('書き出すクリップがありません');
-    const nTitle = new Set(q.filter((x) => x.row.showTitle).map((x) => x.rowId)).size;
-    const nCap = q.filter((x) => (get('clips', x.cid).note || '').trim()).length;
+    const vidQ = q.filter((x) => !isReelClip(get('clips', x.cid)));
+    const igCount = q.length - vidQ.length;
+    if (!vidQ.length) return toast('Instagram のクリップは動画ファイルとして書き出せません', '', 6000);
+    const nTitle = new Set(vidQ.filter((x) => x.row.showTitle).map((x) => x.rowId)).size;
+    const nCap = vidQ.filter((x) => (get('clips', x.cid).note || '').trim()).length;
     const direct = !window.KFR_WEB || await api.canConvert();
     const r = await modal('1本の動画に書き出し', `
       <div class="row2">
@@ -695,20 +730,21 @@ S.views.playlists = (() => {
       </div>
       <label class="ck"><input type="checkbox" name="telop" ${nTitle || nCap ? 'checked' : 'disabled'} ${S.font ? '' : 'disabled'}> テロップを入れる（Aa を付けた行の「#番号 行名」${nTitle}行・キャプション ${nCap}本）</label>
       <label class="ck"><input type="checkbox" name="burn" ${s.burnTitle ? 'checked' : ''} ${S.font ? '' : 'disabled'}> 各クリップの最初の3秒にクリップのタイトルを表示（テロップを入れるクリップは除く）</label>
-      <p class="muted small">${window.KFR_WEB && direct ? '元の試合映像から直接書き出します。終わるまでこの画面を開いたままにしてください。' : window.KFR_WEB ? '<b>このブラウザでは、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${q.length}本・${fmtTime(q.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>
+      <p class="muted small">${window.KFR_WEB && direct ? '元の試合映像から直接書き出します。終わるまでこの画面を開いたままにしてください。' : window.KFR_WEB ? '<b>このブラウザでは、再生しながら録画して書き出します。</b>再生と同じ時間がかかるので、終わるまでこの画面を開いたままにしてください（ほかのタブにすると止まります）。できた動画はブラウザのダウンロードに保存されます。' : '元の試合映像から直接書き出すので、画質は落ちません。'}${vidQ.length}本・${fmtTime(vidQ.reduce((t, x) => { const c = get('clips', x.cid); return t + c.end - c.start; }, 0))}</p>
+      ${igCount ? `<p class="muted small">※ Instagram のクリップ ${igCount}本は動画の書き出しには含まれません。</p>` : ''}
       <p class="muted small">※ 止める印・コメント・描画は書き出した動画には含まれません。</p>`,
     [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB && !KFR_WEB.canPick() ? '書き出す' : '書き出し先を選ぶ…', '']]);
     if (r.act !== 'ok') return;
-    if (!q.length) return toast('書き出すクリップがありません');
+    if (!vidQ.length) return toast('書き出すクリップがありません');
     const opts = { exportPreset: r.vals.preset, gapSeconds: parseFloat(r.vals.gap) || 0, burnTitle: !!r.vals.burn };
     setSetting(opts);
     const out = await api.pickSave(pl.name);
     if (!out) return;
     const jobId = startJob('プレイリスト書き出し', { retry: () => exportPl(curPl() || pl), retryLabel: 'やり直す', hint: 'プレイリストはそのままです。もう一度書き出せます' });
     try {
-      const items = clipItems(q.map((x) => x.cid));
+      const items = clipItems(vidQ.map((x) => x.cid));
       if (r.vals.telop) items.forEach((it, i) => {
-        const x = q[i]; const cap = (get('clips', x.cid).note || '').trim();
+        const x = vidQ[i]; const cap = (get('clips', x.cid).note || '').trim();
         const text = x.row.showTitle ? `#${x.num} ${x.row.name || ''}`.trim() : '';
         if (text || cap) it.telop = { text, sub: cap };
       });
@@ -760,6 +796,7 @@ S.views.playlists = (() => {
       toast(`行「${r.name}」を削除しました${detail}`, '', 7000, ['元に戻す', () => runHistory(true, step)]);
     }
     if (act === 'rowmenu') await rowMenu(rowId, a);
+    if (act === 'openreel' && L.now) { const rl = clipReel(get('clips', L.now.cid)); if (rl) api.openExternal(rl.url); }
     if (act === 'marks' && L.now) await editMarks(L.now.cid);
     if (act === 'cprev' || act === 'cnext' || act === 'crow' || act === 'crm') {
       const p = pick(); if (!p) return;
@@ -802,10 +839,12 @@ S.views.playlists = (() => {
     showPick();
     const p = pick(); if (!p) return;
     const others = rowChoices(rowId);
-    const v = await popMenu(b, [{ label: '再生', value: 'play' }, ...(isCoach() && !window.KFR_PHONE ? [{ label: '止める印・描画', value: 'marks' }] : []), { label: 'プレイリストから外す（Delete）', value: 'rm' },
+    const rl = clipReel(p.c);
+    const v = await popMenu(b, [{ label: '再生', value: 'play' }, ...(rl ? [{ label: 'Instagram で開く ↗', value: 'openreel' }] : []), ...(!rl && isCoach() && !window.KFR_PHONE ? [{ label: '止める印・描画', value: 'marks' }] : []), { label: 'プレイリストから外す（Delete）', value: 'rm' },
       ...(p.n > 1 ? [{ sep: true }] : []), ...(p.i > 0 ? [{ label: '← 前へ動かす', value: 'left' }] : []), ...(p.i < p.n - 1 ? [{ label: '後ろへ動かす →', value: 'right' }] : []),
       ...(others.length ? [{ sep: true }, { head: '別の行へ移す' }, ...others] : [])]);
     if (v === 'play') playItem(rowId, cid);
+    if (v === 'openreel' && rl) api.openExternal(rl.url);
     if (v === 'marks') await editMarks(cid);
     if (v === 'rm') removeClip(rowId, cid);
     if (v === 'left' || v === 'right') moveClip(rowId, cid, v === 'left' ? -1 : 1);
@@ -819,12 +858,13 @@ S.views.playlists = (() => {
     if ((c === 'Tab' || c === 'Shift+Tab') && L.now) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 再生中でないときは、ふつうの Tab
     if ((c === 'Delete' || c === 'Backspace') && L.sel) { e.preventDefault(); removeClip(L.sel.rowId, L.sel.cid); return; }
     if ((c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') && !L.now) { e.preventDefault(); if (!e.repeat) playAll(); return; }
+    if (L.now && isReelClip(get('clips', L.now.cid))) return;
     handlePlayerKey(e, L.player, { onToggle: toggle, keepRange: true });
   }
 
   onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels', 'siteItems', 'playerSite'].includes(w)) render(); });
 
-  return { show: render, hide: () => { saveCaption(false); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
+  return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

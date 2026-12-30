@@ -526,6 +526,7 @@
         /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/embed\/$/.test(r.embed) &&
         /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/$/.test(r.url));
     };
+    var reelKind = function (r) { return r && r.url && /\/p\//.test(r.url) ? 'Instagram 投稿' : 'Instagram リール'; };
     var refOf = function (id) { var p = id.split('.'), r = doc[+p[0]]; return p[1] === 'v' ? r : p[1] === 'l' ? r.links[+p[2]] : r.more[+p[2]]; };
     var mark = function (s) { return esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>'); };
     // 検索: w 言葉、hits 当たった行、at 今の行（hits の何番目か）、show 出す行（当たった行と、その上の見出し・親の行）、only 当たった行だけを出す
@@ -544,7 +545,7 @@
       if (r.k === 'play') return '<button class="p-dv" data-v="' + id + '"><i>▶</i><span><b>' + esc(r.title || 'プレーの図') + '</b><small>プレーの図</small></span><em>' + (SEEN[r.m[0]] ? '✓' : '') + '</em></button>';
       if (r.k === 'reel') {
         if (!safeReel(r)) return '';
-        return '<button class="p-dv p-dv-reel" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || 'Instagram リール') + '</b><small>Instagram リール</small></span><em></em></button>';
+        return '<button class="p-dv p-dv-reel" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || reelKind(r)) + '</b><small>' + reelKind(r) + '</small></span><em></em></button>';
       }
       var l = clipsOf(r), left = l.filter(function (x) { return !SEEN[x.it.key]; }).length;
       return '<button class="p-dv' + (r._u >= 2 ? ' u' + r._u : '') + '" data-v="' + id + '"' + (l.length ? '' : ' disabled') + '><i>' + (l.length ? '▶' : '…') + '</i><span><b>' + esc(r.title || '映像') + '</b>' +
@@ -756,8 +757,9 @@
       if (r && r.k === 'reel') {
         if (!safeReel(r)) return;
         box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
-        box.innerHTML = '<div class="p-top"><button class="back" id="pClose">× 閉じる</button><div class="ttl">' + esc(r.title || 'Instagram リール') + '</div><a class="back p-ext" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Instagram ↗</a></div>' +
-          '<div class="p-reel"><iframe src="' + esc(r.embed) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram リール"></iframe></div>' +
+        box.innerHTML = '<div class="p-top"><button class="back" id="pClose">× 閉じる</button><div class="ttl">' + esc(r.title || reelKind(r)) + '</div><a class="back p-ext" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Instagram ↗</a></div>' +
+          '<div class="p-reel"><iframe src="' + esc(r.embed) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="' + reelKind(r) + '"></iframe></div>' +
+          (r.note ? '<div class="p-point"><div class="lbl">コーチのひとこと</div><div class="nt">' + esc(r.note) + '</div></div>' : '') +
           '<button class="p-dbox-close" id="pCloseBot">× 映像を閉じる</button>';
         $('pClose').onclick = $('pCloseBot').onclick = closeVideo;
         unread();
@@ -858,14 +860,19 @@
   }
 
   /** box: 映像を出す場所（なければ画面全体）。o.close: 文書の中で開いたときの「閉じる」 */
+  function isSafeReel(it) {
+    return !!(it && it.kind === 'reel' && typeof it.embed === 'string' && typeof it.url === 'string' &&
+      /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/embed\/$/.test(it.embed) &&
+      /^https:\/\/www\.instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]{5,40}\/$/.test(it.url));
+  }
   function startPlayer(o, box) {
     var rate = +(ls('kfrp.rate') || 1); if (SPEEDS.indexOf(rate) < 0) rate = 1;
     var stepSec = o.kind === 'game' ? 10 : 3;
-    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, started: false, waitT: 0, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: !!o.touched, held: false, covPrev: null, pend: null, posOk: false, posAt: 0 };
+    P = { o: o, items: o.items, i: 0, rate: rate, loop: false, src: '', raf: 0, waitT: 0, reelT: 0, started: false, log: [], t0: Date.now(), mkPrev: 0, mkT: 0, sent: {}, touched: !!o.touched, held: false, covPrev: null, pend: null, posOk: false, posAt: 0 };
     (box || app).innerHTML =
       '<div class="p-top">' + (o.close ? '<button class="back" id="pClose">× 閉じる</button>' : '') + (o.back ? '<button class="back" id="pBack">‹ 一覧</button>' : '') + '<div class="ttl">' + esc(o.title) + '</div><span class="p-seen-chip" id="pSeenChip" style="display:none">✓ 確認済み</span><div class="cnt" id="pCnt"></div></div>' +
       (o.close ? '' : offlineBar() + lineNote()) +
-      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">印で止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div><div class="p-flash" id="pFlash" style="display:none"></div></div>' +
+      '<div class="p-stage"><video id="pv" playsinline webkit-playsinline preload="metadata"></video><div class="p-reel p-reel-in" id="pReelBox" style="display:none"><iframe id="pReelFrame" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram"></iframe><div class="p-reel-act"><a class="p-btn" id="pReelLink" target="_blank" rel="noopener noreferrer">Instagram で開く ↗</a></div></div><div class="p-mk" id="pMk" style="display:none"></div><button class="p-stop" id="pStop" style="display:none">印で止める</button><div class="p-cover" id="pCover"><button id="pBig" aria-label="再生">▶</button></div><div class="p-vc"><button id="pSound"></button><button id="pFull">⛶ 全画面</button></div><div class="p-flash" id="pFlash" style="display:none"></div></div>' +
       '<div class="p-cont" id="pCont" style="display:none"></div>' +
       '<div class="p-point" id="pPoint"><div class="lbl" id="pLbl">コーチのひとこと</div><div class="it" id="pTitle"></div><div class="nt" id="pNote"></div></div>' +
       '<div class="p-bar"><input type="range" id="pSeek" min="0" max="1" step="0.05" value="0"><div class="p-time"><span id="pNow">0:00</span><span id="pLen">0:00</span></div></div>' +
@@ -882,6 +889,8 @@
     if (!o.close) { syncOfflineBar(); bindLineNote(); }
     if (o.back) $('pBack').onclick = function () { setHash({}); };
     if (o.close) $('pClose').onclick = o.close;
+    var rlLink = $('pReelLink');
+    if (rlLink) rlLink.onclick = function () { if (P) { var it = cur(); P.touched = true; if (isSafeReel(it)) { clipDone(it); markSeen(it.key); renderItems(); } } };
     $('pBig').onclick = function () { play(); };
     $('pSound').onclick = function () { SOUND = v.muted; v.muted = !SOUND; soundBtn(); };
     $('pFull').onclick = function () { fullscreen(); };
@@ -985,7 +994,9 @@
   function stopPlayer() {
     if (!P) return;
     savePos();
-    var v = P.v; cancelAnimationFrame(P.raf); clearTimeout(P.waitT); clearTimeout(P.dogT); clearTimeout(P.stallT); P = null;
+    var v = P.v, rf = document.getElementById('pReelFrame');
+    cancelAnimationFrame(P.raf); clearTimeout(P.waitT); clearTimeout(P.dogT); clearTimeout(P.stallT); clearTimeout(P.reelT); P = null;
+    if (rf) rf.removeAttribute('src');
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
   }
   function cur() { return P.items[P.i]; }
@@ -1035,6 +1046,7 @@
   function setItem(i, autoplay) {
     var it = P.items[i]; if (!it) return;
     P.i = i; P.ended = false; P.held = false; P.covPrev = null;
+    clearTimeout(P.reelT);
     document.getElementById('pEnd').innerHTML = '';
     document.getElementById('pTitle').textContent = it.title || '';
     document.getElementById('pNote').textContent = it.note || '';
@@ -1045,8 +1057,34 @@
     document.getElementById('pPrev').disabled = false;
     document.getElementById('pNext').disabled = i >= P.items.length - 1;
     renderItems();
-    var v = P.v;
+    var v = P.v, rbox = document.getElementById('pReelBox'), rf = document.getElementById('pReelFrame'), rlink = document.getElementById('pReelLink');
+    var bar = document.querySelector('.p-bar'), spd = document.getElementById('pSpeed'), vc = document.querySelector('.p-vc'), vh = document.getElementById('pVhint');
+    var isReel = isSafeReel(it);
+    ['pBack3', 'pPlay', 'pFwd3', 'pLoop'].forEach(function (id) { var x = document.getElementById(id); if (x) x.style.display = isReel ? 'none' : ''; });
+    if (bar) bar.style.display = isReel ? 'none' : '';
+    if (spd) spd.style.display = isReel ? 'none' : '';
+    if (vc) vc.style.display = isReel ? 'none' : '';
+    if (vh) vh.style.display = isReel ? 'none' : '';
     P.pend = null; P.posOk = false; contNote(0);
+    if (isReel) {
+      clearTimeout(P.waitT); clearTimeout(P.dogT); clearTimeout(P.stallT); cancelAnimationFrame(P.raf);
+      P.src = '';
+      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
+      v.style.display = 'none';
+      showCover('');
+      if (rbox) rbox.style.display = '';
+      if (rf) rf.src = it.embed;
+      if (rlink) rlink.href = it.url;
+      var meReel = P;
+      P.reelT = setTimeout(function () {
+        if (P !== meReel || cur() !== it || !P.touched || document.hidden) return;
+        clipDone(it); if (!SEEN[it.key]) { markSeen(it.key); renderItems(); }
+      }, 3000);
+      return;
+    }
+    if (rbox) rbox.style.display = 'none';
+    if (rf) rf.removeAttribute('src');
+    v.style.display = '';
     var go = function () {
       var back = keepsPos() ? resumeAt((ls('kfrp.pos') || {})[it.key], it.skip, endOf(it)) : 0;
       // まだ再生が始まっていないときは、始まってから動かす（iPhone は、止まったまま位置を動かすと再生が始まらないことがある）
@@ -1090,7 +1128,7 @@
     un.style.display = isSite() && P.o.kind === 'playlist' && nextUnseen() >= 0 ? '' : 'none';
     un.textContent = '未確認のクリップへ（' + left + '）';
     document.getElementById('pItems').innerHTML = P.items.map(function (x, i) {
-      var len = x.e != null ? fmt(x.e - x.s) : '';
+      var len = x.kind === 'reel' ? 'Instagram' : x.e != null ? fmt(x.e - x.s) : '';
       var rows = P.o.rows || [], head = rows[x.r] && rows.length + (rows[0].name === 'クリップ' ? 0 : 1) > 1 && (!i || P.items[i - 1].r !== x.r); // 行の名前（1行だけで初めの名前のままなら出さない）
       return (head ? '<div class="p-row">' + esc(rows[x.r].name || '（無題）') + '</div>' : '') + '<button class="p-item' + (i === P.i ? ' cur' : '') + '" data-i="' + i + '"><span class="n">' + (i + 1) + '</span><span class="x">' + esc(x.title || '') + '</span><span class="d">' + len + '</span><span class="ok">' + (SEEN[x.key] ? '✓' : isSite() && P.o.kind === 'playlist' ? '<i class="p-dot" title="まだ見ていません"></i>' : '') + '</span></button>';
     }).join('');
@@ -1183,4 +1221,4 @@
   start();
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

@@ -5,7 +5,7 @@ S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
     fopen: new Set(), helpOpen: false, games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
-    sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true,
+    sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true, reelSrc: '',
     listed: [], limit: 0, cond: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
     view: 'list', cell: null, stats: null, statIds: null, // 集計表: view は 'list'/'stats'、cell は選んだマス、statIds は「一覧で見る」の絞り込み { name, ids }
   };
@@ -24,6 +24,7 @@ S.views.clips = (() => {
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
             </select>
             ${window.KFR_WEB ? '<button class="btn sec phone-only" id="clFilterBtn">絞り込み</button>' : ''}
+            <button class="btn sec" id="clAddReel" title="Instagram のリール・投稿のリンクを単体クリップとして追加">＋ Instagramを追加</button>
             <button class="btn" id="clUpload" title="短い動画をクリップとしてそのまま追加">＋ クリップをアップロード</button>
           </div>
           <div class="cl-active" id="clActive"></div>
@@ -34,6 +35,7 @@ S.views.clips = (() => {
         <div class="vsplit" id="clVSplit2" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
         <aside class="cl-prev">
           <div class="vwrap sm"><video id="clVideo" preload="auto"></video><div class="vmsg hidden" id="clMsg"></div></div>
+          <div class="cl-reel hidden" id="clReel"><iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram"></iframe></div>
           <div class="pctl">
             <button data-p="prev" title="前のクリップ (⇧Tab)">◀ 前</button>
             <button data-p="back" title="3秒戻る">«3</button>
@@ -61,7 +63,7 @@ S.views.clips = (() => {
   // ---------------------------------------------------------------- 絞り込み
   function matches(c, find) { // find: 検索の言葉を見る関数（言葉がなければ null）
     if (C.statIds && !C.statIds.ids.has(c.id)) return false;
-    if (C.games.size && !C.games.has(c.gameId) && !(C.games.has('__single') && isSingle(game(c.gameId)))) return false;
+    if (C.games.size && !C.games.has(c.gameId) && !(C.games.has('__single') && isSingle(game(c.gameId))) && !(C.games.has('__instagram') && isReelClip(c))) return false;
     if (C.codes.size && !C.codes.has(c.codeId || '')) return false;
     if (C.teams.size && !C.teams.has(clipTeam(c))) return false;
     if (C.owners.size && !C.owners.has(c.createdBy || '')) return false;
@@ -69,7 +71,8 @@ S.views.clips = (() => {
     if (C.labels.size) { const ls = c.labels || []; for (const l of C.labels) if (!ls.includes(l)) return false; }
     if (find) {
       const g = game(c.gameId) || {};
-      if (!find([clipTitle(c), c.note, g.title, g.opponent, clipTeam(c), (code(c.codeId) || {}).name, c.period, ...(c.labels || []).map((id) => (label(id) || {}).name)])) return false;
+      const r = clipReel(c);
+      if (!find([clipTitle(c), c.note, g.title, g.opponent, clipTeam(c), (code(c.codeId) || {}).name, c.period, r ? `${reelLabel(r)} ${c.reelUrl}` : '', ...(c.labels || []).map((id) => (label(id) || {}).name)])) return false;
     }
     return true;
   }
@@ -102,7 +105,7 @@ S.views.clips = (() => {
   }
   function useFilter(id) {
     const f = savedFilters().find((x) => x.id === id); if (!f) return;
-    const { cond, gone } = SF.clean(f.cond, { games: (x) => x === '__single' || !!game(x), codes: (x) => x === '' || !!code(x), labels: (x) => !!label(x) });
+    const { cond, gone } = SF.clean(f.cond, { games: (x) => x === '__single' || x === '__instagram' || !!game(x), codes: (x) => x === '' || !!code(x), labels: (x) => !!label(x) });
     if (SF.empty(cond)) return toast(`「${f.name}」の試合・コード・ラベルは、もうありません`, 'err');
     if (SF.same(cond, SF.pack(C))) return clearFilter(); // もう一度押すと外す
     for (const k of ['games', 'codes', 'labels', 'teams', 'owners']) C[k] = new Set(cond[k]);
@@ -130,6 +133,7 @@ S.views.clips = (() => {
       owner: (id) => (id === S.me ? '自分' : userName(id) || '不明'),
       game: (id) => {
         if (id === '__single') return 'アップロードしたクリップ';
+        if (id === '__instagram') return 'Instagram';
         const g = game(id); if (!g) return '不明な試合';
         return `${g.date ? g.date.slice(5).replace('-', '/') + ' ' : ''}${g.title}`;
       },
@@ -174,7 +178,8 @@ S.views.clips = (() => {
     add('vis', '公開範囲', [['all', '全員に公開'], ['private', '🔒 自分だけ']].map(([v, n]) => ({ on: C.vis === v, attr: `data-fv="${v}"`, label: n, n: num(T.vis, v) })), C.vis ? 1 : 0);
     add('owner', '作成者', owners.map((o) => ({ on: C.owners.has(o), attr: `data-fo="${esc(o)}"`, label: o === S.me ? '自分' : userName(o) || '不明', n: num(T.owner, o) })), C.owners.size);
     add('game', '試合', [...games.map((g) => ({ on: C.games.has(g.id), attr: `data-fg="${g.id}"`, label: `${g.date ? g.date.slice(5).replace('-', '/') + ' ' : ''}${g.title}`, n: num(T.game, g.id) })),
-      { on: C.games.has('__single'), attr: 'data-fg="__single"', label: 'アップロードしたクリップ', n: T.single }], C.games.size);
+      { on: C.games.has('__single'), attr: 'data-fg="__single"', label: 'アップロードしたクリップ', n: T.single },
+      { on: C.games.has('__instagram'), attr: 'data-fg="__instagram"', label: 'Instagram', n: T.instagram }], C.games.size);
     add('code', 'コード', [...sorted('codes').map((x) => ({ on: C.codes.has(x.id), attr: `data-fc="${x.id}"`, label: x.name, color: x.color, n: num(T.code, x.id) })),
       { on: C.codes.has(''), attr: 'data-fc=""', label: '（コードなし）', color: '#6E7891', n: num(T.code, '') }], C.codes.size);
     add('team', 'チーム', teams.map((t) => ({ on: C.teams.has(t), attr: `data-ft="${esc(t)}"`, label: t, n: num(T.team, t) })), C.teams.size);
@@ -233,8 +238,8 @@ S.views.clips = (() => {
     { k: 'owner', head: '投稿者', w: 'minmax(56px, .65fr)', has: (c) => !!c.createdBy, cell: (c) => `<span class="small cl-owner" title="投稿者: ${esc(ownerName(c))}">${esc(ownerName(c))}</span>` },
     { k: 'team', head: 'チーム', w: 'minmax(64px, .8fr)', has: (c) => !!clipTeam(c), cell: (c) => `<span class="small cl-trunc" title="チーム: ${esc(clipTeam(c))}">${esc(clipTeam(c))}</span>` },
     { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
-    { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) ? '' : fmtTime(c.start)}</span>` },
-    { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => `<span class="mono">${fmtDur(c.end - c.start)}</span>` },
+    { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}) && !isReelClip(c), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) || isReelClip(c) ? '' : fmtTime(c.start)}</span>` },
+    { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => { const r = clipReel(c); return r ? `<span class="small muted">${r.kind === 'p' ? '投稿' : 'リール'}</span>` : `<span class="mono">${fmtDur(c.end - c.start)}</span>`; } },
     { k: 'labels', head: 'ラベル', w: 'minmax(120px, 1.5fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags" title="${esc(ls.map((l) => l.name).join('・'))}">${ls.slice(0, 5).map((l) => `<span title="${esc(l.name)}">${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span title="${esc(ls.slice(5).map((l) => l.name).join('・'))}">+${ls.length - 5}</span>` : ''}</div>`; } },
     { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? NOTE_ICON : ''}</span>` },
   ];
@@ -242,10 +247,12 @@ S.views.clips = (() => {
   const ownerName = (c) => (c.createdBy === S.me ? S.myName || '自分' : userName(c.createdBy));
   function row(c) {
     const g = game(c.gameId) || {};
+    const r = clipReel(c);
     const playing = C.queue[C.qi] === c.id;
+    const sub = r ? `<small class="cl-ig-sub" title="${esc(c.reelUrl)}">${esc(reelLabel(r))}</small>` : isSingle(g) ? '' : `<small title="${esc(gameLabel(g))}">${esc(gameLabel(g))}</small>`;
     return `<div class="ccard lrow${C.sel.has(c.id) ? ' sel' : ''}${playing ? ' playing' : ''}" data-cid="${c.id}">
       <i class="dot" style="background:${esc(clipColor(c))}"></i>
-      <div class="ct2"><b title="${esc(clipTitle(c))}">${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${isSingle(g) ? '' : `<small title="${esc(gameLabel(g))}">${esc(gameLabel(g))}</small>`}</div>
+      <div class="ct2"><b title="${esc(clipTitle(c))}">${esc(clipTitle(c))} ${pubBadge('clip', c, { compact: true })}</b>${sub}</div>
       ${shownCols.map((col) => col.cell(c)).join('')}
     </div>`;
   }
@@ -430,6 +437,7 @@ S.views.clips = (() => {
     ov.innerHTML = `
       <div class="zv-main">
         <div class="vwrap zv-video"><video preload="auto"></video><div class="vmsg hidden"></div></div>
+        <div class="zv-reel hidden"><iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram"></iframe></div>
         <div class="zv-seek">
           <button type="button" class="btn sm" data-z="play" title="再生・停止 (Space)">▶</button>
           <input type="range" class="tr-bar zv-bar" min="0" max="1000" step="1" value="0" aria-label="再生位置">
@@ -492,12 +500,29 @@ S.views.clips = (() => {
       if (a === 'labels') { await labelPicker(b, [c.id]); return zoomInfo(); }
       if (a === 'edit') { await clipEditor({ ids: [c.id] }); return zoomInfo(); }
       if (a === 'marks') { Z.P.pause(); await openMarkEditor(c.id); return zoomInfo(); }
+      if (a === 'openreel') { const rl = clipReel(c); if (rl) api.openExternal(rl.url); return; }
       if (a === 'add') return addClipsMenu(b, [c.id]);
     });
   }
   async function zoomPlay() {
     const Z = C.zoom; if (!Z) return;
     const c = get('clips', Z.ids[Z.i]);
+    const r = clipReel(c);
+    const vw = Z.ov.querySelector('.zv-video'), zr = Z.ov.querySelector('.zv-reel'), ifr = zr && zr.querySelector('iframe');
+    const zseek = Z.ov.querySelector('.zv-seek');
+    $$('[data-z="back"],[data-z="fwd"],[data-z="loop"],[data-zrate]', Z.ov).forEach((b) => { b.hidden = !!r; });
+    if (r) {
+      Z.P.unload();
+      if (vw) vw.classList.add('hidden');
+      if (zseek) zseek.classList.add('hidden');
+      if (zr) zr.classList.remove('hidden');
+      if (ifr && Z.reelSrc !== r.embed) { ifr.src = Z.reelSrc = r.embed; }
+      return zoomInfo();
+    }
+    if (zr) zr.classList.add('hidden');
+    if (ifr && Z.reelSrc) { ifr.removeAttribute('src'); Z.reelSrc = ''; }
+    if (vw) vw.classList.remove('hidden');
+    if (zseek) zseek.classList.remove('hidden');
     zoomInfo();
     if (!c) return;
     Z.P.rate(Z.rate);
@@ -527,6 +552,7 @@ S.views.clips = (() => {
     const box = Z.ov.querySelector('.zv-info');
     if (!c) { box.innerHTML = '<p class="muted">このクリップは削除されました</p>'; return; }
     const g = game(c.gameId) || {};
+    const r = clipReel(c);
     const ls = (c.labels || []).map(label).filter(Boolean);
     const cd = code(c.codeId);
     box.innerHTML = `
@@ -535,21 +561,23 @@ S.views.clips = (() => {
       <div class="zv-meta">
         ${cd ? `<div><span>コード</span><b><i class="dot" style="background:${esc(cd.color)}"></i> ${esc(cd.name)}</b></div>` : ''}
         ${clipTeam(c) ? `<div><span>チーム</span><b>${esc(clipTeam(c))}</b></div>` : ''}
-        <div><span>試合</span><b>${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}</b></div>
-        <div><span>位置</span><b>${[c.period, isSingle(g) ? '' : fmtTime(c.start) + '〜' + fmtTime(c.end), fmtDur(c.end - c.start)].filter(Boolean).map(esc).join(' ・ ')}</b></div>
+        ${r ? `<div><span>種別</span><b>${esc(reelLabel(r))} <button type="button" class="link" data-zact="openreel">Instagram で開く ↗</button></b></div>`
+          : `<div><span>試合</span><b>${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}</b></div>
+             <div><span>位置</span><b>${[c.period, isSingle(g) ? '' : fmtTime(c.start) + '〜' + fmtTime(c.end), fmtDur(c.end - c.start)].filter(Boolean).map(esc).join(' ・ ')}</b></div>`}
+        ${r && c.period ? `<div><span>期</span><b>${esc(c.period)}</b></div>` : ''}
         <div><span>作成</span><b>${esc(c.createdBy === S.me ? '自分' : userName(c.createdBy))}</b></div>
         <div><span>プレイリスト</span><b class="zv-pls">${clipPlaylistsHTML(c.id)}</b></div>
       </div>
       <div class="tags zv-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('') || '<em class="muted small">ラベルなし</em>'}</div>
       ${c.note ? `<div class="coach"><b>キャプション</b>${esc(c.note)}</div>` : ''}
-      ${markLine(c, true)}
+      ${r ? '' : markLine(c, true)}
       <div class="zv-acts">
         <button class="btn sm sec" data-zact="labels">ラベルを編集</button>
         <button class="btn sm sec" data-zact="edit">情報を編集</button>
-        ${isCoach() ? '<button class="btn sm sec" data-zact="marks">止める印・描画</button>' : ''}
+        ${!r && isCoach() ? '<button class="btn sm sec" data-zact="marks">止める印・描画</button>' : ''}
         <button class="btn sm sec" data-zact="add">${addClipsLabel()}</button>
       </div>
-      ${window.KFR_PHONE ? '' : '<p class="muted small">Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ ⌘E ラベル ／ 2本指で横に動かすと前後 ／ Esc・X 閉じる</p>'}`;
+      ${window.KFR_PHONE ? '' : `<p class="muted small">${r ? 'Tab・⇧Tab 次・前 ／ ⌘E ラベル ／ Esc・X 閉じる' : 'Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ ⌘E ラベル ／ 2本指で横に動かすと前後 ／ Esc・X 閉じる'}</p>`}`;
     $$('[data-zrate]', Z.ov).forEach((b) => pressBtn(b, +b.dataset.zrate === Z.rate));
     const lp = Z.ov.querySelector('[data-z="loop"]'); if (lp) pressBtn(lp, Z.loop);
     const zp = Z.ov.querySelector('[data-z="prev"]'); if (zp) zp.disabled = Z.i <= 0;
@@ -559,6 +587,8 @@ S.views.clips = (() => {
     const Z = C.zoom; if (!Z) return;
     const lastId = Z.ids[Z.i];
     if (Z.onZUp) removeEventListener('pointerup', Z.onZUp);
+    const ifr = Z.ov.querySelector('.zv-reel iframe');
+    if (ifr) ifr.removeAttribute('src');
     Z.P.unload(); Z.ov.remove(); C.zoom = null;
     if (lastId && C.view === 'list' && C.visible.includes(lastId)) {
       const idx = C.visible.indexOf(lastId);
@@ -586,6 +616,7 @@ S.views.clips = (() => {
     const create = opts.create || null;
     const many = !create && clips.length > 1;
     const one = !create && clips.length === 1 ? clips[0] : null;
+    const oneReel = !!(one && isReelClip(one));
     const KEEP = '__keep';
     const same = (f) => (clips.length && clips.every((c) => (c[f] || '') === (clips[0][f] || '')) ? clips[0][f] || '' : KEEP);
     const cur = { codeId: create ? '' : same('codeId'), teamId: create ? '' : same('teamId'), period: create ? '' : same('period'), visibility: create ? defaultVisibility('clips') : same('visibility') || 'all' };
@@ -596,6 +627,7 @@ S.views.clips = (() => {
     const groups = sorted('labelGroups').map((g) => [g, S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder)]).filter(([, ls]) => ls.length);
     const r = await modal(create ? `クリップをアップロード（${create.length}本）` : many ? `${clips.length}本のクリップの情報` : 'クリップの情報', `
       ${create ? `<div class="fld"><span>タイトル</span>${create.map((it, i) => `<input type="text" name="title${i}" value="${esc(it.title)}" style="margin-bottom:4px">`).join('')}</div>` : ''}
+      ${oneReel ? `<label class="fld"><span>Instagram リール・投稿のリンク（URL）</span><input type="url" name="reelUrl" id="clEditReelUrl" value="${esc(one.reelUrl || '')}" placeholder="https://www.instagram.com/reel/..."></label><p class="small pb-reel-msg muted" id="clEditReelMsg"></p>` : ''}
       ${one ? `<label class="fld"><span>タイトル（空欄ならコードとラベルから自動）</span><input type="text" name="title" value="${esc(one.title || '')}" placeholder="${esc(clipTitle({ ...one, title: '' }))}"></label>` : ''}
       <div class="row2">
         <label class="fld"><span>コード</span><select name="codeId">${keepOpt(cur.codeId)}<option value=""${cur.codeId === '' ? ' selected' : ''}>（コードなし）</option>${codeOpts}</select></label>
@@ -611,7 +643,17 @@ S.views.clips = (() => {
       ${!many ? `<div class="fld"><span>ラベル（いくつでも）</span><div class="lbtns ce-labels">${groups.map(([g, ls]) => ls.map((l) => `<label class="lchk" style="--c:${esc(g.color)}"><input type="checkbox" name="lb_${l.id}" ${labelsOf.has(l.id) ? 'checked' : ''}><span>${esc(l.name)}</span></label>`).join('')).join('') || '<span class="muted small">ラベルは「設定」タブで追加できます</span>'}</div></div>` : '<p class="muted small">ラベルはクリップタブの「ラベル」（⌘E）でまとめて付け外しできます。</p>'}
       <label class="fld"><span>キャプション（コーチのポイント。プレイリストで映像に小さい文字で出ます）</span><textarea name="note" rows="3" placeholder="${many ? '（空欄なら変更しない）' : '選手に見てほしいこと'}">${esc(one ? one.note || '' : '')}</textarea></label>
       ${create ? '<p class="muted small">ファイルはチームのフォルダの「クリップ素材」に置かれます（大きさの上限なし。再生できない形式は自動で変換）。あとから「情報を編集」でいつでも直せます。</p>' : ''}`,
-    [['cancel', 'キャンセル', 'sec'], ['ok', create ? 'アップロード' : '保存', '']], { width: 620 });
+    [['cancel', 'キャンセル', 'sec'], ['ok', create ? 'アップロード' : '保存', '']], { width: 620, onOpen: oneReel ? (ov) => {
+      const inp = $('#clEditReelUrl', ov), msg = $('#clEditReelMsg', ov), ok = $('[data-act="ok"]', ov);
+      const sync = () => {
+        const p = KFRPlaybook.parseReelUrl(inp.value);
+        msg.textContent = !inp.value.trim() ? 'リンクを入力してください' : p ? `✓ ${reelLabel(p)}のリンクを読み取りました` : 'Instagram のリール・投稿のリンクを貼ってください（例: https://www.instagram.com/reel/...）';
+        msg.className = 'small pb-reel-msg ' + (p ? 'ok' : 'sp-warn');
+        ok.disabled = !p;
+      };
+      inp.addEventListener('input', sync);
+      sync();
+    } : undefined });
     if (r.act !== 'ok') return null;
     const v = r.vals;
     const labels = S.db.labels.filter((l) => v['lb_' + l.id]).map((l) => l.id);
@@ -620,13 +662,71 @@ S.views.clips = (() => {
       const u = { id: c.id, updatedAt: Date.now() };
       for (const f of ['codeId', 'teamId', 'period']) if (v[f] !== KEEP && v[f] !== undefined) u[f] = v[f];
       if (mine && v.visibility && v.visibility !== KEEP) u.visibility = v.visibility;
-      if (one) { u.title = String(v.title || '').trim(); u.labels = labels; u.note = String(v.note || '').trim(); }
+      if (one) {
+        u.title = String(v.title || '').trim(); u.labels = labels; u.note = String(v.note || '').trim();
+        if (oneReel) { const p = KFRPlaybook.parseReelUrl(v.reelUrl); if (p) u.reelUrl = p.url; }
+      }
       else if (String(v.note || '').trim()) u.note = String(v.note).trim();
       return u;
     });
     put('clips', ups);
     toast(`${ups.length}本の情報を保存しました`);
     return ups;
+  }
+
+  /** Instagram リール・投稿のリンクを単体クリップとして追加（動画実体は持たず、オフラインでも記録可） */
+  async function addReelClip() {
+    const codeOpts = codeLists().map((l) => `<optgroup label="${esc(l.name)}">${listCodes(l.id).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+    const groups = sorted('labelGroups').map((g) => [g, S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder)]).filter(([, ls]) => ls.length);
+    const vis = defaultVisibility('clips');
+    const r = await modal('Instagram クリップを追加', `
+      <label class="fld"><span>Instagram リール・投稿のリンク（URL）</span><input type="url" name="reelUrl" id="clReelUrl" autocomplete="off" placeholder="https://www.instagram.com/reel/... または /p/..."></label>
+      <p class="small pb-reel-msg muted" id="clReelMsg"></p>
+      <label class="fld"><span>タイトル（省略可）</span><input type="text" name="title" maxlength="80" placeholder="例：スペーシングの見本（空欄ならコード・ラベル等から自動）"></label>
+      <div class="row2">
+        <label class="fld"><span>コード</span><select name="codeId"><option value="">（コードなし）</option>${codeOpts}</select></label>
+        <label class="fld"><span>チーム</span><select name="teamId"><option value="">（なし）</option>${teamsSorted().map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>
+      </div>
+      <div class="row2">
+        <label class="fld"><span>期</span><select name="period">${['', '1Q', '2Q', '3Q', '4Q', 'OT'].map((p) => `<option value="${p}">${p || 'なし'}</option>`).join('')}</select></label>
+        <label class="fld" title="${esc(visHelp('private'))}"><span>公開範囲</span><select name="visibility">${Object.entries(VIS).map(([k, n]) => `<option value="${k}"${vis === k ? ' selected' : ''}>${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select></label>
+      </div>
+      <div class="fld"><span>ラベル（いくつでも）</span><div class="lbtns ce-labels">${groups.map(([g, ls]) => ls.map((l) => `<label class="lchk" style="--c:${esc(g.color)}"><input type="checkbox" name="lb_${l.id}"><span>${esc(l.name)}</span></label>`).join('')).join('') || '<span class="muted small">ラベルは「設定」タブで追加できます</span>'}</div></div>
+      <label class="fld"><span>キャプション（コーチのポイント。プレイリスト・選手画面にも出ます）</span><textarea name="note" rows="3" placeholder="選手に見てほしいこと"></textarea></label>
+      <p class="muted small">公開アカウントのリール・投稿は、クリップ・プレイリスト・プレーブック・選手画面の中で表示できます（再生できないときは「Instagram で開く」から見られます）。動画の書き出し（mp4）には含まれません。</p>`,
+    [['cancel', 'キャンセル', 'sec'], ['ok', '追加', '']], { width: 620, onOpen: (ov) => {
+      const inp = $('#clReelUrl', ov), msg = $('#clReelMsg', ov), ok = $('[data-act="ok"]', ov);
+      const sync = () => {
+        const p = KFRPlaybook.parseReelUrl(inp.value);
+        msg.textContent = !inp.value.trim() ? '' : p ? `✓ ${reelLabel(p)}のリンクを読み取りました` : 'Instagram のリール・投稿のリンクを貼ってください（例: https://www.instagram.com/reel/...）';
+        msg.className = 'small pb-reel-msg ' + (!inp.value.trim() ? 'muted' : p ? 'ok' : 'sp-warn');
+        ok.disabled = !p;
+      };
+      inp.addEventListener('input', sync);
+      ok.disabled = true;
+      setTimeout(() => inp.focus(), 0);
+    } });
+    if (r.act !== 'ok') return;
+    const v = r.vals;
+    const p = KFRPlaybook.parseReelUrl(v.reelUrl);
+    if (!p) return toast('Instagram のリンクを読み取れませんでした', 'err');
+    const labels = S.db.labels.filter((l) => v['lb_' + l.id]).map((l) => l.id);
+    const now = Date.now();
+    const [added] = put('clips', {
+      gameId: '', start: 0, end: 0, reelUrl: p.url, title: String(v.title || '').trim(),
+      codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
+      labels, note: String(v.note || '').trim(), visibility: v.visibility || vis,
+      mode: 'instagram', createdAt: now, updatedAt: now,
+    });
+    const step = HISTORY.commit();
+    undoToast('Instagram クリップを追加しました（⌘Z で元に戻せます）', step);
+    if (added) {
+      C.sel = new Set([added.id]); C.anchor = C.lead = added.id;
+      render();
+      const idx = C.visible.indexOf(added.id);
+      if (idx >= 0) { playQueue(C.visible, idx); revealRow(idx); }
+      renderActs(C.listed);
+    }
   }
 
   /** 短い動画を「クリップ」としてそのままアップロード */
@@ -699,13 +799,35 @@ S.views.clips = (() => {
     if (pv) pv.disabled = C.qi <= 0;
     if (nx) nx.disabled = C.qi < 0 || C.qi >= C.queue.length - 1;
   }
+  function clearPrevReel() {
+    const box = $('#clReel', el), ifr = box && box.querySelector('iframe');
+    if (box) box.classList.add('hidden');
+    if (ifr && C.reelSrc) { ifr.removeAttribute('src'); C.reelSrc = ''; }
+  }
   async function playCurrent(auto = true) {
     const c = get('clips', C.queue[C.qi]);
     if (c) C.lead = c.id; // 上下の矢印は、ここから
     $$('#clGrid .ccard').forEach((x) => x.classList.toggle('playing', x.dataset.cid === C.queue[C.qi]));
     syncPrevNav();
-    if (!c) { $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>'; return; }
+    const vwrap = $('.cl-prev .vwrap', el), rbox = $('#clReel', el), ifr = rbox && rbox.querySelector('iframe');
+    const r = clipReel(c);
+    $$('.pctl [data-p="back"], .pctl [data-p="fwd"], .pctl [data-p="loop"], .pctl [data-rate]', el).forEach((b) => { b.hidden = !!r; });
+    if (!c) {
+      clearPrevReel();
+      if (vwrap) vwrap.classList.remove('hidden');
+      $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>';
+      return;
+    }
     renderInfo(c);
+    if (r) {
+      C.player.unload();
+      if (vwrap) vwrap.classList.add('hidden');
+      if (rbox) rbox.classList.remove('hidden');
+      if (ifr && C.reelSrc !== r.embed) { ifr.src = C.reelSrc = r.embed; }
+      return;
+    }
+    clearPrevReel();
+    if (vwrap) vwrap.classList.remove('hidden');
     C.player.rate(C.rate);
     await C.player.playRange(c.gameId, c.start, c.end, {
       loop: C.loop,
@@ -717,14 +839,17 @@ S.views.clips = (() => {
   }
   function renderInfo(c) {
     const g = game(c.gameId) || {};
+    const r = clipReel(c);
     const ls = (c.labels || []).map(label).filter(Boolean);
     $('#clInfo').innerHTML = `
       <div class="muted small">${C.qi + 1} / ${C.queue.length}</div>
       <h3>${esc(clipTitle(c))}</h3>
-      <div class="muted small">${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}<br>${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)}〜${fmtTime(c.end)}（${fmtDur(c.end - c.start)}）</div>
+      <div class="muted small">${r
+        ? `${esc(reelLabel(r))} <button type="button" class="link" data-a="openreel" data-cid="${c.id}">Instagram で開く ↗</button>${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}${c.period ? `<br>${esc(c.period)}` : ''}`
+        : `${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}<br>${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)}〜${fmtTime(c.end)}（${fmtDur(c.end - c.start)}）`}</div>
       <div class="tags pl-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('')}<button class="link" data-a="editlabels" data-cid="${c.id}">＋ ラベルを編集</button><button class="link" data-a="editinfo" data-cid="${c.id}">情報を編集</button></div>
       ${c.note ? `<div class="coach"><b>キャプション</b>${esc(c.note)}</div>` : ''}
-      ${markLine(c)}
+      ${r ? '' : markLine(c)}
       <label class="ck"><input type="checkbox" id="clAuto" ${C.auto ? 'checked' : ''}> 終わったら次のクリップへ</label>`;
     $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate));
     pressBtn($('[data-p="loop"]', el), C.loop);
@@ -791,15 +916,19 @@ S.views.clips = (() => {
       if (mine.length < ids.length) toast(`他の人が作った${ids.length - mine.length}本はそのままです`);
       return;
     }
+    if (a === 'openreel') { const cid = (btn && btn.dataset.cid) || ids[0]; const r = clipReel(get('clips', cid)); if (r) api.openExternal(r.url); return; }
     if (a === 'more') { // 細かい操作はここにまとめる（上のボタンを少なくする。利用者の指定）
+      const oneReel = ids.length === 1 && isReelClip(get('clips', ids[0]));
+      const hasVideo = ids.some((id) => !isReelClip(get('clips', id)));
       const v = await popMenu(btn, [
         { head: `${ids.length}本` },
         { label: 'ラベルを編集（⌘E）', value: 'label' },
         { label: '公開範囲を変える', value: 'vis' },
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
-        ...(ids.length === 1 && isCoach() ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
-        { label: 'mp4で書き出し', value: 'export' },
-        ...(ids.length === 1 && !window.KFR_PHONE ? [{ label: '分析で開く', value: 'analyze' }] : []),
+        ...(oneReel ? [{ label: 'Instagram で開く ↗', value: 'openreel' }] : []),
+        ...(ids.length === 1 && isCoach() && !oneReel ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
+        ...(hasVideo ? [{ label: 'mp4で書き出し', value: 'export' }] : []),
+        ...(ids.length === 1 && !window.KFR_PHONE && !oneReel ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
         { label: '削除', value: 'del' },
       ]);
@@ -809,12 +938,15 @@ S.views.clips = (() => {
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
-      if (window.KFR_WEB && !(await api.canConvert()) && !(await confirmBox(`${ids.length}本を書き出しますか？`, `このブラウザでは、再生しながら録画して書き出します。合計 ${fmtTime(ids.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
+      const vidIds = ids.filter((id) => !isReelClip(get('clips', id)));
+      if (!vidIds.length) return toast('Instagram のクリップは動画ファイルとして書き出せません', '', 6000);
+      if (vidIds.length < ids.length) toast(`Instagram のクリップ ${ids.length - vidIds.length}本を除き、動画クリップ ${vidIds.length}本を書き出します`, '', 6000);
+      if (window.KFR_WEB && !(await api.canConvert()) && !(await confirmBox(`${vidIds.length}本を書き出しますか？`, `このブラウザでは、再生しながら録画して書き出します。合計 ${fmtTime(vidIds.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');
       if (!dir) return;
       const jobId = startJob('クリップ書き出し', { retry: () => act('export', btn), retryLabel: 'やり直す', hint: 'クリップは消えていません。もう一度書き出せます' });
       try {
-        const outs = await api.exportClips({ items: clipItems(ids), dir, jobId });
+        const outs = await api.exportClips({ items: clipItems(vidIds), dir, jobId });
         toast(`${outs.length}本を書き出しました`);
         if (outs[0]) api.reveal(outs[0]);
       } catch (e) { jobError(e, jobId); }
@@ -826,10 +958,11 @@ S.views.clips = (() => {
       if (!(await confirmBox(`${ids.length}本のクリップを削除しますか？`, `${inPl ? `${inPl}件のプレイリストからも外れます。` : ''}試合映像そのものは消えません。`))) return;
       for (const id of ids) C.sel.delete(id);
       const gids = ids.map((id) => (get('clips', id) || {}).gameId);
+      const wasSingle = ids.map((id) => isSingle(game((get('clips', id) || {}).gameId)));
       del('clips', ids);
       cleanupSingles(gids);
       // 映像ファイルも消したクリップ（アップロードしたもの）は戻せない
-      const lost = ids.filter((id, i) => !game(gids[i]));
+      const lost = ids.filter((id, i) => wasSingle[i] && !game(gids[i]));
       if (lost.length) {
         HISTORY.forget(lost);
         toast(`${ids.length}本を削除しました（アップロードした映像を含むため、⌘Z では戻せません）`, '', 7000);
@@ -856,6 +989,7 @@ S.views.clips = (() => {
     el.addEventListener('click', (e) => {
       const t = e.target;
       if (onStatsClick(t)) return;
+      if (t.closest('#clAddReel')) return addReelClip();
       if (t.closest('#clUpload')) return uploadClips();
       if (t.closest('#clFilterBtn')) { $('#clFilter').classList.toggle('open'); return; }
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
@@ -935,7 +1069,7 @@ S.views.clips = (() => {
     if (C.zoom) zoomInfo();
   }
 
-  return { show, hide: () => C.player && C.player.pause(), onKey };
+  return { show, hide: () => { if (C.player) C.player.pause(); clearPrevReel(); }, onKey };
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

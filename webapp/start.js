@@ -415,4 +415,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

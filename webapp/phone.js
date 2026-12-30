@@ -276,7 +276,16 @@
   }
   const GONE = 'この映像は見つかりません（消されたか、公開されていません）';
   async function openClip(id) {
-    const c = get('clips', id); if (!c || !game(c.gameId)) return toast(GONE);
+    const c = get('clips', id); if (!c) return toast(GONE);
+    const rl = PB().clipReel(c);
+    if (rl) {
+      const s = openSheet(clipTitle(c));
+      s.body.innerHTML = `<div class="ph-reel"><iframe src="${esc(rl.embed)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram"></iframe></div>`
+        + (c.note ? `<div class="coach"><b>キャプション</b>${esc(c.note)}</div>` : '')
+        + `<div style="text-align:center;margin-top:8px"><button type="button" class="btn sm sec" data-ph="media:reel" data-id="${esc(rl.url)}">Instagram で開く ↗</button></div>`;
+      return;
+    }
+    if (!game(c.gameId)) return toast(GONE);
     closeSheet();
     await openGame(c.gameId, c.start);
     await playClip(id);
@@ -312,4 +321,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

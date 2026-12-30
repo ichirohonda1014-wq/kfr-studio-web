@@ -17,9 +17,10 @@
   const DEFAULT_VIEWER = 'https://ichirohonda1014-wq.github.io/kfr-studio-web/p.html';
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 
-  // 止める印（src/marks.js）。Mac のメインの処理・テストは require、画面は先に読み込んだもの
+  // 止める印（src/marks.js）。pbcore.js は index.html では後に読むため、呼ぶときに参照する
   const KM = (typeof module === 'object' && module.exports) ? require('./marks.js') : root.KFRMarks;
   const KT = (typeof module === 'object' && module.exports) ? require('./trimplan.js') : root.KFRTrim;
+  const PB = () => ((typeof module === 'object' && module.exports) ? require('./pbcore.js') : root.KFRPlaybook);
   const byId = (list) => new Map((list || []).map((o) => [o.id, o]));
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const readyRel = (v) => (v && v.state === 'ready' && v.rel ? v.rel : '');
@@ -73,9 +74,15 @@
       }
       const c = clips.get(it.id);
       if (!c) return out.push({ key, kind: 'clip', title: '（消えたクリップ）', problem: 'gone' });
-      const g = games.get(c.gameId);
       const title = it.title || clipTitle(c);
       const note = it.note != null ? it.note : (c.note || '');
+      const pb = PB();
+      const reel = c.reelUrl && pb && pb.parseReelUrl ? pb.parseReelUrl(c.reelUrl) : null;
+      if (reel) {
+        out.push({ key, kind: 'reel', title, note, rel: '', url: reel.url, embed: reel.embed, s: 0, e: null, skip: [] });
+        return;
+      }
+      const g = games.get(c.gameId);
       const mk = (cut) => { const m = KM ? KM.forShare(c, cut) : []; return m.length ? { marks: m } : {}; };
       if (it.rel) { // 送るために切り出したファイル（範囲はそのファイルの全体）
         out.push({ key, kind: 'clip', title, note, rel: it.rel, s: 0, e: Math.max(0.1, num(c.end) - num(c.start)), skip: [], ...mk(true) });
@@ -107,10 +114,12 @@
       title: sh.title || '',
       message: sh.message || '',
       at: num(sh.sentAt || sh.createdAt),
-      items: resolveItems(sh, db, opts).filter((x) => !x.problem).map((x) => ({
-        key: x.key, kind: x.kind, title: x.title, note: x.note, src: x.rel, s: x.s, e: x.e, ...(x.skip && x.skip.length ? { skip: x.skip } : {}),
-        ...(x.marks && x.marks.length ? { marks: x.marks } : {}),
-      })),
+      items: resolveItems(sh, db, opts).filter((x) => !x.problem).map((x) => (x.kind === 'reel'
+        ? { key: x.key, kind: 'reel', title: x.title, note: x.note, url: x.url, embed: x.embed }
+        : {
+          key: x.key, kind: x.kind, title: x.title, note: x.note, src: x.rel, s: x.s, e: x.e, ...(x.skip && x.skip.length ? { skip: x.skip } : {}),
+          ...(x.marks && x.marks.length ? { marks: x.marks } : {}),
+        })),
     })).filter((b) => b.items.length);
     const roster = cleanRoster(page.roster);
     const track = opts.track && opts.track.form && roster.length ? { u: opts.track.form, f: opts.track.f, p: page.id } : null;
@@ -244,13 +253,14 @@
     const out = JSON.parse(JSON.stringify(p));
     for (const b of out.bundles) {
       b.items = b.items.filter((i) => {
+        if (i.kind === 'reel') return true;
         const id = ids[i.src];
         if (!id) { missing.push(i.src); return !dropMissing; }
         i.src = id; return true;
       });
     }
     if (dropMissing) out.bundles = out.bundles.filter((b) => b.items.length || b.doc); // プレーブック（doc）は、映像がなくても文章を見せる
-    return { payload: out, missing: [...new Set(missing)], waiting: p.bundles.reduce((n, b) => n + b.items.filter((i) => !ids[i.src]).length, 0) };
+    return { payload: out, missing: [...new Set(missing)], waiting: p.bundles.reduce((n, b) => n + b.items.filter((i) => i.kind !== 'reel' && !ids[i.src]).length, 0) };
   }
 
   /** list を、同時に n 個までずつ fn にかける（1つでも失敗したら、残りは始めずに失敗にする） */
@@ -349,4 +359,4 @@
   else root.KFRShare = KFRShare;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

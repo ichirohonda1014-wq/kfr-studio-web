@@ -154,7 +154,8 @@ S.views.share = (() => {
     if (sh.cut) {
       const need = sh.items.map((it, i) => ({ it, i })).filter(({ it }) => it.k === 'clip' && !it.rel && get('clips', it.id));
       const list = need.map(({ it, i }) => {
-        const c = get('clips', it.id); const g = game(c.gameId);
+        const c = get('clips', it.id); if (!c || isReelClip(c)) return null;
+        const g = game(c.gameId);
         return g && gameRel(g) ? { gameId: g.id, rel: gameRel(g), start: c.start, end: c.end, title: clipTitle(c), out: SH.cutRel(c), i, id: it.id } : null;
       }).filter((x) => x && !Z.cutting.has(x.out));
       if (list.length) {
@@ -484,7 +485,7 @@ S.views.share = (() => {
     if (kind === 'clip') {
       return [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
         .filter((c) => hit(clipTitle(c)) || hit(gameLabel(game(c.gameId))) || hit(c.note)).slice(0, 300)
-        .map((c) => ({ k: 'clip', id: c.id, t: clipTitle(c), s: `${gameLabel(game(c.gameId))} ・ ${fmtDur(c.end - c.start)}`, lock: pubBadge('clip', c, { compact: true }) }));
+        .map((c) => { const rl = clipReel(c); return { k: 'clip', id: c.id, t: clipTitle(c), s: rl ? reelLabel(rl) : `${gameLabel(game(c.gameId))} ・ ${fmtDur(c.end - c.start)}`, lock: pubBadge('clip', c, { compact: true }) }; });
     }
     if (kind === 'playlist') {
       return S.db.playlists.filter((p) => hit(p.name)).map((p) => ({ k: 'playlist', id: p.id, t: p.name || '（名前なし）', s: `${(p.items || []).filter((id) => get('clips', id)).length}本`, lock: pubBadge('playlist', p, { compact: true }) }));
@@ -583,7 +584,8 @@ S.views.share = (() => {
     // クリップはいつも切り出して送る。前に切り出したファイルは、範囲を変えていなければそのまま使う
     const keepRel = (it) => {
       if (!cut) return undefined;
-      const c = get('clips', it.id); const want = c && SH.cutRel(c);
+      const c = get('clips', it.id); if (!c || isReelClip(c)) return undefined;
+      const want = SH.cutRel(c);
       return (sh && sh.items.find((x) => x.k === 'clip' && x.id === it.id && x.rel === want)) ? want : undefined;
     };
     const rec = {
@@ -761,4 +763,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

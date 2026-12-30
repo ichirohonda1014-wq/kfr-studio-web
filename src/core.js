@@ -61,6 +61,10 @@ const skipCuts = (g, showAll) => (showAll ? gameRemoved(g) : gameCuts(g));
 const isSingle = (g) => !!g && g.kind === 'single';
 const realGames = () => S.db.games.filter((g) => !isSingle(g));
 const gameLabel = (g) => (!g ? '' : isSingle(g) ? `アップロード${g.opponent ? ' ・ vs ' + g.opponent : ''}` : g.title || '');
+/** 単体クリップの Instagram リール・投稿情報（src/pbcore.js に委譲） */
+const clipReel = (c) => (window.KFRPlaybook ? window.KFRPlaybook.clipReel(c) : null);
+const isReelClip = (c) => !!clipReel(c);
+const reelLabel = (r) => (window.KFRPlaybook ? window.KFRPlaybook.reelLabel(r) : 'Instagram リール');
 const code = (id) => get('codes', id);
 const label = (id) => get('labels', id);
 const isCoach = () => S.role === 'coach' || S.role === 'admin';
@@ -221,9 +225,10 @@ function clipTitle(c) {
   if (c.title) return c.title;
   const cd = code(c.codeId);
   const ls = (c.labels || []).map((id) => (label(id) || {}).name).filter(Boolean);
-  return [cd ? cd.name : c.side ? clipTeam(c) : 'クリップ', ...ls].join(' ');
+  const r = clipReel(c);
+  return [cd ? cd.name : c.side ? clipTeam(c) : r ? reelLabel(r) : 'クリップ', ...ls].join(' ');
 }
-const clipColor = (c) => (c && c.side && !code(c.codeId) ? sideColor(game(c.gameId), c.side) : (code(c.codeId) || {}).color || '#6E7891');
+const clipColor = (c) => (c && c.side && !code(c.codeId) ? sideColor(game(c.gameId), c.side) : (code(c.codeId) || {}).color || (isReelClip(c) ? '#E1306C' : '#6E7891'));
 
 /** チームのフォルダ内の相対パス → このPCのパス */
 const teamPath = (rel) => (rel && S.team.dir ? S.team.dir + '/' + rel : '');
@@ -437,7 +442,7 @@ const HISTORY = KFRHistory.createHistory({
     }
     return out;
   },
-  canRestore: (coll, it) => coll !== 'clips' || !!game(it.gameId), // 試合が消えたクリップは戻さない
+  canRestore: (coll, it) => coll !== 'clips' || isReelClip(it) || !!game(it.gameId), // 試合が消えたクリップは戻さない（Instagram クリップは gameId が空でも戻す）
 });
 
 /** 戻す（back）・やり直す。step は「この操作だけ戻す」とき（知らせの「元に戻す」ボタン） */
@@ -1221,7 +1226,7 @@ document.addEventListener('error', (e) => {
 async function loadThumb(img) {
   const id = img.dataset.clipthumb;
   const c = get('clips', id);
-  if (!c) return;
+  if (!c || (typeof isReelClip === 'function' ? isReelClip(c) : !!c.reelUrl)) return;
   const g = game(c.gameId);
   if (!g) return thumbFail(img, '試合がありません');
   const t = c.start + Math.min(1.5, (c.end - c.start) / 2);
@@ -1614,4 +1619,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

@@ -140,7 +140,15 @@
 
   function build() {
     el = $('#tab-playbook');
-    const lvBtn = (n, name) => `<button data-pb="lv:${n}" title="${esc(comboLabel('Meta+Alt+' + n))}">${name}</button>`;
+    const ic = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const IC = {
+      undo: ic('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/>'),
+      redo: ic('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h2"/>'),
+      ul: ic('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/>'),
+      ol: ic('<path d="M10 6h10M10 12h10M10 18h10"/><text x="3" y="8" font-size="7" font-weight="700" fill="currentColor" stroke="none">1</text><text x="3" y="14" font-size="7" font-weight="700" fill="currentColor" stroke="none">2</text><text x="3" y="20" font-size="7" font-weight="700" fill="currentColor" stroke="none">3</text>'),
+      outdent: ic('<path d="M21 6H11M21 12H11M21 18H11"/><path d="M7 8l-4 4 4 4"/>'),
+      indent: ic('<path d="M21 6H11M21 12H11M21 18H11"/><path d="M3 8l4 4-4 4"/>'),
+    };
     el.innerHTML = `
       <div class="pb-page">
         <div class="pb-index" id="pbIndex"></div>
@@ -149,7 +157,7 @@
           <button class="btn sm sec" data-pb="toc" id="pbTocBtn" title="見出しの一覧を出す・隠す">目次</button>
           <select class="sel" id="pbBook" aria-label="冊を選ぶ"></select>
           <button class="btn sm sec" data-pb="edit">編集 ▾</button>
-          <button class="btn sm sec" data-pb="preview">選手の見え方</button>
+          <button class="btn sm sec" data-pb="preview" title="選手の画面での見え方を確かめる">プレビュー</button>
           <button class="btn sm sec" data-pb="pdf" title="この冊を印刷・PDFで書き出す">PDF出力</button>
           <span class="muted small" id="pbSite"></span>
           <div class="hspacer"></div>
@@ -157,15 +165,22 @@
           <button class="btn sm sec hidden" data-pb="und" id="pbUnd" title="押すたびに、次の「（未定）」の行へ移ります（「コーチだけ」の行も数えます）"></button>
           <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span><button class="btn sm sec" data-pb="f-prev">前へ</button><button class="btn sm sec" data-pb="f-next">次へ</button></span>
         </div>
-        <div class="pb-tools" id="pbTools">
-          <div class="seg sm">${[1, 2, 3, 4].map((n) => lvBtn(n, '見出し' + n)).join('')}${lvBtn(0, '本文')}</div>
-          <span class="pb-lgrp"><button class="btn sm sec" data-pb="list:ul" title="箇条書き（見出しにも本文にも付けられます）">• 箇条書き</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ul" aria-label="箇条書きの記号を選ぶ" title="箇条書きの記号を選ぶ">▾</button></span>
-          <span class="pb-lgrp"><button class="btn sm sec" data-pb="list:ol" title="番号付きリスト（見出しにも本文にも付けられます）">1. 番号付き</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ol" aria-label="番号の形式を選ぶ" title="番号の形式を選ぶ">▾</button></span>
-          <button class="btn sm sec" data-pb="up" title="${esc(comboLabel('Shift+Tab'))}">← 上げる</button><button class="btn sm sec" data-pb="down" title="Tab">下げる →</button>
-          <button class="btn sm sec" data-pb="video" title="クリップ・プレイリスト・プレーの図を入れる（文字を選んで押すと、その文字に付きます）">＋ 映像・図</button>
-          <button class="btn sm sec" data-pb="coach" title="選手サイトに出さない行にする（見出しに付けると、中身も全部出ません）">コーチだけ</button>
+        <div class="pb-tools" id="pbTools" role="toolbar" aria-label="書式ツールバー">
+          <button class="btn sm sec pb-tbtn" data-pb="undo" title="元に戻す (${esc(comboLabel('Meta+z'))})" aria-label="元に戻す">${IC.undo}</button>
+          <button class="btn sm sec pb-tbtn" data-pb="redo" title="やり直す (${esc(comboLabel('Meta+Shift+z'))})" aria-label="やり直す">${IC.redo}</button>
+          <span class="pb-tsep" aria-hidden="true"></span>
+          <button class="btn sm sec pb-style-btn" data-pb="style-menu" id="pbStyleBtn" aria-haspopup="menu" aria-expanded="false" title="テキストスタイルを選ぶ（${esc(comboLabel('Meta+Alt+0'))}〜4）"><span id="pbStyleLbl">標準テキスト</span><i class="pb-caret" aria-hidden="true">▾</i></button>
+          <span class="pb-tsep" aria-hidden="true"></span>
+          <span class="pb-lgrp"><button class="btn sm sec pb-tbtn" data-pb="list:ul" title="箇条書き (${esc(comboLabel('Meta+Shift+8'))})" aria-label="箇条書き" aria-pressed="false">${IC.ul}</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ul" aria-label="箇条書きの記号を選ぶ" title="箇条書きの記号を選ぶ">▾</button></span>
+          <span class="pb-lgrp"><button class="btn sm sec pb-tbtn" data-pb="list:ol" title="番号付きリスト (${esc(comboLabel('Meta+Shift+7'))})" aria-label="番号付きリスト" aria-pressed="false">${IC.ol}</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ol" aria-label="番号の形式を選ぶ" title="番号の形式を選ぶ">▾</button></span>
+          <button class="btn sm sec pb-tbtn" data-pb="up" title="インデントを減らす・見出しを上げる (${esc(comboLabel('Shift+Tab'))})" aria-label="インデントを減らす・見出しを上げる">${IC.outdent}</button>
+          <button class="btn sm sec pb-tbtn" data-pb="down" title="インデントを増やす・見出しを下げる (Tab)" aria-label="インデントを増やす・見出しを下げる">${IC.indent}</button>
+          <span class="pb-tsep" aria-hidden="true"></span>
+          <button class="btn sm sec" data-pb="video" title="クリップ・プレイリスト・Instagram・プレーの図を入れる（文字を選んで押すと、その文字に付きます）">＋ 映像・図</button>
+          <button class="btn sm sec" data-pb="coach" aria-pressed="false" title="選手サイトに出さない行にする（見出しに付けると、中身も全部出ません）">🔒 コーチだけ</button>
+          <span class="pb-tsep" aria-hidden="true"></span>
           <button class="btn sm sec" data-pb="pick"></button>
-          <button class="btn sm sec" data-pb="more" title="行を上下に動かす・消す">その他 ▾</button>
+          <button class="btn sm sec" data-pb="more" title="行を上下に動かす・消す" aria-label="その他の操作">⋯</button>
           <span class="muted small" id="pbSel"></span>
         </div>
         <div class="pb-body"><nav class="pb-toc" id="pbToc" aria-label="見出しの一覧"></nav><div class="vsplit" id="pbSplit" title="ドラッグで幅を変える・ダブルクリックで元に戻す"></div><div class="pb-doc" id="pbDoc"></div></div>
@@ -466,13 +481,33 @@
     const lv = !one ? -1 : PB.isHead(one) ? PB.lvOf(one) : PB.isBody(one) ? 0 : -1;
     const textIds = ids.filter((id) => PB.isText(block(id)));
     const cs = PB.coachStateOf(all, ids);
+    const styleName = (x) => (PB.isHead(x) ? `見出し ${PB.lvOf(x)}` : PB.isBody(x) ? '標準テキスト' : '映像・図');
+    const styleLbl = $('#pbStyleLbl');
+    if (styleLbl) {
+      if (!textIds.length) styleLbl.textContent = one && PB.isMedia(one) ? '映像・図' : '標準テキスト';
+      else {
+        const names = new Set(textIds.map((id) => styleName(block(id))));
+        styleLbl.textContent = names.size === 1 ? [...names][0] : '複数スタイル';
+      }
+    }
+    const canUndoNow = (typeof HISTORY !== 'undefined' && HISTORY.canUndo && HISTORY.canUndo(historyHere)) || !!(V.ta && V.ta.value !== V.base);
+    const canRedoNow = typeof HISTORY !== 'undefined' && HISTORY.canRedo && HISTORY.canRedo(historyHere);
     $$('#pbTools [data-pb]').forEach((b) => {
       const a = b.dataset.pb;
-      if (a !== 'pick' && a !== 'video') b.disabled = !ids.length;
-      if (a.startsWith('lv:')) b.classList.toggle('on', lv === +a.slice(3));
-      if (a === 'list:ul' || a === 'list:ol') b.classList.toggle('on', textIds.length > 0 && textIds.every((id) => PB.listOf(block(id)) === a.slice(5)));
-      if (a === 'coach') b.classList.toggle('on', ids.length > 0 && ids.every((id) => hid.has(id)));
-      if (a === 'pick') { b.textContent = V.picking ? '選ぶのをやめる' : '選ぶ'; b.classList.toggle('on', V.picking); }
+      if (a === 'undo') { b.disabled = !canUndoNow; return; }
+      if (a === 'redo') { b.disabled = !canRedoNow; return; }
+      if (a !== 'pick' && a !== 'video') b.disabled = !ids.length || (a === 'style-menu' && !textIds.length) || ((a === 'list:ul' || a === 'list:ol' || a === 'lstyle:ul' || a === 'lstyle:ol') && !textIds.length);
+      if (a === 'list:ul' || a === 'list:ol') {
+        const on = textIds.length > 0 && textIds.every((id) => PB.listOf(block(id)) === a.slice(5));
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      if (a === 'coach') {
+        const on = ids.length > 0 && ids.every((id) => hid.has(id));
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      if (a === 'pick') { b.textContent = V.picking ? '選択をやめる' : '複数選択'; b.classList.toggle('on', V.picking); b.setAttribute('aria-pressed', String(V.picking)); }
     });
     const selEl = $('#pbSel');
     let msg = '', warn = false;
@@ -578,8 +613,8 @@
     ta.addEventListener('blur', () => {
       if (V.ta !== ta) return;
       V.composing = false; flush();
-      // ほかのアプリへ移っただけなら、入力欄は開いたままにする
-      setTimeout(() => { if (V.ta === ta && document.activeElement !== ta && document.hasFocus() && !$('.ov')) close(); }, 0);
+      // ほかのアプリへ移っただけ・ツールバーのメニューを開いた間は、入力欄を開いたままにする
+      setTimeout(() => { if (V.ta === ta && document.activeElement !== ta && document.hasFocus() && !$('.ov, .pb-gmenu, .pb-lgrid')) close(); }, 0);
     });
     ta.focus({ preventScroll: true }); ta.setSelectionRange(at, at);
     renderMarks();
@@ -595,7 +630,27 @@
       ta.value = ta.value.slice(0, at) + rest; ta.setSelectionRange(at, at);
       return newLine();
     }
+    if (!V.pasted && ta.selectionStart === ta.selectionEnd) {
+      const sc = PB.detectShortcut(ta.value, ta.selectionStart);
+      if (sc) {
+        const b = block(V.now);
+        if (b && PB.isText(b)) {
+          clearTimeout(V.timer); V.timer = 0;
+          const patch = sc.kind === 'heading' ? { id: b.id, t: 'h', lv: sc.lv, indent: 0, text: sc.rest } : { id: b.id, list: sc.list, listStyle: '', text: sc.rest };
+          ta.value = V.base = V.linkText = sc.rest;
+          V.links = PB.moveLinks(V.links, b.text || '', sc.rest);
+          if (V.links.length || PB.linksOf(b).length) patch.links = V.links;
+          save([patch]);
+          V.keep = { ...block(b.id) };
+          paint(b.id, sc.rest);
+          ta.setSelectionRange(0, 0);
+          return renderMarks();
+        }
+      }
+    }
+    V.pasted = false;
     clearTimeout(V.timer); V.timer = setTimeout(flush, SAVE_MS);
+    renderTools();
   }
   /** 書くのをやめる（書きかけは保存）。quiet: 印を描き直さない（すぐ別の行を開くとき） */
   function close(quiet) {
@@ -646,6 +701,8 @@
   function command(e) {
     const c = comboOf(e), m = /^Meta\+Alt\+([0-4])$/.exec(c);
     if (m) { e.preventDefault(); act('lv:' + m[1]); return true; }
+    if (c === 'Meta+Shift+7') { e.preventDefault(); act('list:ol'); return true; }
+    if (c === 'Meta+Shift+8') { e.preventDefault(); act('list:ul'); return true; }
     if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); act(c === 'Tab' ? 'down' : 'up'); return true; }
     return false;
   }
@@ -761,20 +818,86 @@
     if (r.patches.length) save(r.patches);
   }
   const LIST_MENUS = {
-    ul: [['', '自動（階層ごとに変える: • ◦ ▪）'], ['disc', '•  黒丸'], ['circle', '◦  白丸'], ['square', '▪  四角'], ['dash', '–  ハイフン']],
-    ol: [['', '自動（階層ごとに変える: 1. a. i.）'], ['dec', '1. 2. 3.  数字'], ['alpha', 'a. b. c.  英字'], ['roman', 'i. ii. iii.  ローマ数字'], ['paren', '(1) (2) (3)  かっこ数字'], ['circle', '① ② ③  丸数字']],
+    ul: [['', '自動', ['•', '◦', '▪']], ['disc', '黒丸', ['•', '•', '•']], ['circle', '白丸', ['◦', '◦', '◦']], ['square', '四角', ['▪', '▪', '▪']], ['dash', 'ハイフン', ['–', '–', '–']]],
+    ol: [['', '自動', ['1.', 'a.', 'i.']], ['dec', '数字', ['1.', '2.', '3.']], ['alpha', '英字', ['a.', 'b.', 'c.']], ['roman', 'ローマ', ['i.', 'ii.', 'iii.']], ['paren', 'かっこ', ['(1)', '(2)', '(3)']], ['circle', '丸数字', ['①', '②', '③']]],
   };
-  async function listStyleMenu(kind, anchor) {
+  const STYLE_ITEMS = [
+    { lv: 0, label: '標準テキスト', cls: 'p', key: 'Meta+Alt+0' },
+    { lv: 1, label: '見出し 1', cls: 'h1', key: 'Meta+Alt+1' },
+    { lv: 2, label: '見出し 2', cls: 'h2', key: 'Meta+Alt+2' },
+    { lv: 3, label: '見出し 3', cls: 'h3', key: 'Meta+Alt+3' },
+    { lv: 4, label: '見出し 4', cls: 'h4', key: 'Meta+Alt+4' },
+  ];
+  function openPbPopover(anchor, cls, html, onPick) {
+    const had = V.ta;
+    const layer = $('#layer') || document.body;
+    $$('.pb-gmenu, .pb-lgrid').forEach((x) => x.remove());
+    const pop = document.createElement('div');
+    pop.className = cls;
+    pop.setAttribute('role', 'menu');
+    pop.innerHTML = html;
+    layer.appendChild(pop);
+    const ar = anchor.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const left = Math.max(8, Math.min(ar.left, innerWidth - pr.width - 8));
+    const top = ar.bottom + 4 + pr.height > innerHeight - 8 ? Math.max(8, ar.top - pr.height - 4) : ar.bottom + 4;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    const styleBtn = $('#pbStyleBtn');
+    if (anchor === styleBtn) styleBtn.setAttribute('aria-expanded', 'true');
+    let closed = false;
+    const closePop = () => {
+      if (closed) return; closed = true;
+      pop.remove();
+      if (anchor === styleBtn) styleBtn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('mousedown', onOut, true);
+      document.removeEventListener('keydown', onKey, true);
+      if (had && had.isConnected) had.focus({ preventScroll: true });
+    };
+    const onOut = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePop(); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return closePop(); }
+      const btns = [...pop.querySelectorAll('button')];
+      const i = btns.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); btns[(i + 1) % btns.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); btns[(i - 1 + btns.length) % btns.length].focus(); }
+      if (e.key === 'Enter' && i >= 0) { e.preventDefault(); e.stopPropagation(); btns[i].click(); }
+    };
+    pop.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    pop.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    pop.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      const val = b.dataset.v;
+      closePop();
+      onPick(val);
+    });
+    document.addEventListener('mousedown', onOut, true);
+    document.addEventListener('keydown', onKey, true);
+  }
+  function styleMenu(anchor) {
     flush();
-    const list = blocks(), ids = targets(), had = V.ta;
+    const ids = targets().filter((id) => PB.isText(block(id)));
+    if (!ids.length) return;
+    const one = ids.length === 1 ? block(ids[0]) : null;
+    const cur = !one ? -1 : PB.isHead(one) ? PB.lvOf(one) : 0;
+    const html = STYLE_ITEMS.map((it) => `<button type="button" class="pb-gm-item pb-gm-${it.cls}${cur === it.lv ? ' on' : ''}" data-v="${it.lv}" role="menuitem"><i class="pb-gm-ck">${cur === it.lv ? '✓' : ''}</i><span>${it.label}</span><small>${esc(comboLabel(it.key))}</small></button>`).join('');
+    openPbPopover(anchor, 'pb-gmenu', html, (val) => { act('lv:' + val); });
+  }
+  function listStyleMenu(kind, anchor) {
+    flush();
+    const ids = targets();
     if (!ids.length) return;
     const one = ids.length === 1 ? block(ids[0]) : null;
     const cur = one && PB.listOf(one) === kind ? PB.listStyleOf(one) : null;
-    const v = await popMenu(anchor, LIST_MENUS[kind].map(([value, label]) => ({ value, label, checked: cur === value })));
-    if (v === null) { if (had) had.focus({ preventScroll: true }); return; }
-    apply(PB.setList(blocks(), ids, kind, v));
-    if (had) had.focus({ preventScroll: true });
-    renderMarks();
+    const html = `<div class="pb-lgrid-h">${kind === 'ol' ? '番号付きリストの形式' : '箇条書きの記号'}</div><div class="pb-lgrid-items">`
+      + LIST_MENUS[kind].map(([value, label, marks]) => `<button type="button" class="pb-lcard${cur === value ? ' on' : ''}" data-v="${esc(value)}" role="menuitem" title="${esc(label)}">
+          <div class="pb-lprev">${marks.map((mk, idx) => `<div class="pb-lprow d${idx}"><span>${esc(mk)}</span><i></i></div>`).join('')}</div>
+          <small>${esc(label)}</small>
+        </button>`).join('') + '</div>';
+    openPbPopover(anchor, 'pb-lgrid', html, (v) => {
+      apply(PB.setList(blocks(), ids, kind, v));
+      renderMarks();
+    });
   }
   async function moreMenu(anchor) {
     const had = V.ta;
@@ -784,6 +907,8 @@
   }
   function act(a) {
     if (a === 'video') return addVideo();
+    if (a === 'undo') return undo(true);
+    if (a === 'redo') return undo(false);
     flush();
     const list = blocks(), ids = targets();
     if (a === 'pick') { V.picking = !V.picking; if (V.picking) { close(); V.anchor = ''; } else V.sel = new Set(); return renderMarks(); }
@@ -843,7 +968,7 @@
       return i + 1;
     };
     const foldable = rows.map((_, i) => i).filter((i) => foldEnd(i) > i + 1);
-    const vid = (r) => `<div class="pbv-v">▶ ${esc(r.title || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? '<small>Instagram リール</small>' : r.k === 'play' ? '<small>プレーの図</small>' : ''}</div>`;
+    const vid = (r) => { const rl = r.k === 'reel' ? reelLabel(PB.parseReelUrl(r.url)) : ''; return `<div class="pbv-v">▶ ${esc(r.title || rl || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? `<small>${esc(rl)}</small>` : r.k === 'play' ? '<small>プレーの図</small>' : ''}</div>`; };
     const body = (r) => { let i = 0, h = ''; for (const l of r.links || []) { h += mark(r.text.slice(i, l.s)) + `<u>${mark(r.text.slice(l.s, l.e))}</u>`; i = l.e; } return h + mark(r.text.slice(i)); };
     const mk = (r) => { const m = r.lm || (r.li ? '•' : ''); return m ? `<span class="pbv-lm">${esc(m)}</span>` : ''; };
     let curLv = 0;
@@ -866,7 +991,7 @@
     const emptyMsg = info.coach
       ? 'すべての行が「コーチだけ」に設定されているため、選手には表示されません。'
       : 'まだ中身が書かれていないため、選手に出る行はありません。';
-    modal('選手の見え方', `<div class="pbv-stats">${pubBadge('book', b)}${chips}</div>
+    modal('プレビュー', `<div class="pbv-stats">${pubBadge('book', b)}${chips}</div>
       <div class="pbv-bar"><button type="button" class="btn sec xs" data-pbv="wide">広く表示</button>${foldable.length ? '<button type="button" class="btn sec xs" data-pbv="fold-all">すべて畳む</button>' : ''}</div>
       <div class="pbv"><div class="pbv-n">${esc(b.name || '')}</div>${rows.length ? rows.map(row).join('') : `<p class="pbv-empty muted small">${emptyMsg}</p>`}</div>
       <p class="muted small">三角ボタンや見出しを押して開いたり畳んだりできます。選手の画面では ▶ や下線の文字を押すと映像が流れます（ここでは流れません）。</p>`, [['ok', '閉じる', '']], {
@@ -995,7 +1120,7 @@
         const frames = info.play ? info.play.data.steps.map((st, i) => `<figure><img src="${courtImg(info.play, i, 420)}"><figcaption>${i + 1}${st.notes ? ` ${esc(st.notes)}` : ''}</figcaption></figure>`).join('') : '';
         return `<div class="mcard play"><span class="mbdg">プレーの図</span><b>${esc(info.play ? info.title : GONE_PLAY)}</b>${frames ? `<div class="frames">${frames}</div>` : ''}</div>`;
       }
-      const kLabel = m.k === 'playlist' ? `プレイリスト${info.n ? `・${info.n}本` : ''}` : m.k === 'reel' ? 'Instagram リール' : 'クリップ';
+      const kLabel = m.k === 'playlist' ? `プレイリスト${info.n ? `・${info.n}本` : ''}` : (m.k === 'reel' || info.reel) ? reelLabel(info.reel) : 'クリップ';
       return `<div class="mcard"><span class="mbdg">▶ ${esc(kLabel)}</span><b>${esc(info.title || KIND[m.k] || '映像')}</b></div>`;
     };
     let curLv = 0;
@@ -1139,6 +1264,7 @@ ${tocHtml}
       if (a === 'new:base' || a === 'new:stock') return newBook(a.slice(4));
       if (a === 'toc') { store('kfr.pb.tocOff', stored('kfr.pb.tocOff') === '1' ? '' : '1'); return applyTocVis(); }
       if (a === 'fold-all') return toggleFoldAll();
+      if (a === 'style-menu') return styleMenu(b);
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
       if (a === 'fold') return toggleFold(row.dataset.id);
       if (a === 'new') return newBook();
@@ -1229,9 +1355,12 @@ ${tocHtml}
     if (c.lines.length > 1) { e.preventDefault(); return pasteRows(c.lines); }
     if (/[\r\n]/.test(c.text)) { // 1行だけ: 改行を除いて、カーソルの所に入れる
       e.preventDefault();
+      V.pasted = true;
       const one = c.text.replace(/[\r\n]+/g, ' ').trim();
       if (!document.execCommand('insertText', false, one)) { V.ta.setRangeText(one, V.ta.selectionStart, V.ta.selectionEnd, 'end'); typed(); }
+      return;
     }
+    V.pasted = true;
   }
   /** 入れる前に一覧を見せ、行ごとに段を直してもらう */
   async function pasteRows(lines) {
@@ -1286,10 +1415,12 @@ ${tocHtml}
   const infoOf = (m) => {
     if (m.k === 'reel') {
       const p = PB.parseReelUrl(m.url); if (!p) return null;
-      return { title: m.title || 'Instagram リール', sub: ['Instagram リール'], q: [], hidden: 0, reel: p };
+      return { title: m.title || reelLabel(p), sub: [reelLabel(p)], q: [], hidden: 0, reel: p };
     }
     if (m.k === 'clip') {
       const c = get('clips', m.id); if (!c) return null;
+      const rl = PB.clipReel(c);
+      if (rl) return { title: clipTitle(c), sub: [reelLabel(rl)], q: [{ c }], hidden: 0, reel: rl };
       return { title: clipTitle(c), sub: [gameLabel(game(c.gameId)), fmtDur(c.end - c.start)], q: [{ c }], hidden: 0 };
     }
     if (m.k === 'play') {
@@ -1300,7 +1431,8 @@ ${tocHtml}
     const pl = get('playlists', m.id); if (!pl) return null;
     const rows = plRows(pl), ids = rows.flatMap((r) => r.items);
     const q = rows.flatMap((r, i) => r.items.map((id) => ({ c: get('clips', id), row: rows.length > 1 ? `#${i + 1} ${r.name || ''}` : '' }))).filter((x) => x.c);
-    return { title: pl.name || '名前のないプレイリスト', sub: [`${q.length}本`, fmtTime(q.reduce((n, x) => n + x.c.end - x.c.start, 0))], q, hidden: ids.length - q.length };
+    const vidDur = q.reduce((n, x) => n + (PB.isReelClip(x.c) ? 0 : (x.c.end - x.c.start)), 0);
+    return { title: pl.name || '名前のないプレイリスト', sub: [`${q.length}本`, ...(vidDur ? [fmtTime(vidDur)] : [])], q, hidden: ids.length - q.length };
   };
   const KIND = { clip: 'クリップ', playlist: 'プレイリスト', reel: 'Instagram リール', play: 'プレーの図' };
   const GONE_PLAY = '消したプレーです';
@@ -1315,7 +1447,7 @@ ${tocHtml}
   const stripHtml = (m, id) => {
     const o = infoOf(m), ink = (t) => hitInk(t, id)(0, t.length);
     if (o && o.play) return `<i class="pb-play pb-courtic"><img src="${playThumb(o)}" alt=""></i><b>${ink(o.title)}</b><small>${o.sub.map(esc).join(' ・ ')}</small>`;
-    return o ? `<i class="pb-play${m.k === 'reel' ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
+    return o ? `<i class="pb-play${m.k === 'reel' || o.reel ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
       : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${m.k === 'play' ? GONE_PLAY : GONE}</small>`;
   };
   /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
@@ -1386,12 +1518,13 @@ ${tocHtml}
   async function playVideo() {
     const v = V.vid, c = nowClip(); if (!c) return;
     renderVideo();
+    if (PB.isReelClip(c)) { VP.player.unload(); return; }
     await VP.player.playRange(c.gameId, c.start, c.end, { loop: false, onEnd: () => { if (V.vid === v && v.i < v.q.length - 1) { v.i++; playVideo(); } } });
   }
   function videoAct(a) {
     const v = V.vid; if (!v) return;
     if (a === 'close') return closeVideo();
-    if (a === 'ext' && v.reel) return api.openExternal(v.reel.url);
+    if (a === 'ext') { const rl = v.reel || PB.clipReel(nowClip()); if (rl) return api.openExternal(rl.url); }
     if (a === 'toggle') return VP.player.toggle();
     if (a === 'prev' || a === 'next') { const i = v.i + (a === 'next' ? 1 : -1); if (v.q[i]) { v.i = i; playVideo(); } return; }
     if (a === 'off') {
@@ -1419,7 +1552,7 @@ ${tocHtml}
     $('[data-pb="v-off"]', x).hidden = !v.m.u;
     if (isReel) {
       $('.pb-vh b', x).textContent = o.title;
-      $('.pb-vh span', x).textContent = 'Instagram リール';
+      $('.pb-vh span', x).textContent = reelLabel(o.reel);
       const ifr = $('.pb-reel iframe', x);
       if (VP.reelSrc !== o.reel.embed) { ifr.src = VP.reelSrc = o.reel.embed; }
       return;
@@ -1443,7 +1576,27 @@ ${tocHtml}
       v.q = o.q; v.i = Math.min(v.i, o.q.length - 1); return void playVideo();
     }
     v.q = o.q; if (o.q[v.i] === undefined || o.q[v.i].c.id !== cur) v.i = at;
-    const c = nowClip(), many = v.m.k === 'playlist';
+    const c = nowClip(), many = v.m.k === 'playlist', cReel = PB.clipReel(c);
+    if (cReel) {
+      VP.player.unload();
+      $('.pb-reel', x).classList.remove('hidden');
+      $('.pb-playbox', x).classList.add('hidden');
+      $('.vwrap', x).classList.add('hidden');
+      $('.plseek', x).classList.add('hidden');
+      $('.pctl', x).classList.toggle('hidden', !many);
+      $('.pb-vnote', x).classList.remove('hidden');
+      $('[data-pb="v-ext"]', x).hidden = false;
+      $('[data-pb="v-toggle"]', x).hidden = true;
+      const ifr = $('.pb-reel iframe', x);
+      if (VP.reelSrc !== cReel.embed) { ifr.src = VP.reelSrc = cReel.embed; }
+      $('.pb-vh b', x).textContent = o.title;
+      $('.pb-vh span', x).textContent = many ? `${v.i + 1} / ${o.q.length} ${[v.q[v.i].row, clipTitle(c)].filter(Boolean).join(' ・ ')}` : reelLabel(cReel);
+      for (const [k, off] of [['prev', !v.i], ['next', v.i >= o.q.length - 1]]) { const y = $(`[data-pb="v-${k}"]`, x); y.hidden = !many; y.disabled = off; }
+      $('.pb-vn', x).textContent = o.hidden ? `見られないクリップが ${o.hidden}本あります` : '';
+      $('.pb-vnote', x).textContent = c.note || '';
+      return;
+    }
+    $('[data-pb="v-toggle"]', x).hidden = false;
     $('.pb-vh b', x).textContent = o.title;
     $('.pb-vh span', x).textContent = many ? `${v.i + 1} / ${o.q.length} ${[v.q[v.i].row, clipTitle(c)].filter(Boolean).join(' ・ ')}` : gameLabel(game(c.gameId));
     for (const [k, off] of [['prev', !v.i], ['next', v.i >= o.q.length - 1]]) { const y = $(`[data-pb="v-${k}"]`, x); y.hidden = !many; y.disabled = off; }
@@ -1456,7 +1609,7 @@ ${tocHtml}
     const LIMIT = 200, q = { k: 'clip', text: '', reelUrl: '', reelTitle: '' }, on = new Map();
     const all = {
       play: [...(S.db.plays || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'play', id: p.id, title: p.title || '名前のないプレー', sub: `${KFRPlayCore.frameIds(p).length || 1}コマ`, lock: '', hay: [p.title, p.series, ...[].concat(p.tags || [])] })),
-      clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId); return { k: 'clip', id: c.id, title: clipTitle(c), sub: [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: pubBadge('clip', c, { compact: true }), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
+      clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId), rl = PB.clipReel(c); return { k: 'clip', id: c.id, title: clipTitle(c), sub: rl ? reelLabel(rl) : [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: pubBadge('clip', c, { compact: true }), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, rl ? `${reelLabel(rl)} ${c.reelUrl}` : '', ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
       playlist: [...S.db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'playlist', id: p.id, title: p.name || '名前のないプレイリスト', sub: `${(p.items || []).length}本`, lock: pubBadge('playlist', p, { compact: true }), hay: [p.name] })),
     };
     for (const l of Object.values(all)) for (const x of l) x.hay = KFRGameSearch.norm(x.hay.filter(Boolean).join('\n'));
@@ -1629,7 +1782,7 @@ ${tocHtml}
         if (e.code === 'Space') { e.preventDefault(); return V.vid.pv.toggle(); }
         if (c === 'ArrowLeft' || c === 'ArrowRight') { e.preventDefault(); return V.vid.pv.step(c === 'ArrowLeft' ? -1 : 1); }
       }
-      if (V.vid && !V.vid.reel && !V.vid.play && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
+      if (V.vid && !V.vid.reel && !V.vid.play && !PB.isReelClip(nowClip()) && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
       if ((c === 'Backspace' || c === 'Delete') && V.sel.size) { e.preventDefault(); act('del'); }
       if (c === 'Escape') { V.sel = new Set(); V.picking = false; renderMarks(); }
       if (c === 'Enter' && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); addBelow(V.now); }
@@ -1644,4 +1797,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

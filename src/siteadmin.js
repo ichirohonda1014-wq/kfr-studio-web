@@ -68,7 +68,7 @@ function createSiteAdmin(h) {
   const menuItem = (kind, id) => ({ label: '選手サイトに見せる', value: 'site', checked: isOn(ST.itemId(kind, id)) });
   async function toggle(kind, id) {
     const k = ST.itemId(kind, id); const on = !isOn(k);
-    if (on && kind === 'book' && !await confirmBox('この冊を選手に見せますか？', `「コーチだけ」を付けた行のほかは、全部の行が選手サイトに出ます。選手サイトのリンクを知っている人は、だれでも読めます。\n先に「選手の見え方」で確かめてください。`, '見せる', '')) return;
+    if (on && kind === 'book' && !await confirmBox('この冊を選手に見せますか？', `「コーチだけ」を付けた行のほかは、全部の行が選手サイトに出ます。選手サイトのリンクを知っている人は、だれでも読めます。\n先に「プレビュー」で確かめてください。`, '見せる', '')) return;
     if (!(on ? await setShown([k]) : await setShown([], [k]))) return;
     toast(`選手サイトに${on ? '見せる' : '見せない'}設定にしました。「選手に送る」の「選手サイト」で「${upLabel()}」を押すと、選手の画面に反映されます`, '', 8000, ['選手サイトへ', () => { h.open(); setTab('share'); }]);
   }
@@ -463,4 +463,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */

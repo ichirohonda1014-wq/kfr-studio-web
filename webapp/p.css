@@ -227,6 +227,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-ext { text-decoration: none; color: var(--text); font-size: var(--fs-3); }
 .p-reel { width: 100%; max-width: 380px; margin: 0 auto; background: #000; }
 .p-reel iframe { display: block; width: 100%; height: 540px; max-height: 72vh; border: 0; background: #fff; }
+.p-reel-in { padding-bottom: var(--sp-2); }
+.p-reel-act { padding: var(--sp-2); text-align: center; background: var(--panel); border-top: 1px solid var(--line); }
 @media (max-width: 480px) {
   .p-dh.h3 { padding-left: 16px; }
   .p-dh.h4 { padding-left: 24px; }
@@ -305,4 +307,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pv-memo { margin: 8px 0 0; white-space: pre-wrap; }
 .pv-memo:empty { display: none; }
 
-/* kfr-build:2.33.0-web-20261230-210344 */
+/* kfr-build:2.34.0-web-20261231-013348 */
