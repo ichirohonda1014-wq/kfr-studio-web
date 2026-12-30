@@ -94,14 +94,22 @@ async function openMarkEditor(cid) {
         ov.querySelector('.mke-preview').textContent = m ? m.text || '' : '';
         ov.querySelector('.mke-marks').innerHTML = st.marks.map((x) => `<i${x.id === st.sel ? ' class="mke-mark-on"' : ''} style="left:${clamp((x.t - S0) / Math.max(0.1, E0 - S0), 0, 1) * 100}%"></i>`).join('');
       };
-      const redraw = () => { list.innerHTML = listHtml(); tools.innerHTML = toolsHtml(); tools.classList.toggle('idle', !selMark()); drawSvg(); };
+      let restoring = false;
+      const redraw = () => {
+        // コメントを書いている途中で作り直しても、カーソルを同じ所に戻す
+        const a = document.activeElement;
+        const keep = a && list.contains(a) && a.matches('[data-mtext]') ? { id: a.closest('[data-mid]').dataset.mid, s: a.selectionStart, e: a.selectionEnd } : null;
+        list.innerHTML = listHtml();
+        const ta = keep && [...list.querySelectorAll('[data-mid]')].find((x) => x.dataset.mid === keep.id);
+        if (ta) { restoring = true; const t = ta.querySelector('[data-mtext]'); t.focus({ preventScroll: true }); t.setSelectionRange(keep.s, keep.e); restoring = false; }
+        tools.innerHTML = toolsHtml(); tools.classList.toggle('idle', !selMark()); drawSvg(); };
       const tick = () => {
         const t = P.time; time.textContent = `${fmtT(t)} / ${fmtTime(E0 - S0, true)}`;
         if (!st.dragBar) bar.value = Math.round(((t - S0) / Math.max(0.1, E0 - S0)) * 1000);
       };
       const leaveSel = () => { // 印の場面から動いたら、描画の選択を外す（違う場面に描かないように）
         const m = selMark();
-        if (m && (!v.paused || Math.abs(P.time - m.t) > 0.12)) { st.sel = null; redraw(); }
+        if (m && !v.seeking && (!v.paused || Math.abs(P.time - m.t) > 0.12)) { st.sel = null; redraw(); }
       };
       v.addEventListener('timeupdate', () => { tick(); leaveSel(); });
       v.addEventListener('seeked', () => { tick(); leaveSel(); });
@@ -174,6 +182,7 @@ async function openMarkEditor(cid) {
         }
       });
       list.addEventListener('focusin', (e) => { // コメントを書き始めたら、その印を選ぶ
+        if (restoring) return;
         const row = e.target.closest('[data-mid]'); if (row && e.target.matches('[data-mtext]') && row.dataset.mid !== st.sel) { st.sel = row.dataset.mid; const m = selMark(); P.pause(); P.seek(m.t).then(drawSvg); list.querySelectorAll('.mke-row').forEach((x) => x.classList.toggle('on', x === row)); tools.innerHTML = toolsHtml(); tools.classList.toggle('idle', !m); drawSvg(); }
       });
       // 描く: 映像の上をドラッグ。座標は映像に対する割合（黒い帯の分を引く）
@@ -223,4 +232,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

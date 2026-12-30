@@ -93,7 +93,9 @@ function renderSignIn(msg, email) {
     ? `<button class="btn${playerFirst ? '' : ' sec'} wide" id="wPlayer">選手として開く${site.name ? `<small>${esc(site.name)}</small>` : ''}</button>`
     : '<p>コーチから届いたリンクを開いてください。ここでのサインインはいりません。</p>'}</div>`;
   const or = '<div class="auth-or">または</div>';
-  const el = authScreen((playerFirst ? player + or + coach : coach + or + player)
+  const inLine = / Line\//i.test(navigator.userAgent);
+  const line = inLine ? `<div class="note-ro">LINE の中で開いています。コーチのサインインは、Safari や Chrome で開いてから行ってください。<button class="btn sec wide" id="wExt">ブラウザで開く</button></div>` : '';
+  const el = authScreen(line + (playerFirst ? player + or + coach : coach + or + player)
     + `<details class="smore"><summary>はじめて使うコーチの方へ（手順）</summary>
       ${KFRSetupCheck.html([
         { id: 'share', title: '管理者に共有してもらう', state: 'ask', act: '', detail: '管理者に、チームの共有ドライブのメンバー（編集者）にしてもらってください。' },
@@ -102,6 +104,7 @@ function renderSignIn(msg, email) {
       ])}</details>`
     + '<button class="link" id="wNew">はじめて使うチームの方: 新しいチームのフォルダを作る</button>');
   if (msg) authMsg(msg);
+  if (inLine) el.querySelector('#wExt').addEventListener('click', () => { location.href = `${location.pathname}?openExternalBrowser=1${location.hash}`; });
   if (site) el.querySelector('#wPlayer').addEventListener('click', () => { location.href = KFR_WEB.playerUrl(site); });
   el.querySelector('#wForm').addEventListener('submit', () => begin(el, openTeam));
   el.querySelector('#wNew').addEventListener('click', () => begin(el, renderCreate));
@@ -412,4 +415,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

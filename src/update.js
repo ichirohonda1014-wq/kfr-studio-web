@@ -245,4 +245,4 @@ function initUpdateUI() {
   setInterval(recheck, 60 * 60 * 1000);
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

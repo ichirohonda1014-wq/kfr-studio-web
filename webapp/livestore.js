@@ -22,7 +22,10 @@
         await box.update(id, (old) => {
           const cur = old && ok(old.cur) ? old.cur : null;
           if (cur && cur.v > version) throw new Error('新しい版で作った記録なので、この版では書き換えません。ページを開き直してください');
-          if (old && (old.gone || (cur && cur.rev !== base.get(session)))) throw new Error('別のタブ（ウィンドウ）で、この記録が変わっています。このページを開き直してください');
+          if (old && (old.gone || (cur && cur.rev !== base.get(session)))) {
+            // conflict の印: 何度やり直しても書けないので、画面側はやり直さない
+            throw Object.assign(new Error('別のタブ（ウィンドウ）で、この記録が変わっています。このページを開き直してください'), { conflict: true });
+          }
           return { id, cur: JSON.parse(JSON.stringify(session)), bak: cur };
         });
         base.set(session, rev); failed.delete(id);
@@ -85,4 +88,4 @@
   else root.KFRLiveStore = KFRLiveStore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

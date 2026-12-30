@@ -19,7 +19,7 @@
     el.innerHTML = '<canvas class="pv-cv" aria-label="プレーの図"></canvas>' +
       '<input type="range" class="pv-seek" min="0" max="' + (end || 1) + '" step="0.01" value="0" aria-label="再生位置">' +
       '<div class="pv-ctl"><button type="button" data-pv="back" title="前のフレーム">◀ コマ</button><button type="button" data-pv="play" title="再生・停止" aria-pressed="false">▶ 再生</button><button type="button" data-pv="next" title="次のフレーム">コマ ▶</button>' +
-      '<select data-pv="speed" aria-label="速さ"><option value="0.5">0.5倍</option><option value="1" selected>1倍</option><option value="2">2倍</option></select><span class="pv-n"></span></div>' +
+      '<select data-pv="speed" aria-label="速さ"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select><span class="pv-n"></span></div>' +
       '<p class="pv-memo"></p>';
     var q = function (s) { return el.querySelector(s); };
     var cv = q('canvas'), seek = q('.pv-seek'), btn = q('[data-pv="play"]'), memo = q('.pv-memo'), count = q('.pv-n');
@@ -85,4 +85,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayView; else root.KFRPlayView = KFRPlayView;
 })(typeof window !== 'undefined' ? window : this);
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

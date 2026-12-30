@@ -212,6 +212,7 @@ textarea.inp { resize: vertical; width: 100%; }
 .vwrap video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .vwrap.sm { flex: none; aspect-ratio: 16/9; min-height: 0; }
 .vmsg { position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); text-align: center; padding: 24px 30px; background: rgba(0,0,0,.84); color: #fff; line-height: 1.7; overflow-y: auto; }
+.vmsg .muted, .vmsg small { color: rgba(255,255,255,.8); } /* 暗い下地の上なので、明るいテーマでも明るい字 */
 .an-other { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: 6px 12px; border-radius: var(--r-md); background: rgba(242,200,17,.14); border: 1px solid rgba(242,200,17,.45); color: var(--goldt); font-size: var(--fs-3); }
 .recs { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: var(--sp-1); z-index: 6; }
 .recs span { display: inline-flex; align-items: center; gap: var(--sp-2); background: rgba(0,0,0,.74); border-left: 4px solid var(--c); padding: 3px 6px 3px 10px; border-radius: var(--r-sm); font-weight: 700; color: #fff; animation: blink 1.2s infinite; }
@@ -255,6 +256,9 @@ textarea.inp { resize: vertical; width: 100%; }
 .lgrp + .lgrp { margin-top: 6px; }
 .lgh { font-size: var(--fs-1); font-weight: 700; color: var(--muted); margin-bottom: 3px; letter-spacing: .04em; }
 .lgh small { font-weight: 400; margin-left: 6px; font-size: var(--fs-1); }
+.lgfold { display: block; width: 100%; min-height: 28px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.lgfold:hover { color: var(--text); }
+.lgrp.closed .lbtns { display: none; }
 .lbtns { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .lbl { border: 1px solid var(--line); background: var(--card2); border-radius: var(--r-pill); padding: 3px 9px; font-size: var(--fs-2); font-weight: 600; display: inline-flex; align-items: center; gap: var(--sp-1); }
 .lbl kbd { font-size: var(--fs-1); line-height: 14px; min-width: 14px; }
@@ -349,6 +353,7 @@ textarea.inp { resize: vertical; width: 100%; }
 .ccard { background: var(--panel); border: 2px solid transparent; border-radius: var(--r-md); overflow: hidden; cursor: pointer; }
 .ccard:hover { border-color: var(--line2); }
 .ccard.sel { border-color: var(--gold); }
+#clGrid .ccard { content-visibility: auto; contain-intrinsic-size: auto 46px; } /* 本数が多くても、画面の外の行は組み立てだけで描かない */
 .ccard.playing .cthumb::after { content: "▶ 再生中"; position: absolute; left: 6px; top: 6px; background: var(--red); color: #fff; font-size: var(--fs-1); font-weight: 700; padding: 2px 6px; border-radius: var(--r-sm); z-index: 2; }
 .cthumb { position: relative; aspect-ratio: 16/9; background: linear-gradient(135deg, var(--glow), var(--navy)); }
 .cthumb img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .2s; }
@@ -429,6 +434,7 @@ textarea.inp { resize: vertical; width: 100%; }
 .st { padding: 16px 20px 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
 .st > .wide, .st > .note-ro { grid-column: 1 / -1; }
 @media (max-width: 1100px) { .st { grid-template-columns: minmax(0, 1fr); } }
+.tblwrap { overflow-x: auto; }
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl th { text-align: left; font-size: var(--fs-1); color: var(--muted); font-weight: 700; padding: 4px 6px; }
 .tbl td { padding: 3px 6px; border-top: 1px solid var(--line); white-space: nowrap; }
@@ -461,8 +467,8 @@ i.warn { display: inline-block; width: 16px; height: 16px; border-radius: 50%; b
 .plplayer .vwrap { flex: none; aspect-ratio: 16/9; min-height: 0; max-height: calc(100% - 46px); }
 
 /* ---- ログイン・アカウント・クラウド送信（共有版で追加） ---- */
-.auth { position: fixed; inset: 0; z-index: 80; background: radial-gradient(circle at 30% 20%, var(--glow), var(--bg) 70%); display: grid; place-items: center; padding: 20px; -webkit-app-region: drag; }
-.auth-card { -webkit-app-region: no-drag; width: min(440px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 28px 26px; display: flex; flex-direction: column; gap: var(--sp-3); box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.auth { position: fixed; inset: 0; z-index: 80; background: radial-gradient(circle at 30% 20%, var(--glow), var(--bg) 70%); display: flex; overflow-y: auto; padding: 20px; -webkit-app-region: drag; }
+.auth-card { -webkit-app-region: no-drag; margin: auto; flex: none; width: min(440px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 28px 26px; display: flex; flex-direction: column; gap: var(--sp-3); box-shadow: 0 20px 60px rgba(0,0,0,.4); }
 .auth-card h2 { margin: 0; font-size: var(--fs-6); }
 .auth-card p { margin: 0; line-height: 1.7; }
 .auth-card form { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -493,7 +499,7 @@ html.phone .hdr-help { display: none; }
 .upbar { height: 5px; background: var(--soft2); border-radius: var(--r-pill); overflow: hidden; margin-top: 4px; }
 .upbar i { display: block; height: 100%; background: var(--gold); transition: width .3s; }
 .note-ro { background: rgba(242,200,17,.1); border: 1px solid rgba(242,200,17,.3); color: var(--goldt); border-radius: var(--r-md); padding: 10px 14px; font-size: var(--fs-3); }
-.st.ro input:disabled, .st.ro select:disabled, .st.ro button:disabled { opacity: .55; }
+.st.ro input:disabled, .st.ro select:disabled, .st.ro button:disabled { opacity: .75; }
 
 /* チームのフォルダの設定画面 */
 .sbtns, .sfound { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -778,7 +784,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, input[type=
 .an-sec .code .recl, .an-sec .code kbd, .an-sec .code .cdot { flex: none; }
 .an-sec .code kbd { font-size: var(--fs-1); line-height: 14px; min-width: 14px; }
 .an-sec .code .cdot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-.an-sec .code.rec { background: var(--c); border-color: var(--c); box-shadow: none; animation: none; text-shadow: 0 1px 1px rgba(0,0,0,.4); }
+.an-sec .code.rec { background: var(--c); border-color: var(--c); box-shadow: 0 0 0 2px #fff inset, 0 0 14px var(--c); animation: blink 1.2s infinite; text-shadow: 0 1px 1px rgba(0,0,0,.4); } /* 記録中は光らせる（本多の指定。消さない） */
 .an-sec .code.rec .cdot { background: #fff; }
 .tr-video { flex: none; aspect-ratio: 16/9; min-height: 0; margin: 6px 0 8px; } .tr-ctl { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 10px; } .tr-bar { flex: 1; accent-color: var(--gold); background-repeat: no-repeat; border-radius: var(--r-sm); -webkit-appearance: none; appearance: none; height: 10px; background-color: var(--soft3); cursor: pointer; } .tr-time { min-width: 120px; text-align: right; }
 .tr-bar::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
@@ -834,7 +840,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, input[type=
 .pltrans .tp svg { width: 22px; height: 22px; fill: currentColor; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .pltrans .tp.play { width: 46px; height: 46px; background: var(--play-red); color: #fff; }
 .pltrans .tp.play:hover { background: var(--play-red); }
-.pltrans .tp:disabled { opacity: .35; cursor: not-allowed; background: none; }
+.pltrans .tp:disabled { opacity: .55; cursor: not-allowed; background: none; }
 .pltrans .tp.play:disabled { background: var(--panel2); color: var(--muted); opacity: .72; }
 .pltrans .times { display: flex; gap: var(--sp-4); margin-left: 10px; font-size: var(--fs-3); }
 .pltrans .times label { display: block; font-size: var(--fs-1); color: var(--muted); }
@@ -1022,7 +1028,8 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .sp-q { width: 100%; margin: 2px 0 8px; }
 .sp-shq { width: min(260px, 100%); }
 .sp-pages { width: 260px; flex: none; border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; }
-.sp-pages .plrow.on { background: var(--soft2); }
+.sp-pages .plrow.on { background: var(--selbg); color: var(--text); box-shadow: inset 3px 0 0 var(--navy2); }
+.sp-pages .plrow.on small { color: var(--text2); }
 .sp-help { margin: 14px 2px; line-height: 1.6; }
 .sp-main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 20px 40px; }
 .sp-head { display: flex; align-items: flex-start; gap: var(--sp-2); margin-bottom: 12px; }
@@ -1153,29 +1160,29 @@ button.thumb-err:hover { text-decoration: underline; }
 .pagebar .sortsel { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-2); color: var(--muted); font-weight: 600; }
 
 /* ver2: カラーテーマ（設定 → UI。このMacに覚える。<html data-accent>）。選んだボタン・モード・リンクの色を変える */
-:root[data-accent="crimson"] { --navy: #B3162F; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(208,42,68,.3); --selbg: rgba(208,42,68,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="crimson"] { --navy: #B3162F; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(208,42,68,.3); --selbg: rgba(208,42,68,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="crimson"] { --accbg: rgba(208,42,68,.12); --selbg: rgba(208,42,68,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(208,42,68,.18); }
-:root[data-accent="court"] { --navy: #1B7A48; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(35,153,92,.3); --selbg: rgba(35,153,92,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="court"] { --navy: #15663B; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(35,153,92,.3); --selbg: rgba(35,153,92,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="court"] { --accbg: rgba(35,153,92,.12); --selbg: rgba(35,153,92,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(35,153,92,.18); }
-:root[data-accent="violet"] { --navy: #6438C0; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(127,85,221,.3); --selbg: rgba(127,85,221,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="violet"] { --navy: #6438C0; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(127,85,221,.3); --selbg: rgba(127,85,221,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="violet"] { --accbg: rgba(127,85,221,.12); --selbg: rgba(127,85,221,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(127,85,221,.18); }
-:root[data-accent="sunset"] { --navy: #A94A0C; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(229,115,40,.3); --selbg: rgba(229,115,40,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="sunset"] { --navy: #8F3D08; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(229,115,40,.3); --selbg: rgba(229,115,40,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="sunset"] { --accbg: rgba(229,115,40,.12); --selbg: rgba(229,115,40,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(229,115,40,.18); }
-:root[data-accent="sakura"] { --navy: #BD3474; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(217,80,143,.3); --selbg: rgba(217,80,143,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="sakura"] { --navy: #A32862; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(217,80,143,.3); --selbg: rgba(217,80,143,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="sakura"] { --accbg: rgba(217,80,143,.12); --selbg: rgba(217,80,143,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(217,80,143,.18); }
-:root[data-accent="ocean"] { --navy: #0D7683; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(19,154,170,.3); --selbg: rgba(19,154,170,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
+:root[data-accent="ocean"] { --navy: #0A6370; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(19,154,170,.3); --selbg: rgba(19,154,170,.35); --link: color-mix(in srgb, var(--navy) 42%, #fff); --chipfg: var(--link); --glow: color-mix(in srgb, var(--navy) 28%, var(--bg)); --pon-fg: var(--navy); }
 :root[data-theme="light"][data-accent="ocean"] { --accbg: rgba(19,154,170,.12); --selbg: rgba(19,154,170,.16); --link: var(--navy); --chipfg: var(--navy); --pon-bg: var(--navy); --pon-fg: #fff; --glow: rgba(19,154,170,.18); }
 /* カラフル: モードごとに色を変える */
-:root[data-accent="rainbow"] { --navy: #2F6FD6; --navy2: color-mix(in srgb, var(--navy) 82%, #fff); --accbg: rgba(74,134,232,.3); --selbg: rgba(74,134,232,.35); }
+:root[data-accent="rainbow"] { --navy: #265CB5; --navy2: color-mix(in srgb, var(--navy) 90%, #fff); --accbg: rgba(74,134,232,.3); --selbg: rgba(74,134,232,.35); }
 :root[data-theme="light"][data-accent="rainbow"] { --accbg: rgba(74,134,232,.12); --selbg: rgba(74,134,232,.16); --pon-bg: var(--navy); }
 :root[data-accent="rainbow"] .tabs button[data-tab="library"].on { background: var(--navy); }
 :root[data-accent="rainbow"] .tabs button[data-tab="analyze"].on { background: #B3162F; }
-:root[data-accent="rainbow"] .tabs button[data-tab="clips"].on { background: #1B7A48; }
+:root[data-accent="rainbow"] .tabs button[data-tab="clips"].on { background: #15663B; }
 :root[data-accent="rainbow"] .tabs button[data-tab="playlists"].on { background: #6438C0; }
-:root[data-accent="rainbow"] .tabs button[data-tab="share"].on { background: #A94A0C; }
-:root[data-accent="rainbow"] .tabs button[data-tab="playbook"].on { background: #0D7683; }
+:root[data-accent="rainbow"] .tabs button[data-tab="share"].on { background: #8F3D08; }
+:root[data-accent="rainbow"] .tabs button[data-tab="playbook"].on { background: #0A6370; }
 :root[data-accent="rainbow"] .tabs button[data-tab="playboard"].on { background: #5D7A12; }
-:root[data-accent="rainbow"] .hdr::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; pointer-events: none; background: linear-gradient(90deg, #2F6FD6, #B3162F, var(--gold), #1B7A48, #6438C0); opacity: .9; }
+:root[data-accent="rainbow"] .hdr::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; pointer-events: none; background: linear-gradient(90deg, #265CB5, #B3162F, var(--gold), #15663B, #6438C0); opacity: .9; }
 
 /* 設定 → UI のカラーテーマの見本 */
 .accgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2); }
@@ -1183,7 +1190,7 @@ button.thumb-err:hover { text-decoration: underline; }
 .accopt:hover { border-color: var(--line2); }
 .accopt.on { border-color: var(--navy2); box-shadow: 0 0 0 2px var(--accbg); }
 .accopt .sw { width: 26px; height: 26px; border-radius: var(--r-md); flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
-.accopt .sw.rainbow { background: conic-gradient(#2F6FD6, #6438C0, #B3162F, #A94A0C, var(--gold), #1B7A48, #2F6FD6); }
+.accopt .sw.rainbow { background: conic-gradient(#265CB5, #6438C0, #B3162F, #8F3D08, var(--gold), #15663B, #265CB5); }
 .accopt small { display: block; font-weight: 600; color: var(--muted); font-size: var(--fs-1); }
 
 /* ver2: .hdr / .brand は先頭の基盤ルールへ統合済み */
@@ -1247,7 +1254,7 @@ button.pb:not(:disabled):hover { background: var(--hover); }
 .pb.rec { animation: blink 1.2s infinite; }
 .pb.fill.rec, .pb.fill.on { box-shadow: inset 0 0 0 3px #fff; }
 .pb.on .pn::before { content: "✓ "; }
-.pb:disabled { opacity: .55; }
+.pb:disabled { opacity: .7; }
 .padmiss { margin: 6px 0 0; }
 /* 別ウィンドウ */
 body.padwin { overflow: hidden; }
@@ -1295,7 +1302,7 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 /* 選手サイト（「選手に送る」の中） */
 .sp-pages .plrow.site { border: 1px solid var(--line); margin-bottom: 14px; }
 .sp-it .t small { display: block; white-space: normal; }
-.sp-it .x:disabled { opacity: .25; }
+.sp-it .x:disabled { opacity: .5; }
 .site-tblw { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r); }
 .site-tblw-main { max-height: 62vh; overflow: auto; }
 .site-tblw-main thead th { position: sticky; top: 0; background: var(--panel); z-index: 2; }
@@ -1428,7 +1435,7 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-media .pb-t:hover { background: var(--hover); }
 .pb-media b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pb-media small { flex: 1 1 0; min-width: 40px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.pb-media em { font-style: normal; color: var(--gold); }
+.pb-media em { font-style: normal; color: var(--goldt); }
 .pb-play { flex: none; font-style: normal; font-size: var(--fs-2); color: var(--link); }
 .pb-play.pb-gone { color: var(--muted); }
 .pb-more { flex: 1 0 100%; padding-left: 22px; }
@@ -1710,7 +1717,7 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .bo-curpill { background: var(--selbg); color: var(--chipfg); border: 1px solid color-mix(in srgb, var(--link) 45%, transparent); }
 #boText { width: 200px; }
 .bo-court { position: relative; flex: 1; min-height: 0; }
-.bo-pick { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--sp-1); max-width: 360px; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.bo-pick { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--sp-1); max-width: 360px; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--popbg); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
 #boCv { position: absolute; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
 .bo-memowrap { flex: none; display: flex; align-items: flex-start; gap: var(--sp-2); }
 .bo-memolbl { flex: none; padding-top: 8px; font-size: var(--fs-2); font-weight: 700; color: var(--muted); white-space: nowrap; }
@@ -1746,4 +1753,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 #anCodesH { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
 #tab-live .lv-head + p { max-width: 760px; line-height: 1.8; }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

@@ -252,8 +252,8 @@ S.views.share = (() => {
     if (top) $('.sp-main', el).scrollTop = top;
     if (side && $('.site-tblw', el)) $('.site-tblw', el).scrollLeft = side;
     if (keepId) { const n = $('#' + keepId, el); if (n) { n.focus(); try { n.setSelectionRange(keepPos[0], keepPos[1]); } catch (_) {} } }
-    if (onSite && SITE.wantsViews() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
-    if (page && SH.cleanRoster(page.roster).length && trackCfg() && (!Z.views || Date.now() - Z.views.at > 120000)) loadViews(false);
+    if (onSite && SITE.wantsViews() && (!Z.views || Date.now() - (Z.views.tried || Z.views.at) > 120000)) loadViews(false);
+    if (page && SH.cleanRoster(page.roster).length && trackCfg() && (!Z.views || Date.now() - (Z.views.tried || Z.views.at) > 120000)) loadViews(false);
   }
   function emptyHtml() {
     return `<div class="empty big"><h3>選手にクリップを送る</h3>
@@ -328,7 +328,7 @@ S.views.share = (() => {
   async function loadViews(force) {
     const t = trackCfg();
     if (!t || !cfg().apiKey) return false;
-    if (!force && Z.views && Date.now() - Z.views.at < 120000) return true;
+    if (!force && Z.views && Date.now() - (Z.views.tried || Z.views.at) < 120000) return true;
     if (Z.viewsLoading) return false;
     Z.viewsLoading = true; render();
     try {
@@ -336,7 +336,8 @@ S.views.share = (() => {
       Z.views = { at: Date.now(), recs: SH.viewRecords(csv) };
       return true;
     } catch (e) {
-      Z.views = { at: Date.now(), recs: Z.views && Z.views.recs, err: e.message || String(e) };
+      // 「取得 HH:MM」は読めた時刻のまま。試した時刻は別に持つ
+      Z.views = { at: (Z.views && Z.views.at) || 0, tried: Date.now(), recs: Z.views && Z.views.recs, err: e.message || String(e) };
       return false;
     } finally { Z.viewsLoading = false; render(); }
   }
@@ -760,4 +761,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

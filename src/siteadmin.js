@@ -225,7 +225,7 @@ function createSiteAdmin(h) {
   // ------------------------------------------------------------ 画面
   function navHtml(on) {
     const n = ST.KINDS.reduce((a, k) => a + ST.shown(S.db, k).length, 0);
-    const sub = pubBadgeState(!site().fileId ? 'siteWait' : changedSince() ? 'sitePending' : 'site');
+    const sub = !site().fileId ? '<span class="muted">まだ公開していません</span>' : pubBadgeState(changedSince() ? 'sitePending' : 'site');
     return `<button class="plrow site${on ? ' on' : ''}" data-site="open"><b>選手サイト</b><small>常設リンクで全員に見せる</small><small>${n}件 ・ ${sub}</small></button>`;
   }
   function readyHtml() {
@@ -463,4 +463,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

@@ -217,6 +217,8 @@
     ctx.addEventListener('keydown', (e) => { if (e.target.id === 'boCoachName') blurOnReturn(e); });
     ctx.addEventListener('change', (e) => { if (e.target.id === 'boType') { const t = e.target.value; editArrow((a, st) => changeType(st, a, t)); } });
     cv.addEventListener('pointerdown', onDown);
+    // 線の種類の欄は、外を押したら閉じる
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#boPick')) hidePick(); }, true);
     cv.addEventListener('contextmenu', onMenu);
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp);
@@ -433,6 +435,7 @@
 
   // ------------------------------------------------------------------ 再生
   function start() {
+    hidePick();
     flush(); V.sel = V.draft = V.drag = null;
     const d = board.data, last = d.steps[d.steps.length - 1];
     // 最後のフレームに線があれば、その動きも見せる（次のフレームを足していなくても動く）
@@ -504,7 +507,7 @@
     if (V.typed && scene.texts.some((t) => t.id === V.typed.key)) scene.texts = scene.texts.map((t) => (t.id === V.typed.key ? { ...t, text: V.typed.value } : t));
     D.renderScene(g, scene, st, {
       hideArrows: !V.lines, showOrder: V.order, arrowAlpha: P && P.p % 1 ? 0.35 : 1,
-      highlightArrow: sel && sel.kind === 'arrow' ? sel.id : '', highlightToken: sel && sel.kind === 'token' ? sel.id : '',
+      highlightArrow: sel && sel.kind === 'arrow' ? sel.id : '', highlightToken: sel && sel.kind === 'token' ? sel.id : '', highlightCone: sel && sel.kind === 'cone' ? sel.i : -1,
     });
 
     // 点線の外（コートに居ない選手）
@@ -881,7 +884,7 @@
     }
     if (s.kind === 'arrow') {
       const a = step.arrows.find((x) => x.id === s.id); if (!a) return '';
-      return `<select class="sel" id="boType" aria-label="線の種類">${ACTIONS.map(([k, l]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      return `<select class="sel" id="boType" aria-label="線の種類">${ACTIONS.filter(([k]) => k !== 'auto').map(([k, l]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <span class="small muted">順番</span>${seg('ord', [[0, 'なし'], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]], a.order || 0)}${del()}<span class="muted small">${a.type === 'shot' ? 'ゴールへ自動で向きます' : '丸い点を動かすと向き・曲げ方を変えられます'}</span>`;
     }
     const m = markOf(step, s); if (!m) return '';
@@ -1063,8 +1066,12 @@
   }
 
   S.views.playboard = {
-    show() { if (!el) build(); render(); },
-    hide() { flush(); hidePick(); V.draft = V.drag = null; stop(); },
+    show() { if (window.KFR_PHONE) return KFRPhone.showPlays(); if (!el) build(); render(); },
+    hide() {
+      if (!el) return;
+      const n = document.activeElement; if (n && n.id === 'boCoachName') n.blur(); // 書いている途中のコーチの名前も残す
+      flush(); hidePick(); V.draft = V.drag = null; stop();
+    },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
       if (!V.id || !board || $('.pop')) return;
@@ -1082,4 +1089,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

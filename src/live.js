@@ -9,6 +9,7 @@ S.views.live = (() => {
   const V = { stage: 'list', s: null, readOnly: false, selId: null, timer: 0, player: null, gameId: '', zoom: 1, list: [], broken: [], trashed: [], q: '', tlSpan: 0, tlPeriod: '', statP: '', flag: '', stFilter: '', last: null, drag: null, cascade: null };
   const dirty = new Map(); // まだ保存できていないセッション
   let saving = false; let retry = 0; let saveError = '';
+  const stuck = new WeakSet(); // 別のタブで変わったため、もう保存できない記録（開き直すと新しく読み直す）
 
   const TARGET = { own: '自チーム分析', scout: 'スカウティング' };
   const REASON = { open: '記録中', unassigned: '映像に置いていない', nogame: '映像が見つからない', order: '合わせた点の順番が逆', outOfVideo: '映像の範囲の外', short: '短すぎる' };
@@ -61,6 +62,7 @@ S.views.live = (() => {
 
   // ---------------------------------------------------------------- 保存（操作のたび）
   function persist(s = V.s) {
+    if (stuck.has(s)) return;
     s.rev += 1;
     dirty.set(s.sessionId, s);
     flush();
@@ -71,7 +73,12 @@ S.views.live = (() => {
     try {
       for (const [id, s] of [...dirty]) {
         const rev = s.rev;
-        await api.liveSave(s);
+        try { await api.liveSave(s); } catch (e) {
+          if (!e.conflict) throw e;
+          stuck.add(s); dirty.delete(id);
+          toast(e.message, 'err', 10000);
+          continue;
+        }
         if (s.rev === rev) dirty.delete(id);
       }
       if (saveError) toast('ライブコーディングを保存できました');
@@ -86,13 +93,15 @@ S.views.live = (() => {
   }
   function banner() {
     const b = $('#lvSaveErr', el); if (!b) return;
-    b.classList.toggle('hidden', !saveError);
-    b.textContent = saveError ? `${HERE}に保存できていません（3秒ごとにやり直しています。この画面を閉じないでください）: ${saveError}` : '';
+    const lost = !!V.s && stuck.has(V.s);
+    b.classList.toggle('hidden', !saveError && !lost);
+    b.textContent = lost ? '別のタブ（ウィンドウ）でこの記録が変わったため、このタブでは保存できません。このページを開き直してください（このタブで最後に押した分は残りません）' : saveError ? `${HERE}に保存できていません（3秒ごとにやり直しています。この画面を閉じないでください）: ${saveError}` : '';
   }
   /** 操作 → 保存 → 描き直し（1つ前に戻せるよう、操作の前の状態を覚えておく） */
   function act(fn, { redraw = true } = {}) {
     if (!V.s) return;
     if (V.readOnly) return toast('新しい版のアプリで作った記録です。この版では変えられません', 'err', 6000);
+    if (stuck.has(V.s)) return toast('別のタブで変わったため、このタブでは操作できません。ページを開き直してください', 'err', 6000);
     try {
       if (L.clockWentBack(V.s, Date.now())) toast(HERE + 'の時計が前の操作より戻っています。時刻を確かめてください', 'err', 8000);
       const before = JSON.stringify(V.s);
@@ -1107,4 +1116,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

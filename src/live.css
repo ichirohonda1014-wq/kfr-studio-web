@@ -16,7 +16,7 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs:has([da
 .lv-ltl-over { position: absolute; top: 0; bottom: 0; left: 130px; right: 0; pointer-events: none; z-index: 3; }
 .lv-ltl-over .lv-ltl-lane { height: 100%; }
 .lv-ltl-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); }
-.lv-ltl-mark { position: absolute; bottom: 2px; font-style: normal; font-size: var(--fs-1); color: var(--gold); transform: translateX(-50%); }
+.lv-ltl-mark { position: absolute; bottom: 2px; font-style: normal; font-size: var(--fs-1); color: var(--goldt); transform: translateX(-50%); }
 .lv-page { padding: 14px 18px 30px; display: flex; flex-direction: column; gap: var(--sp-3); }
 .lv-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .lv-head h2 { margin: 0; font-size: var(--fs-6); }
@@ -53,7 +53,7 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs:has([da
 .lv-block b { position: absolute; left: 5px; top: 2px; font-size: var(--fs-1); pointer-events: none; }
 .lv-rec-mark { position: absolute; bottom: 5px; height: 16px; border-radius: var(--r-sm); pointer-events: none; }
 .lv-rec-mark.on { outline: 2px solid var(--gold); }
-.lv-pin { position: absolute; top: 0; transform: translateX(-50%); font-style: normal; font-size: var(--fs-1); color: var(--gold); pointer-events: none; }
+.lv-pin { position: absolute; top: 0; transform: translateX(-50%); font-style: normal; font-size: var(--fs-1); color: var(--goldt); pointer-events: none; }
 .lv-head-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--red); pointer-events: none; }
 .lv-tray { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 8px; min-height: 26px; }
 .lv-chip { border: 1px solid var(--line2); background: var(--panel2); border-radius: var(--r-sm); padding: 4px 10px; cursor: grab; font-weight: 700; font-size: var(--fs-2); user-select: none; touch-action: none; }
@@ -226,4 +226,4 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs:has([da
   .lv-filterbar button { min-height: 36px; }
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

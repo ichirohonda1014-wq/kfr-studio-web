@@ -144,7 +144,7 @@ S.views.playlists = (() => {
       if (e.target.id === 'plCap') saveCaption(true);
     });
     el.addEventListener('input', (e) => {
-      if (e.target.id === 'plQ') { L.q = e.target.value; renderIndex(); }
+      if (e.target.id === 'plQ') { L.q = e.target.value; clearTimeout(L.qt); L.qt = setTimeout(renderIndex, 150); }
       if (e.target.id === 'plScale') { try { localStorage.setItem('kfr.plBlockScale', e.target.value); } catch (_) {} renderRows(); }
       if (e.target.id === 'plCap') {
         showTelop(e.target.value);
@@ -827,4 +827,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { saveCaption(false); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

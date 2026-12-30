@@ -98,6 +98,7 @@
     for (let y = y0; y <= MAX_H - h; y += 10) {
       for (let x = x0; x + w <= Math.max(maxX, x0 + w); x += 10) if (x + w <= MAX_W && !items.some((i) => hit(i, { x, y, w, h }))) return { x, y };
     }
+    if (maxX < MAX_W) return freeSpot(items, w, h, 0, 0, MAX_W); // 見えている幅に空きがなければ、面全体から探す
     return { x: Math.min(x0, MAX_W - w), y: Math.min(y0, MAX_H - h) };
   }
   /**
@@ -142,21 +143,25 @@
 
   /** はじめの配置: 標準の並びと同じ順（コード → ラベルのグループごとに見出し）。newId: 番号を作る関数 */
   function autoLayout({ codes = [], groups = [] }, newId) {
-    const items = [];
-    let y = 0;
+    // ボタンがとても多いと面の下からはみ出して重なるので、入りきるまで横に広げる
+    let items, y;
+    for (let width = BASE_W; ; width += BASE_W) {
+    items = [];
+    y = 0;
     const flow = (refs, t, w, h) => {
-      const n = Math.floor(BASE_W / w);
+      const n = Math.floor(width / w);
       refs.forEach((ref, i) => items.push({ id: newId(), t, ref, x: (i % n) * w, y: y + Math.floor(i / n) * h, w, h }));
       y += Math.ceil(refs.length / n) * h;
     };
     flow(codes, 'code', codes.length <= 2 ? BASE_W / 2 : SIZE.code[0], SIZE.code[1]);
     for (const g of groups) {
       if (!g.labels.length) continue;
-      items.push({ id: newId(), t: 'text', name: g.name, x: 0, y, w: BASE_W, h: SIZE.text[1] });
+      items.push({ id: newId(), t: 'text', name: g.name, x: 0, y, w: width, h: SIZE.text[1] });
       y += SIZE.text[1];
       flow(g.labels, 'label', SIZE.label[0], SIZE.label[1]);
     }
-    return items;
+      if (y <= MAX_H || width + BASE_W > MAX_W) return items;
+    }
   }
 
   /** ref のボタンで記録を始めるとき、終わらせる記録（active: 記録中の ref の一覧）。決めていなければ何も終わらせない */
@@ -170,4 +175,4 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = KFRPadCore; else root.KFRPadCore = KFRPadCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

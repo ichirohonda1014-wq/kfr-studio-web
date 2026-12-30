@@ -8,11 +8,11 @@
 const COLOR_THEMES = [
   ['keio', 'ネイビー', '標準', '#174A86'],
   ['crimson', 'クリムゾン', '赤', '#B3162F'],
-  ['court', 'コート', '緑', '#1B7A48'],
-  ['ocean', 'オーシャン', '青緑', '#0D7683'],
+  ['court', 'コート', '緑', '#15663B'],
+  ['ocean', 'オーシャン', '青緑', '#0A6370'],
   ['violet', 'バイオレット', '紫', '#6438C0'],
-  ['sunset', 'サンセット', 'オレンジ', '#A94A0C'],
-  ['sakura', 'さくら', 'ピンク', '#BD3474'],
+  ['sunset', 'サンセット', 'オレンジ', '#8F3D08'],
+  ['sakura', 'さくら', 'ピンク', '#A32862'],
   ['rainbow', 'カラフル', 'モードごとに色が変わる', ''],
 ];
 function accentPref() { try { const v = localStorage.getItem('kfr.accent') || 'keio'; return COLOR_THEMES.some(([k]) => k === v) ? v : 'keio'; } catch (_) { return 'keio'; } }
@@ -254,7 +254,7 @@ S.views.settings = (() => {
           <p class="small">${esc(S.me)} ・ ${esc(roleName)}</p>
           <p class="small">チームのフォルダ: <code>${esc(shortPath(S.team.dir))}</code></p>
           <div class="addrow">
-            <button class="btn sm sec" data-acct="finder">Finder で開く</button>
+            ${window.KFR_WEB ? '' : '<button class="btn sm sec" data-acct="finder">Finder で開く</button>'}
             <button class="btn sm sec" data-acct="web">Google ドライブで共有設定を開く</button>
             <button class="btn sm sec" data-acct="change">フォルダを変更…</button>
           </div>
@@ -280,7 +280,7 @@ S.views.settings = (() => {
             <button class="btn sm sec" data-lact="dup">複製</button>
             <button class="btn sm danger" data-lact="del" ${lists.length > 1 ? '' : 'disabled title="最後の1つは削除できません"'}>削除</button>
           </div>
-          <table class="tbl">
+          <div class="tblwrap"><table class="tbl">
             <thead><tr><th></th><th>名前</th><th>キー</th><th>作り方</th><th>前</th><th>後</th><th></th></tr></thead>
             <tbody>${codes.map((c, i) => `<tr data-coll="codes" data-id="${c.id}">
               <td><input type="color" data-k="color" value="${esc(c.color)}"></td>
@@ -291,7 +291,7 @@ S.views.settings = (() => {
               <td><input type="number" class="inp num" data-k="post" min="0" max="120" step="0.5" value="${c.post ?? 3}" ${c.mode === 'toggle' ? 'disabled' : ''}>秒</td>
               <td class="ops"><button data-mv="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button data-mv="1" ${i === codes.length - 1 ? 'disabled' : ''}>↓</button><button class="del" data-del>×</button></td>
             </tr>`).join('') || '<tr><td colspan="7" class="muted small pad">まだコードがありません。下で追加するか、「まとめて編集」で貼り付けてください。</td></tr>'}</tbody>
-          </table>
+          </table></div>
           <div class="addrow"><input type="text" class="inp" id="newCode" placeholder="新しいコード名（例：ピック&ポップ）"><button class="btn sm" data-add="codes">追加</button></div>
           <p class="muted small">キーはリストの中で重ならないようにしてください（別のリストとは同じキーでも大丈夫です）。フィルムスタディの試合では、コードの代わりにチームのボタン（キー 1・2）を使います。</p>
         </section>
@@ -870,7 +870,8 @@ S.views.settings = (() => {
   // キー欄は押したキーをそのまま入れる（日本語入力でも英字になるように）
   el.addEventListener('keydown', (e) => {
     if (e.target.id === 'stFind') {
-      if (e.key === 'Enter' && !e.isComposing) {
+      if (e.isComposing || e.keyCode === 229) return; // 日本語の変換中の Return・Esc は変換の操作
+      if (e.key === 'Enter') {
         const { hits } = stFindMatches(e.target.value);
         if (hits.length) { e.preventDefault(); const [, sg, find] = hits[0]; try { localStorage.setItem('kfr.stMenu', sg); } catch (_) {} ST.hit = find; render(); }
       } else if (e.key === 'Escape' && ST.q) {
@@ -887,13 +888,16 @@ S.views.settings = (() => {
     e.target.value = k;
     e.target.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  el.addEventListener('input', (e) => {
-    if (e.target.id !== 'stFind') return;
-    ST.q = e.target.value;
-    const pos = e.target.selectionStart;
+  // 画面を描き直すと日本語の変換が切れるので、変換中は待って、決まってから探す
+  const findNow = (input) => {
+    if (input.id !== 'stFind' || ST.q === input.value) return;
+    ST.q = input.value;
+    const pos = input.selectionStart;
     render();
     const inp = $('#stFind', el); if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (_) {} }
-  });
+  };
+  el.addEventListener('input', (e) => { if (!e.isComposing) findNow(e.target); });
+  el.addEventListener('compositionend', (e) => findNow(e.target));
   // Shift・⌘ を押しながら行を押したときは、文字の選択にしない
   el.addEventListener('mousedown', (e) => { if ((e.shiftKey || cmdKey(e)) && e.target.closest('.lrow[data-coll="labels"], .lbox-h[data-coll="labelGroups"]')) e.preventDefault(); });
   el.addEventListener('click', (e) => {
@@ -962,8 +966,8 @@ S.views.settings = (() => {
   onChange((w) => { if (S.tab === 'settings' && ['teams', 'codeLists', 'codes', 'labelSets', 'labels', 'labelGroups', 'members', 'role', 'games', 'fr_config', 'shareConfig', 'playerSite', 'siteItems'].includes(w) && !el.contains(document.activeElement)) render(); });
 
   /** 右上の名前のメニューから、設定の項目を指定して開く */
-  function openSection(k) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (S.tab === 'settings') render(); else setTab('settings'); }
+  function openSection(k, find) { try { localStorage.setItem('kfr.stMenu', k); } catch (_) {} if (find) ST.hit = find; if (S.tab === 'settings') render(); else setTab('settings'); }
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

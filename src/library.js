@@ -377,6 +377,7 @@ S.views.library = (() => {
     if (!k) return;
     try { localStorage.setItem('kfr.libCols', JSON.stringify(KFRGameSearch.toggleCol(cols, k))); } catch (_) {}
     render();
+    const next = $('#libCols'); if (next) await pickCols(next); // 続けて選べるように、開いたままにする（欄の外を押すと閉じる）
   }
   const searchWords = (g) => {
     const t = studyTeams(g);
@@ -421,7 +422,8 @@ S.views.library = (() => {
       <div id="libBody"></div>`;
     const qEl = $('#libQ');
     qEl.value = query;
-    qEl.addEventListener('input', (e) => { query = e.target.value; render(); });
+    let qt = null; // 1文字ごとに全部を探し直さないよう、打ち終わりを少し待つ
+    qEl.addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { query = e.target.value; render(); }, 150); });
     qEl.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); query = ''; qEl.value = ''; render(); }
     });
@@ -602,7 +604,7 @@ S.views.library = (() => {
     const tracks = KFRGameSearch.colTracks(cols);
     const colName = (k) => KFRGameSearch.LIB_COLS.find(([c]) => c === k)[1];
     // 見出しと行は、同じ cols から同じ順で作る（列がずれないように）
-    return `<div class="gtable" style="--gmid:${tracks.mid};--gmin:${tracks.min}px">
+    return `<div class="gtable" style="--gmid:${tracks.mid};--gmin:${tracks.min}px;--gminn:${tracks.narrow}px">
       <div class="gtr head"><span></span>${head('title', '試合')}${cols.map((k) => head(k, colName(k))).join('')}<span>状態</span><span></span></div>
       ${games.map((g) => {
         const v = g.video || {};
@@ -878,4 +880,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

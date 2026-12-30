@@ -652,6 +652,24 @@ function keymap() {
 /** ウェブ版を Windows などで使うとき: Ctrl を ⌘ の代わりにする */
 const CTRL_IS_CMD = !!window.KFR_WEB && !/Mac|iPad|iPhone/.test(navigator.platform || '');
 const cmdKey = (e) => e.metaKey || (CTRL_IS_CMD && e.ctrlKey);
+// 画面の文は Mac の書き方（⌘）で書いてある。Windows では、表示するときにまとめて Ctrl の書き方に直す
+const cmdText = (s) => s.replace(/⌘⇧/g, 'Ctrl+Shift+').replace(/⌘⌥/g, 'Ctrl+Alt+').replace(/⌘ ?/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/Ctrl\+(?=押|を|キー)/g, 'Ctrl ');
+if (CTRL_IS_CMD) {
+  const fix = (n) => {
+    if (n.nodeType === 3) { if (/[⌘⌥]/.test(n.data) && !(n.parentElement && n.parentElement.closest('textarea, script, style'))) n.data = cmdText(n.data); return; }
+    if (n.nodeType !== 1) return;
+    if (/[⌘⌥]/.test(n.getAttribute('title') || '')) n.setAttribute('title', cmdText(n.getAttribute('title')));
+    for (const c of n.childNodes) fix(c);
+  };
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.type === 'childList') m.addedNodes.forEach(fix);
+      else if (m.type === 'characterData') fix(m.target);
+      else if (/[⌘⌥]/.test(m.target.getAttribute('title') || '')) m.target.setAttribute('title', cmdText(m.target.getAttribute('title')));
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title'] });
+  document.addEventListener('DOMContentLoaded', () => fix(document.body));
+}
 /** キーボードイベント → "Meta+Shift+ArrowLeft" のような文字列 */
 function comboOf(e) {
   const k = keyName(e);
@@ -852,7 +870,7 @@ function modal(title, content, buttons = [['cancel', 'キャンセル', 'sec'], 
         fs[n].focus();
         return;
       }
-      if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.isComposing) {
+      if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && !e.isComposing && e.keyCode !== 229) {
         e.stopPropagation();
         if (e.target.tagName === 'BUTTON' && ov.contains(e.target)) return; // フォーカスのあるボタンをそのまま押す
         e.preventDefault();
@@ -1596,4 +1614,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

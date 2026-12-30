@@ -93,7 +93,9 @@
   function colTracks(cols) {
     const w = libColOrder(cols).map((k) => LIB_COLS.find(([c]) => c === k)[2]);
     // サムネイル96・試合180・状態160・ボタン214（指の端末の幅）・すき間8・左右の余白22
-    return { mid: w.map((x) => `${x}px`).join(' '), min: 96 + 180 + 160 + 214 + w.reduce((a, b) => a + b, 0) + (w.length + 3) * 8 + 22 };
+    const sum = w.reduce((a, b) => a + b, 0), gaps = (w.length + 3) * 8 + 22;
+    // narrow は iPad の縦（サムネイル72・試合140・状態120・ボタン214）
+    return { mid: w.map((x) => `${x}px`).join(' '), min: 96 + 180 + 160 + 214 + sum + gaps, narrow: 72 + 140 + 120 + 214 + sum + gaps };
   }
 
   // プレイリストの一覧の並べ替え。counts は { プレイリストの番号: 本数 }
@@ -109,4 +111,4 @@
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

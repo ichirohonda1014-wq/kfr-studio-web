@@ -320,7 +320,7 @@
   }
 
   function render() {
-    if (!el || S.tab !== 'playbook') return;
+    if (!el || S.tab !== 'playbook' || window.KFR_PHONE) return;
     const bs = books();
     if (V.mode === 'edit' && !bs.some((b) => b.id === V.book)) {
       close(); V.book = ''; V.mode = 'list';
@@ -1275,7 +1275,7 @@ ${tocHtml}
     undoToast(`${made.length}行を入れました`, step);
   }
   document.addEventListener('paste', (e) => { // 行を開いていないときの貼り付け: 選んだ行の次（なければ最後）へ
-    if (S.tab !== 'playbook' || !V.book || $('.ov') || isTextField(document.activeElement)) return;
+    if (S.tab !== 'playbook' || V.mode !== 'edit' || !V.book || $('.ov') || isTextField(document.activeElement)) return;
     const c = readClip(e); if (!c || !c.lines.length) return;
     e.preventDefault();
     if (V.sel.size) { V.now = targets().pop(); V.sel = new Set(); }
@@ -1618,8 +1618,8 @@ ${tocHtml}
     addFrom,
     /** 「プレーブックへ」を出してよいか（書けるのと同じ人・同じ端末） */
     canAdd: () => isCoach() && !window.KFR_PHONE,
-    show() { if (!el) { const lv = stored('kfr.pb.view'); if (lv === 'card' || lv === 'list') V.listView = lv; build(); } render(); },
-    hide() { close(true); closeVideo(); V.picking = false; V.sel = new Set(); },
+    show() { if (window.KFR_PHONE) return KFRPhone.showBooks(); if (!el) { const lv = stored('kfr.pb.view'); if (lv === 'card' || lv === 'list') V.listView = lv; build(); } render(); },
+    hide() { if (!el) return; close(true); closeVideo(); V.picking = false; V.sel = new Set(); },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
       if (V.mode !== 'edit' || !V.book || command(e)) return;
@@ -1644,4 +1644,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

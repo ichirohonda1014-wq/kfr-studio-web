@@ -107,7 +107,7 @@ const KFRPads = (() => {
         <option value="">標準の並び</option>${listFor(g).map((p) => `<option value="${esc(p.id)}"${cur && cur.id === p.id ? ' selected' : ''}>${esc(p.name || '（名前なし）')}</option>`).join('')}
         ${isCoach() ? '<option value="__new">＋ 新しい配置を作る…</option>' : ''}</select>
       ${cur && isCoach() ? '<button class="btn xs sec" data-padedit title="この配置を編集">✎ 配置を編集</button>' : ''}
-      <div class="hspacer"></div><button class="btn xs sec" data-padfront title="別ウィンドウをいちばん手前に出す">前面に出す</button><button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>`;
+      <div class="hspacer"></div><button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>`;
   }
 
   // ---------------------------------------------------------------- 別ウィンドウ
@@ -464,9 +464,8 @@ const KFRPads = (() => {
     const html = `<b>${esc(name)}</b>${recText ? `<span class="rec">${esc(recText)}</span>` : target}`;
     if (OUT.head.innerHTML !== html) OUT.head.innerHTML = html;
   }
-  const front = () => { if (OUT.win) OUT.win.focus(); };
 
-  return { current, pick, stops, gridHTML, barHTML, menuItems, canOut, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
+  return { current, pick, stops, gridHTML, barHTML, menuItems, canOut, fit, paint, edit, popOut, dock, setUsable, status, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

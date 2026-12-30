@@ -19,7 +19,7 @@ html.web [data-acct="finder"] { display: none !important; }
   html.web .btn.sm { min-height: 36px; padding: 7px 12px; font-size: var(--fs-3); }
   html.web .tabs button { padding: 10px 14px; }
   html.web .transport > button { min-height: 40px; min-width: 44px; }
-  html.web .seg button { min-height: 34px; }
+  html.web .seg button { min-height: 36px; }
   html.web .code { min-height: 52px; }
   html.web .an-sec .code { min-height: 44px; }
   html.web .lbl { padding: 6px 12px; font-size: var(--fs-3); }
@@ -29,14 +29,15 @@ html.web [data-acct="finder"] { display: none !important; }
   html.web .fchip { padding: 6px 11px; font-size: var(--fs-3); }
   html.web .fsv button { padding: 8px 11px; font-size: var(--fs-3); }
   html.web .pop button { padding: 10px 12px; }
-  html.web .ops button, html.web .ib { width: 34px; height: 32px; }
-  html.web .x { width: 30px; height: 30px; }
+  html.web .ops button, html.web .ib { width: 36px; height: 36px; }
+  html.web .x { width: 36px; height: 36px; }
   html.web .gear { width: 38px; height: 38px; }
   html.web .hdr-gear { width: 40px; height: 40px; }
   html.web .btn.xs { min-height: 36px; }
   html.web .vctl-b { width: 44px; height: 44px; }
-  html.web .seg.sm button { min-height: 32px; padding: 4px 12px; }
-  html.web .rng > button:not(.link) { min-width: 42px; min-height: 34px; font-size: var(--fs-2); }
+  html.web .seg.sm button { min-height: 36px; padding: 4px 12px; }
+  html.web .rng > button:not(.link) { min-width: 42px; min-height: 36px; font-size: var(--fs-2); }
+  html.web .mk-go { bottom: 60px; min-height: 36px; } /* 右下の音・全画面のボタン（44px）の上に */
   html.web .rng .link { padding: 6px 8px; }
   html.web .tl-split { height: 14px; margin: -6px 0; }
 }
@@ -82,6 +83,12 @@ html.web:not(.phone) .gtr .gacts { position: sticky; right: 0; align-self: stret
 html.web:not(.phone) .pagebar h2, html.web:not(.phone) .pagebar label { white-space: nowrap; }
 @media (pointer: coarse) {
   html.web:not(.phone) .gtable { --gact: 214px; --gst-min: 120px; }
+}
+/* iPad の縦: サムネイルと試合名の列を細くして、ふつうの表示項目なら横にはみ出さないようにする */
+@media (max-width: 1000px) {
+  html.web:not(.phone) .gtable { min-width: var(--gminn, 0px); --gst-min: 120px; --gact: 214px; padding-left: var(--sp-3); padding-right: var(--sp-3); }
+  html.web:not(.phone) .gtr { grid-template-columns: 72px minmax(140px, 1fr) var(--gmid,) minmax(var(--gst-min), .8fr) var(--gact); }
+  html.web:not(.phone) .gtr .gthumb.sm { width: 72px; }
 }
 /* 上のモードの字は折り返さない。せまいとき（iPad の縦）は、進み具合の表示の方を縮める */
 @media (max-width: 1000px) {
@@ -139,7 +146,7 @@ html.phone .account { max-width: min(42vw, 100%); white-space: nowrap; text-over
 html.phone .acct-menu { position: fixed; left: 10px; right: 10px; top: calc(48px + env(safe-area-inset-top)); min-width: 0; max-height: 70vh; overflow-y: auto; }
 /* モードの切り替えは、親指の届く画面の下に */
 html.phone .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 75; height: var(--nav); padding: 5px 6px env(safe-area-inset-bottom); gap: var(--sp-1); border-radius: 0; background: var(--panel); border-top: 1px solid var(--line); }
-html.phone .tabs button, html.phone .tabs button.minor { flex: 1; min-width: 0; padding: 4px 2px; font-size: var(--fs-3); font-weight: 700; opacity: 1; border-radius: var(--r-md); white-space: nowrap; }
+html.phone .tabs button, html.phone .tabs button.minor { flex: 1; min-width: 0; padding: 4px 1px; font-size: var(--fs-2); font-weight: 700; opacity: 1; border-radius: var(--r-md); white-space: normal; word-break: keep-all; line-height: 1.25; }
 html.phone #toasts { bottom: calc(66px + env(safe-area-inset-bottom)); width: 92vw; }
 html.phone .toast { max-width: 92vw; }
 html.phone .dlg { width: calc(100vw - 20px) !important; max-width: none; max-height: 86vh; }
@@ -170,17 +177,17 @@ html.phone .gtr .gacts { display: flex; justify-content: flex-start; grid-column
 html.phone .ggrid, html.phone .plgrid { grid-template-columns: minmax(0, 1fr); padding: 8px 12px 20px; }
 /* クリップ: 上に映像、下に一覧 */
 html.phone .cl { flex-direction: column; height: 100%; }
-html.phone .cl-prev { order: -1; width: auto !important; flex: none; padding: 0 0 4px; gap: var(--sp-1); border: 0; border-bottom: 1px solid var(--line); overflow-x: hidden; overflow-y: auto; max-height: 62%; }
-html.phone .cl-prev .vwrap { border-radius: 0; max-height: 34vh; width: 100%; }
+html.phone .cl-prev { order: -1; width: auto !important; flex: none; padding: 0 0 4px; gap: var(--sp-1); border: 0; border-bottom: 1px solid var(--line); overflow-x: hidden; overflow-y: auto; max-height: 52%; } /* 一覧の分を残す */
+html.phone .cl-prev .vwrap { border-radius: 0; max-height: 28vh; width: 100%; }
 html.phone .cl-prev .pctl { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; padding: 2px 10px; scrollbar-width: none; }
 html.phone .cl-prev .pctl button { flex: none; white-space: nowrap; min-height: 36px; }
-html.phone .pinfo { padding: 0 12px; max-height: 15vh; overflow-y: auto; }
+html.phone .pinfo { padding: 0 12px; max-height: 11vh; overflow-y: auto; }
 html.phone .pinfo h3 { font-size: var(--fs-4); overflow-wrap: anywhere; }
 html.phone .cl-main { min-height: 0; }
 html.phone .cl-bar { flex-wrap: wrap; padding: 8px 12px 4px; }
 html.phone .cl-bar .inp { flex: 1 1 100%; min-width: 0; }
 html.phone .cl-bar .sel { flex: 1; min-width: 0; }
-html.phone .cl-bar .btn { min-height: 38px; padding: 6px 10px; font-size: var(--fs-3); white-space: nowrap; }
+html.phone .cl-bar .btn { min-height: 36px; padding: 6px 10px; font-size: var(--fs-3); white-space: nowrap; }
 html.phone .cl-acts { padding: 2px 12px 4px; min-height: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 html.phone .cl-acts > * { flex: none; white-space: nowrap; }
 html.phone .cl-bar, html.phone .cl-acts, html.phone .cl-prev > * { flex: none; } /* 画面が低いときに、ボタンがつぶれないように */
@@ -227,6 +234,32 @@ html.phone .prow .c-num, html.phone .prow .c-name { display: inline-flex; vertic
 html.phone .prow .c-count { display: inline; padding: 0; }
 html.phone .prow .c-clips { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); padding: 0; overflow: visible; }
 html.phone .clipsEnd { display: none; }
+/* プレーブック・プレーボード（見るだけ） */
+html.phone #tab-playbook > :not(.phread), html.phone #tab-playboard > :not(.phread), html:not(.phone) .phread { display: none !important; }
+html.phone .phread { flex: 1; min-height: 0; height: 100%; overflow-y: auto; padding: 0 12px 24px; }
+html.phone .phread .pagebar { padding: 12px 0 8px; }
+html.phone .phread .phv-i { margin: 4px 0; }
+.phr-h { font-size: var(--fs-5); margin: 16px 0 6px; overflow-wrap: anywhere; }
+.phr-h1 { font-size: var(--fs-6); }
+.phr-p { margin: 4px 0; font-size: var(--fs-4); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.phr-i1 { padding-left: 1.5em; }
+.phr-i2 { padding-left: 3em; }
+.phsheet .pv { width: 100%; }
+/* クリップを作る */
+.phv-mk { flex: none; padding: 4px 10px; max-height: 46vh; overflow-y: auto; }
+.phv-big { flex: 1; min-height: 44px; width: 100%; }
+.phv-rec { display: flex; align-items: center; gap: var(--sp-2); }
+.phv-rec .rec { color: var(--danger); font-weight: 700; white-space: nowrap; }
+.phv-rec .btn { min-height: 44px; }
+.phv-form { display: flex; flex-direction: column; gap: var(--sp-2); }
+.phv-save { position: sticky; bottom: 0; padding: 6px 0 env(safe-area-inset-bottom); background: var(--bg); }
+.phv.forming .phv-mk { flex: 1; min-height: 0; max-height: none; }
+.phv.forming .phv-l { display: none; }
+html.phone .phsheet .pv button, html.phone .phsheet .pv select { min-height: 40px; }
+.phv-grp { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.phv-grp small { flex: 1 0 100%; color: var(--muted); font-size: var(--fs-2); }
+.phv-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); font-size: var(--fs-3); }
+.phv-chip.on { border-color: var(--gold); background: var(--selbg); box-shadow: 0 0 0 1px var(--gold); font-weight: 700; }
 html.phone .blk, .phv-i { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 46px; height: auto; padding: 7px 10px; text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); }
 html.phone .blk span, .phv-i span { flex: 1; min-width: 0; }
 html.phone .blk b, .phv-i b { display: block; font-size: var(--fs-4); line-height: 1.35; overflow-wrap: anywhere; }
@@ -244,6 +277,7 @@ html.phone .sp-linkrow .inp { flex: 1 1 100%; min-width: 0; }
 html.phone .sp-ed { flex-direction: column; }
 html.phone .stmenu { flex-direction: column; align-items: stretch; overflow-x: visible; padding: 10px 12px; gap: var(--sp-2); }
 html.phone .stmenu .ph { margin: 0; }
+html.phone .more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); } /* 右に続きがある目印（phone.js が付ける） */
 html.phone .stmenu-items { flex-direction: row; overflow-x: auto; gap: var(--sp-1); -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
 html.phone .stm small { display: none; }
 html.phone .stm { flex: none; padding: 8px 12px; border-color: var(--line); white-space: nowrap; }
@@ -274,12 +308,16 @@ html.phone .stwrap .st { padding: 12px 12px 30px; overflow: visible; }
 .phv-i { margin-bottom: 5px; }
 /* 横向き: 左に映像、右に一覧 */
 @media (orientation: landscape) {
-  html.phone .phv { display: grid; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: auto minmax(0, 1fr) auto auto; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  html.phone .phv { display: grid; grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: auto minmax(0, 1fr) auto auto auto; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
   html.phone .phv.hidden { display: none !important; }
   html.phone .phv > * { grid-column: 1; }
   html.phone .phv .phv-v { aspect-ratio: auto; height: 100%; }
   html.phone .phv-l { grid-column: 2; grid-row: 1 / -1; border-top: 0; border-left: 1px solid var(--line); }
   html.phone .phv-seek { padding-top: 2px; }
+  html.phone .phv.forming .phv-mk { grid-column: 2; grid-row: 1 / -1; border-left: 1px solid var(--line); padding-top: 8px; }
+  html.phone .phv.phsheet { display: flex; }
+  html.phone .phv.phsheet .phv-l { border-left: 0; }
+  html.phone .phsheet .pv { max-width: 75vh; margin: 0 auto; }
   html.phone .phv-c button { min-height: 36px; }
   html.phone body { --nav: calc(40px + env(safe-area-inset-bottom)); }
   html.phone .cl, html.phone .plbody.cs { flex-direction: row; }
@@ -314,7 +352,7 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
 
 /* プレーブック（iPad）: 指で押しやすく。書いている文字は 16px 以上にする（Safari が画面を拡大しないように） */
 @media (pointer: coarse) {
-  html.web .pb-fold { width: 32px; height: 28px; }
+  html.web .pb-fold { width: 36px; height: 36px; }
   html.web .pb-ldd { min-width: 30px; }
   html.web .pb-grip { width: 30px; padding: 6px 0; opacity: .8; }
   html.web .pb-row:not(.pb-h1):not(.pb-h2) { font-size: var(--fs-5); }
@@ -332,7 +370,7 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web:not(.phone) .prow:not(.head) { min-height: 46px; }
   html.web:not(.phone) .prow { grid-template-columns: 40px minmax(90px, 150px) 46px minmax(0, 1fr) 44px 84px; }
   html.web:not(.phone) .prow .c-x button { min-width: 40px; min-height: 40px; font-size: var(--fs-5); }
-  html.web:not(.phone) .prow .aa { width: 40px; height: 34px; }
+  html.web:not(.phone) .prow .aa { width: 40px; height: 36px; }
   html.web:not(.phone) .blk { height: 34px; min-width: 56px; overflow: hidden; }
   html.web:not(.phone) .blk .bn { display: block; padding: 0 4px; font-size: var(--fs-1); line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
   html.web:not(.phone) .plpick { flex-wrap: wrap; }
@@ -359,7 +397,7 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: var
   html.web .bo-ck { padding: 9px 0; }
   html.web .bo-tab { width: 24px; }
   html.web .bo-ctx { min-height: 42px; }
-  html.web .bo-ctx .seg button { min-width: 38px; min-height: 34px; }
+  html.web .bo-ctx .seg button { min-width: 38px; min-height: 36px; }
 }
 
 /* せまい iPad（縦など）: 上のモードを2段目に並べて、右上の名前と設定が画面の外に出ないようにする */
@@ -401,4 +439,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

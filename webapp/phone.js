@@ -9,7 +9,7 @@
   const sync = () => {
     window.KFR_PHONE = MQ.matches;
     document.documentElement.classList.toggle('phone', MQ.matches);
-    if (!MQ.matches) close();
+    if (!MQ.matches) { close(); closeSheet(); }
     if (window.S_READY) { applyRoleModes(); const v = S.views[S.tab]; if (v && v.show) v.show(); }
   };
   MQ.addEventListener('change', () => sync());
@@ -39,12 +39,13 @@
         <button type="button" data-v="f5" aria-label="5秒進む">5›</button><button type="button" data-v="f10" aria-label="10秒進む">10»</button>
         <button type="button" data-v="rate" aria-label="再生の速さ 1x">1x</button>
       </div>
+      <div class="phv-mk"></div>
       <div class="phv-l"></div>`;
     document.body.appendChild(ov);
     const v = ov.querySelector('video'), range = ov.querySelector('input');
     const P = new Player(v, { getCuts: () => (V && V.cid ? null : gameCuts(game(V && V.gameId))), onError: (g) => { const m = ov.querySelector('.vmsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
     attachScrub(ov.querySelector('.phv-v'), { getPlayer: () => P });
-    V = { ov, P, gameId: '', cid: '', saved: 0 };
+    V = { ov, P, gameId: '', cid: '', saved: 0, mk: newMk() };
     KFRMarks.attachMarks(P, ov.querySelector('.phv-v'), () => (V.cid ? KFRMarks.marksIn(get('clips', V.cid)) : []));
     const bar = () => {
       const d = P.duration || 1;
@@ -62,6 +63,7 @@
     range.addEventListener('change', () => { V.drag = false; range.blur(); });
     ov.addEventListener('click', (e) => {
       const c = e.target.closest('[data-pc]'); if (c) return playClip(c.dataset.pc);
+      const k = e.target.closest('[data-mk]'); if (k) return mkAct(k.dataset.mk, k.dataset.id);
       const b = e.target.closest('[data-v]'); if (!b) return;
       const a = b.dataset.v;
       if (a === 'close') return close();
@@ -76,6 +78,63 @@
       if (e.key === 'Escape' && V && !V.ov.classList.contains('hidden')) { e.preventDefault(); close(); }
     });
   }
+  // ---------------------------------------------------------------- クリップを作る（簡単な版。本多の指定: 開始・終了＋チーム・ラベル）
+  // 名前・公開の範囲などは、あとで iPad・Mac の分析で直す
+  const newMk = () => ({ start: null, end: null, code: '', side: '', labels: new Set(), period: '' });
+  function codeChoices(g) {
+    if (gameMode(g) === 'study') { const t = studyTeams(g); return ['A', 'B'].map((s) => ({ key: s, name: t[s], color: sideColor(g, s), side: s, code: '' })); }
+    return listCodes(gameList(g)).map((c) => ({ key: c.id, name: c.name, color: c.color, side: '', code: c.id }));
+  }
+  function paintMk() {
+    const box = V.ov.querySelector('.phv-mk'), g = game(V.gameId), m = V.mk;
+    V.ov.classList.toggle('forming', !!g && m.end !== null); // 選ぶ間は、下の一覧をしまって広く使う
+    if (!g || S.role === 'player') { box.innerHTML = ''; return; } // 選手は作らない（分析を使うのはコーチ・管理者）
+    if (m.start === null) { box.innerHTML = '<button type="button" class="btn sec phv-big" data-mk="start">● ここから開始（クリップを作る）</button>'; return; }
+    if (m.end === null) {
+      box.innerHTML = `<div class="phv-rec"><span class="rec">● ${fmtTime(m.start)} から</span><button type="button" class="btn phv-big" data-mk="end">■ ここで終了</button><button type="button" class="btn sec" data-mk="cancel">取り消し</button></div>`;
+      return;
+    }
+    const chip = (kind, id, name, on, color) => `<button type="button" class="phv-chip${on ? ' on' : ''}" data-mk="${kind}" data-id="${esc(id)}" aria-pressed="${on}">${color ? `<i class="dot" style="background:${esc(color)}"></i>` : ''}${esc(name)}</button>`;
+    const cs = codeChoices(g), study = gameMode(g) === 'study';
+    const labels = setLabels(gameLabelSet(g));
+    const groups = [...setGroups(gameLabelSet(g)).map((x) => ({ name: x.name, list: labels.filter((l) => l.groupId === x.id).sort(byOrder) })),
+      { name: '', list: labels.filter((l) => !get('labelGroups', l.groupId)).sort(byOrder) }].filter((x) => x.list.length);
+    box.innerHTML = `<div class="phv-form">
+      <b class="mono">${fmtTime(m.start)}〜${fmtTime(m.end)}（${fmtDur(m.end - m.start)}）</b>
+      ${cs.length ? `<div class="phv-grp"><small>${study ? 'チーム' : 'コード'}</small>${cs.map((c) => chip('code', c.key, c.name, (m.side || m.code) === c.key, c.color)).join('')}</div>` : ''}
+      ${study ? '' : `<div class="phv-grp"><small>期</small>${['', '1Q', '2Q', '3Q', '4Q', 'OT'].map((p) => chip('period', p, p || '期なし', m.period === p)).join('')}</div>`}
+      ${groups.map((x) => `<div class="phv-grp">${x.name ? `<small>${esc(x.name)}</small>` : ''}${x.list.map((l) => chip('label', l.id, l.name, m.labels.has(l.id))).join('')}</div>`).join('')}
+      <div class="phv-rec phv-save"><button type="button" class="btn phv-big" data-mk="save"${cs.length && !m.side && !m.code ? ' disabled' : ''}>クリップを保存</button><button type="button" class="btn sec" data-mk="cancel">やめる</button></div>
+      ${cs.length && !m.side && !m.code ? `<small class="muted">${study ? 'チーム' : 'コード'}を選ぶと保存できます</small>` : ''}
+    </div>`;
+  }
+  function mkAct(a, id) {
+    const g = game(V.gameId), m = V.mk; if (!g) return;
+    if (a === 'start') { whole(); V.mk = newMk(); V.mk.start = V.P.time; V.mk.period = gamePref(g.id).period || '1Q'; V.P.play(); }
+    else if (a === 'cancel') V.mk = newMk();
+    else if (a === 'end') {
+      const end = V.P.time;
+      if (end - m.start < 0.3) return toast('クリップが短すぎます（開始より先で「ここで終了」を押してください）');
+      m.end = Math.min(end, g.duration || end); V.P.pause();
+    } else if (a === 'code') { const c = codeChoices(g).find((x) => x.key === id); if (c) { m.side = c.side; m.code = c.code; } }
+    else if (a === 'period') m.period = id;
+    else if (a === 'label') {
+      if (!m.labels.delete(id)) {
+        const l = label(id), x = l && get('labelGroups', l.groupId);
+        if (x && x.exclusive) for (const y of [...m.labels]) if ((label(y) || {}).groupId === x.id) m.labels.delete(y);
+        m.labels.add(id);
+      }
+    } else if (a === 'save') return saveMk(g);
+    paintMk();
+  }
+  function saveMk(g) {
+    const m = V.mk, mode = gameMode(g), now = Date.now();
+    const [c] = put('clips', { id: rid(), gameId: g.id, codeId: m.code, ...(m.side ? { side: m.side } : {}), start: m.start, end: m.end, labels: [...m.labels], period: mode === 'study' ? '' : m.period, note: '', title: '', mode, visibility: defaultVisibility('clips'), createdAt: now, updatedAt: now });
+    if (!c) return;
+    V.mk = newMk(); paintMk(); list();
+    toast(`クリップを作りました（${c.visibility === 'all' ? '全員に公開' : '自分だけ'}）`, '', 7000, ['取り消す', () => { del('clips', [c.id]); if (V.cid === c.id) whole(); list(); }]);
+  }
+
   /** 見ていた位置を覚える（分析タブと同じもの） */
   function keep() { if (V && V.gameId && !V.cid && V.P.time > 1) { V.saved = V.P.time; setGamePref(V.gameId, { lastPos: V.P.time }); } }
   /** クリップだけの再生をやめて、試合を通しで見る */
@@ -118,7 +177,8 @@
   async function openGame(id, t) {
     const g = game(id); if (!g) return;
     if (!V) build();
-    V.gameId = id; V.cid = ''; V.P.clearRange();
+    V.gameId = id; V.cid = ''; V.mk = newMk(); V.P.clearRange();
+    paintMk();
     V.ov.classList.remove('hidden');
     V.ov.querySelector('.phv-t').textContent = g.title || '';
     syncRate();
@@ -131,9 +191,125 @@
   }
   function close() { if (!V || V.ov.classList.contains('hidden')) return; keep(); V.ov.classList.add('hidden'); V.P.unload(); V.gameId = ''; V.cid = ''; }
 
-  window.KFRPhone = { openGame, close };
+  /* 横にスクロールできる段は、右に続きがあるときだけ端を薄くする（スクロールバーは出していないので） */
+  const SCROLLERS = '.stmenu-items, .cl-acts, .cl-prev .pctl';
+  let marking = false;
+  const mark = () => {
+    if (marking) return;
+    marking = true;
+    requestAnimationFrame(() => {
+      marking = false;
+      if (!window.KFR_PHONE) return;
+      for (const el of document.querySelectorAll(SCROLLERS)) el.classList.toggle('more-r', el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    });
+  };
+  document.addEventListener('scroll', mark, true);
+  addEventListener('resize', mark);
+  new MutationObserver(mark).observe(document.body, { childList: true, subtree: true });
+
+  // ---------------------------------------------------------------- プレーブック・プレーボード（見るだけ。本多の指定。書くのは iPad・Mac）
+  let bookId = '';
+  /** その画面に、スマホ用の見るだけの欄を1つ置く（元の画面は web.css で隠す） */
+  function reader(tabId) {
+    const sec = document.getElementById(tabId);
+    let box = sec.querySelector(':scope > .phread');
+    if (!box) {
+      box = document.createElement('div'); box.className = 'phread'; sec.appendChild(box);
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ph]'); if (b) act(b.dataset.ph, b.dataset.id);
+      });
+    }
+    return box;
+  }
+  const PB = () => window.KFRPlaybook;
+  /** 映像・図・リールのボタン1つ。m: { k, id, url, title } */
+  function mediaButton(m) {
+    let name = m.title || '';
+    if (m.k === 'clip') { const c = get('clips', m.id); name = c ? clipTitle(c) : name; }
+    else if (m.k === 'playlist') name = (get('playlists', m.id) || {}).name || name;
+    else if (m.k === 'play') name = (get('plays', m.id) || {}).title || name || 'プレーの図';
+    else name = name || 'Instagram リール';
+    return `<button type="button" class="phv-i" data-ph="media:${m.k}" data-id="${esc(m.k === 'reel' ? m.url : m.id)}"><span><b>${m.k === 'play' ? '🏀' : '▶'} ${esc(name)}</b></span></button>`;
+  }
+  function rowHtml(b) {
+    const P = PB();
+    if (P.isMedia(b)) return mediaButton(P.mediaOf(b));
+    if (!P.isText(b)) return '';
+    const links = P.linksOf(b).map(mediaButton).join('');
+    if (P.isHead(b)) return `<h3 class="phr-h phr-h${P.lvOf(b)}">${esc(b.text || '')}</h3>${links}`;
+    return `<p class="phr-p phr-i${P.indentOf(b)}">${P.listOf(b) ? '・' : ''}${esc(b.text || '')}</p>${links}`;
+  }
+  function showBooks() {
+    const box = reader('tab-playbook'), P = PB();
+    const books = [...S.db.playbooks].sort(P.byOrder);
+    const cur = books.find((b) => b.id === bookId);
+    if (!cur) {
+      bookId = '';
+      box.innerHTML = '<div class="pagebar"><h2>プレーブック</h2></div>'
+        + (books.map((b) => `<button type="button" class="phv-i" data-ph="book" data-id="${esc(b.id)}"><span><b>${esc(b.name || '名前のない冊')}</b></span></button>`).join('')
+          || '<p class="muted">まだ冊がありません。iPad か Mac で作れます。</p>');
+      return;
+    }
+    box.innerHTML = `<div class="pagebar"><button type="button" class="btn sm sec" data-ph="books">← 一覧</button><h2>${esc(cur.name || '名前のない冊')}</h2></div>`
+      + (P.blocksOf(S.db.pbBlocks, cur.id).map(rowHtml).join('') || '<p class="muted">まだ中身がありません。</p>');
+  }
+  function showPlays() {
+    const box = reader('tab-playboard');
+    const rows = [...S.db.plays].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    box.innerHTML = '<div class="pagebar"><h2>プレーボード</h2></div>'
+      + (rows.map((r) => `<button type="button" class="phv-i" data-ph="media:play" data-id="${esc(r.id)}"><span><b>${esc(r.title || '名前のないプレー')}</b>${r.series || (r.tags || []).length ? `<small>${esc([r.series, ...(r.tags || [])].filter(Boolean).join(' ・ '))}</small>` : ''}</span></button>`).join('')
+        || '<p class="muted">まだプレーがありません。iPad か Mac で作れます。</p>');
+  }
+
+  /** 図・プレイリストを出す、画面いっぱいの欄 */
+  let sheet = null;
+  function closeSheet() { if (!sheet) return; if (sheet.pv) sheet.pv.stop(); sheet.ov.remove(); sheet = null; }
+  function openSheet(title) {
+    closeSheet();
+    const ov = document.createElement('div');
+    ov.className = 'phv phsheet'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', title);
+    ov.innerHTML = `<div class="phv-h"><button type="button" class="btn sm sec" data-ph="shut">← 戻る</button><b class="phv-t">${esc(title)}</b></div><div class="phv-l"></div>`;
+    ov.addEventListener('click', (e) => { const b = e.target.closest('[data-ph]'); if (b) act(b.dataset.ph, b.dataset.id); });
+    document.body.appendChild(ov);
+    sheet = { ov, body: ov.querySelector('.phv-l'), pv: null };
+    return sheet;
+  }
+  const GONE = 'この映像は見つかりません（消されたか、公開されていません）';
+  async function openClip(id) {
+    const c = get('clips', id); if (!c || !game(c.gameId)) return toast(GONE);
+    closeSheet();
+    await openGame(c.gameId, c.start);
+    await playClip(id);
+  }
+  function act(a, id) {
+    if (a === 'shut') return closeSheet();
+    if (a === 'book') { bookId = id; return showBooks(); }
+    if (a === 'books') { bookId = ''; return showBooks(); }
+    if (a === 'media:clip') return openClip(id);
+    if (a === 'media:reel') { const r = PB().parseReelUrl(id); return r && api.openExternal(r.url); }
+    if (a === 'media:playlist') {
+      const pl = get('playlists', id); if (!pl) return toast(GONE);
+      const items = (pl.items || []).map((x) => get('clips', x)).filter(Boolean);
+      openSheet(pl.name || 'プレイリスト').body.innerHTML = items.map((c) => `<button type="button" class="phv-i" data-ph="media:clip" data-id="${esc(c.id)}"><i class="dot" style="background:${esc(clipColor(c))}"></i><span><b>${esc(clipTitle(c))}</b></span></button>`).join('') || '<p class="muted">見られるクリップがありません。</p>';
+      return;
+    }
+    if (a === 'media:play') {
+      const rec = get('plays', id); if (!rec) return toast('このプレーの図は見つかりません（消された可能性があります）');
+      const s = openSheet(rec.title || 'プレーの図');
+      s.pv = KFRPlayView.make(KFRPlayCore, KFRPlayDraw, KFRPlayCore.toBoard(rec));
+      s.body.appendChild(s.pv.el); s.pv.play();
+    }
+  }
+  onChange((w) => {
+    if (!window.KFR_PHONE) return;
+    if (S.tab === 'playbook' && (!w || ['playbooks', 'pbBlocks', 'clips', 'playlists', 'plays'].includes(w))) showBooks();
+    if (S.tab === 'playboard' && (!w || w === 'plays')) showPlays();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet && (!V || V.ov.classList.contains('hidden'))) { e.preventDefault(); closeSheet(); } });
+
+  window.KFRPhone = { openGame, close, showBooks, showPlays };
   window.KFR_PHONE = MQ.matches;
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

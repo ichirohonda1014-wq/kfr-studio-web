@@ -230,6 +230,11 @@ S.views.analyze = (() => {
     $('#anGame').innerHTML = (has ? '' : '<option value="">試合を選択</option>') +
       gs.map((g) => `<option value="${g.id}"${g.id === A.gameId ? ' selected' : ''}>${esc(g.date || '')} ${esc(g.title)}</option>`).join('');
     if (!has) { KFRPads.setUsable(false); return; }
+    // 設定の画面などでモードが変わったら、前のモードの記録中は取り消して知らせる（黙って残さない）
+    if (Object.keys(A.active).length && A.recMode !== mode()) {
+      A.active = {}; A.pending = {}; A.recMode = mode();
+      toast('分析のモードを変えたので、記録中のクリップは取り消しました', '', 6000);
+    }
     $$('#anPeriod button').forEach((b) => pressBtn(b, b.dataset.p === A.period));
     $('#anPeriod').classList.toggle('hidden', mode() === 'study'); // フィルムスタディでは期を選ばない
     renderWho(); fillListFilter(); renderCodes(); renderLabels(); renderSel(); renderList(); updateRate(); updatePlayBtn(); updateZoomBtns(); renderCont();
@@ -279,7 +284,7 @@ S.views.analyze = (() => {
       let seen = false; try { seen = localStorage.getItem('kfr.anHintSeen') === '1'; } catch (_) {}
       h.innerHTML = !viewingMine()
         ? esc(`${whoName(A.who)}のタイムラインです（見るだけ）。クリップを選んで「自分のタイムラインに複製」できます`)
-        : seen ? '' : `${window.KFR_WEB ? 'タイムライン: 指で横になぞる: 表示を移動／2本指でつまむ: 拡大縮小' : 'タイムライン: 2本指で横: 表示を移動／縦・ピンチ: 拡大縮小／⇧クリック: 複数選択'} <button type="button" class="link" data-hintok>分かった</button>`;
+        : seen ? '' : `${window.KFR_WEB && matchMedia('(pointer: coarse)').matches ? 'タイムライン: 指で横になぞる: 表示を移動／2本指でつまむ: 拡大縮小' : 'タイムライン: 2本指で横: 表示を移動／縦・ピンチ: 拡大縮小／⇧クリック: 複数選択'} <button type="button" class="link" data-hintok>分かった</button>`;
     }
     $('#anTLWrap').classList.toggle('other', !viewingMine());
     const ob = $('#anOtherBar');
@@ -340,9 +345,10 @@ S.views.analyze = (() => {
     renderAll();
   }
 
-  function setMode(m) {
+  async function setMode(m) {
     const g = curGame(); if (!g || mode() === m) return;
     const cancel = Object.keys(A.active).length > 0;
+    if (cancel && !(await confirmBox(`記録中のクリップ（${Object.keys(A.active).length}本）があります`, 'モードを切り替えると、記録中のクリップは取り消されます。このまま切り替えますか？', '取り消して切り替える'))) return;
     if (!setGameMode(g.id, m)) return; // 試合の設定の画面と同じ処理（src/gamesettings.js）
     if (cancel) { A.active = {}; A.pending = {}; }
     toast(cancel ? '記録中のクリップは取り消しました' : `「${MODES[m]}」にしました`);
@@ -367,14 +373,14 @@ S.views.analyze = (() => {
   async function padMenu(btn) {
     btn.blur();
     const g = curGame(); if (!g) return;
-    const edit = [...(isCoach() ? [{ label: 'ラベルを編集…', value: 'labels' }] : []), ...(mode() !== 'study' ? [{ label: 'コードを編集…', value: 'codes' }] : [])];
+    const edit = [...(isCoach() ? [{ label: 'ラベルを編集…', value: 'labels' }] : []), ...(isCoach() && mode() !== 'study' ? [{ label: 'コードを編集…', value: 'codes' }] : [])];
     const v = await popMenu(btn, [...KFRPads.menuItems(g), ...(edit.length ? [{ head: '編集' }, ...edit] : []),
       ...(KFRPads.canOut() ? [{ sep: true }, { label: '別ウィンドウで開く', value: 'out' }] : [])]);
     if (v === null) return;
     if (v.startsWith('pick:')) { KFRPads.pick(g, v.slice(5)); renderCodes(); renderLabels(); return; }
     if (v === 'new' || v === 'edit') return editPad(v === 'edit');
     if (v === 'labels') return editLabels();
-    if (v === 'codes') return setTab('settings');
+    if (v === 'codes') return S.views.settings.open('lists', 'codes'); // 設定の「コードリスト」の所へ
     if (v === 'out') padOut();
   }
   async function editPad(current) {
@@ -477,6 +483,14 @@ S.views.analyze = (() => {
   const pendingUnion = () => new Set(Object.keys(A.active).flatMap((id) => [...(A.pending[id] || [])]));
   /** この試合で使うラベル（ラベルセット） */
   const activeLabels = () => setLabels(gameLabelSet(curGame()));
+  // ラベルが多いと下の欄が押し出されるので、20個以上ならまとまりごとに折りたためる（この端末に覚える）
+  const LG_KEY = 'kfr.lgClosed';
+  const closedGroups = () => { try { return new Set(JSON.parse(localStorage.getItem(LG_KEY) || '[]')); } catch (_) { return new Set(); } };
+  function foldGroup(id) {
+    const s = closedGroups(); if (!s.delete(id)) s.add(id);
+    try { localStorage.setItem(LG_KEY, JSON.stringify([...s])); } catch (_) {}
+    renderLabels();
+  }
   function renderLabels() {
     const rec = recording();
     const c = get('clips', A.selId);
@@ -487,17 +501,27 @@ S.views.analyze = (() => {
     if (loose.length) blocks.push([{ name: 'その他', color: '#6E7891' }, loose]);
     const can = rec || isMine(c); // 他の人のタイムラインのクリップには付けられない（見るだけ）
     const hasPad = !!KFRPads.current(curGame());
-    if (A.ui.anLabels.parentElement) A.ui.anLabels.parentElement.classList.toggle('hidden', hasPad); // ラベルの区切りだけを隠す（枠は残す）
-    if (hasPad) { A.ui.anLabels.innerHTML = ''; return renderCodes(); } // ラベルのボタンも配置の中にある
-    if (rec) renderRecs();
+    if (rec && !hasPad) renderRecs();
     // ラベルのボタンはいつも全部出す。付けられないときは押せないまま、理由を一文で（2026-12-30 本多の指定）
     A.ui.anLabelsH.textContent = can ? (labelSets().length > 1 ? labelSetName(sid) : '') : c ? '他の人のクリップには付けられません' : `${mode() === 'study' ? 'チーム' : 'コード'}を押すか、クリップを選ぶと付けられます`;
     // 「続けて登録」は、働くとき（記録中でなく、自分のクリップを1本選んでいる）だけ出す
     const cont = !rec && isMine(c) && A.sel.size <= 1;
     A.ui.anContCk.classList.toggle('hidden', !cont);
     A.ui.anContBar.classList.toggle('off', !cont);
+    // 作った配置ではラベルのボタンは配置の中。見出し（付けられない理由・続けて登録）は残す
+    if (hasPad) { A.ui.anLabels.innerHTML = ''; return renderCodes(); }
+    const fold = blocks.reduce((n, [, ls]) => n + ls.length, 0) >= 20;
+    const closed = closedGroups();
+    const gid = (g) => g.id || 'loose';
+    const shut = (g) => fold && closed.has(gid(g));
+    const head = (g, ls) => {
+      const sub = g.exclusive ? '<small>どれか1つ</small>' : '';
+      if (!fold) return `<div class="lgh">${esc(g.name)}${sub}</div>`;
+      const on = ls.filter((l) => have.has(l.id)).length;
+      return `<button type="button" class="lgh lgfold" data-lgfold="${esc(gid(g))}" aria-expanded="${!shut(g)}">${shut(g) ? '▸' : '▾'} ${esc(g.name)}${sub}${shut(g) ? `<small>${ls.length}個${on ? `（付いている ${on}）` : ''}</small>` : ''}</button>`;
+    };
     A.ui.anLabels.innerHTML = (rec ? `<div class="recnote">● 記録中のクリップに付けるラベル（終了を押すと付きます）${Object.keys(A.active).length > 1 ? '。記録中のクリップが複数あるので、全部に付きます' : ''}</div>` : '') + (blocks.filter(([, ls]) => ls.length).map(([g, ls]) => `
-      <div class="lgrp"><div class="lgh">${esc(g.name)}${g.exclusive ? '<small>どれか1つ</small>' : ''}</div>
+      <div class="lgrp${shut(g) ? ' closed' : ''}">${head(g, ls)}
         <div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-label="${l.id}" aria-pressed="${have.has(l.id)}" style="--c:${esc(g.color || '#6E7891')}" ${can ? '' : 'disabled'}>${esc(l.name)}${l.key ? (playerKeyUse(l.key) ? `<kbd class="clash" title="このキー（${esc(l.key.toUpperCase())}）は映像の操作「${esc(playerKeyUse(l.key))}」に使われているので、キーでは付けられません。「設定」タブでラベルのキーを変えてください">${esc(l.key.toUpperCase())}!</kbd>` : ['1', '2'].includes(l.key.toLowerCase()) ? `<kbd class="clash" title="このキー（${esc(l.key.toUpperCase())}）はフィルムスタディのチームボタンと同じです。ラベルが優先され、チームボタンはキーで押せなくなります">${esc(l.key.toUpperCase())}!</kbd>` : `<kbd>${esc(l.key.toUpperCase())}</kbd>`) : ''}</button>`).join('')}</div>
       </div>`).join('') || (isCoach() ? '<p class="muted small">このラベルセットにはラベルがありません。「⋯」の「ラベルを編集…」で追加できます。</p>' : '<p class="muted small">このラベルセットにはラベルがありません。</p>'));
   }
@@ -943,7 +967,7 @@ S.views.analyze = (() => {
     const now = A.player.time;
     if (cd.mode === 'toggle') {
       if (A.active[id] !== undefined) endRec(id, now);
-      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); }
+      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); A.recMode = mode(); }
       renderLabels();
     } else {
       stopOthers(id, now);
@@ -958,7 +982,7 @@ S.views.analyze = (() => {
     const id = 'team:' + side, now = A.player.time, sh = studyHow(side);
     if (sh.how === 'toggle') {
       if (A.active[id] !== undefined) endRec(id, now);
-      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); }
+      else { stopOthers(id, now); A.active[id] = now; A.pending[id] = new Set(); A.recMode = mode(); }
       renderLabels();
     } else { stopOthers(id, now); createClip('', now - sh.pre, now + sh.post, { side }); }
     renderCodes();
@@ -1035,14 +1059,14 @@ S.views.analyze = (() => {
       for (const id of ids) A.sel.delete(id);
       A.selId = null;
       del('clips', ids);
-      toast(`${ids.length}本を削除しました（⌘Z で元に戻す）`);
+      undoToast(`${ids.length}本を削除しました`);
       return;
     }
     const c = get('clips', A.selId); if (!c) return;
     if (!deletable('clips', [c.id]).length) return;
     A.selId = null;
     del('clips', [c.id]);
-    toast('クリップを削除しました（⌘Z で元に戻す）');
+    undoToast('クリップを削除しました');
   }
 
 
@@ -1084,7 +1108,6 @@ S.views.analyze = (() => {
       const rc = e.target.closest('[data-reccancel]'); if (rc) { e.stopPropagation(); return cancelRec(rc.dataset.reccancel); }
       if (e.target.closest('[data-padout]')) return padOut();
       if (e.target.closest('[data-padin]')) return KFRPads.dock();
-      if (e.target.closest('[data-padfront]')) return KFRPads.front();
       if (e.target.closest('[data-padedit]')) return editPad(true);
       const t = e.target.closest('[data-t]');
       if (t) {
@@ -1101,6 +1124,7 @@ S.views.analyze = (() => {
       const z = e.target.closest('[data-z]'); if (z) return zoom(z.dataset.z);
       const tm = e.target.closest('[data-team]'); if (tm) { pressTeam(tm.dataset.team); tm.blur(); return; }
       const cd = e.target.closest('[data-code]'); if (cd) { pressCode(cd.dataset.code); cd.blur(); return; }
+      const lf = e.target.closest('[data-lgfold]'); if (lf) return foldGroup(lf.dataset.lgfold);
       const lb = e.target.closest('[data-label]'); if (lb) { pressLabel(lb.dataset.label); lb.blur(); return; }
       const ul = e.target.closest('[data-unlabel]'); if (ul) return pressLabel(ul.dataset.unlabel);
       const row = e.target.closest('[data-cid]');
@@ -1281,7 +1305,7 @@ S.views.analyze = (() => {
     const clash = newKey && playerKeyUse(newKey);
     toast(clash ? `レーンを更新しました。キー「${newKey.toUpperCase()}」は映像の操作「${clash}」と重なるので、キーでは使えません` : 'レーンを更新しました', clash ? '' : 'ok', clash ? 9000 : 3200);
   }
-  /** ラベルのカードの ⚙: 設定に行かずに、この試合のラベルセットのラベルを編集する（コーチ・管理者。ラベルはチームで共有） */
+  /** 「⋯」の「ラベルを編集…」: 設定に行かずに、この試合のラベルセットのラベルを編集する（コーチ・管理者。ラベルはチームで共有） */
   async function editLabels() {
     if (!isCoach()) return toast('ラベルの編集はコーチ・管理者だけができます', 'err');
     const sid = gameLabelSet(curGame());
@@ -1336,7 +1360,7 @@ S.views.analyze = (() => {
       : ['1', '2'].includes(u.key) ? [`「${u.name}」のキー ${u.key} はチームボタンと同じで、チームボタンはキーで押せなくなります`] : []);
     const warnText = warns.length ? `。${warns.join('。')}` : '';
     if (gone.length && !ng) undoToast(`ラベルを保存し、${gone.length}個を削除しました${warnText}`);
-    else toast((ng ? `ラベルを保存しました。グループ「${ng}」のラベルは ⚙ から足せます` : 'ラベルを保存しました') + warnText, warns.length ? '' : 'ok', warns.length ? 9000 : 3200);
+    else toast((ng ? `ラベルを保存しました。グループ「${ng}」のラベルは「⋯」の「ラベルを編集…」から足せます` : 'ラベルを保存しました') + warnText, warns.length ? '' : 'ok', warns.length ? 9000 : 3200);
   }
   function resizeSplit(d) {
     A.tlh = clamp(A.tlh + d, 90, Math.round(innerHeight * 0.7));
@@ -1426,4 +1450,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

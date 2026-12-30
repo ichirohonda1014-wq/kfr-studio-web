@@ -5,7 +5,7 @@ function setTab(tab) {
   if (!S.views[tab]) return;
   if (tab === 'share' && S.role === 'player') tab = 'library'; // 「選手に送る」はコーチ・管理者だけ
   if (['analyze', 'live'].includes(tab) && window.KFR_PHONE) tab = 'library'; // スマホでは分析・ライブコーディングを使わない（webapp/phone.js）
-  if (['playbook', 'playboard'].includes(tab) && (window.KFR_PHONE || S.role === 'player')) tab = 'library'; // プレーブック・プレーボードを書くのは、コーチ・管理者の Mac と iPad だけ
+  if (['playbook', 'playboard'].includes(tab) && S.role === 'player') tab = 'library'; // プレーブック・プレーボードはコーチ・管理者だけ（スマホは見るだけ。webapp/phone.js）
   const prev = S.tab;
   if (tab === 'settings' && prev && prev !== 'settings') S.prevTab = prev;
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
@@ -28,7 +28,7 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  * 権限ごとの「モード」の並び（利用者の指定）
  * - 選手: 試合映像・プレイリストを主に。クリップは「ついで」に見たい人向けに、右の端に小さく。分析のボタンは出さない
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
- * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js）・「プレーボード」（src/playboard.js）。どちらもスマホでは出さない＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
+ * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js）・「プレーボード」（src/playboard.js）。スマホではこの2つは見るだけ（webapp/phone.js）＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
 // ライブコーディング（live・ベータ版）: 上の並びには出さない。分析の画面のモード名のボタンから入る（2026-12-30 本多の指定）。スマホでは出さない
 // ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングは ⌘8）。設定は ⌘,
@@ -40,7 +40,7 @@ function applyRoleModes() {
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'playbook', 'playboard'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); b.title = modeKeyText(k); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (k === 'analyze' && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); b.title = modeKeyText(k); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips && player) btns.clips.title = `作ったクリップを1本ずつ見たいときに（${modeKeyText('clips')}）`;
   siteMarkSoon();
@@ -81,7 +81,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップ'], ['Return', '選んでいるレーンの編集'], [L('Meta+e'), 'ラベルを選ぶ'], [L('Meta+a'), '全部選ぶ'],
       [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んでいるクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
       ...free([[pair('Shift+i', 'Shift+o'), '選んでいるクリップの開始 / 終了を、今の位置に', 'Shift+i', 'Shift+o'], ['P', '選んでいるクリップを再生', 'p'], ['J / K / L', '遅くする / 止める / 速くする', 'j', 'k', 'l']]),
-      [web ? '指で横になぞる / 2本指でつまむ' : '2本指で横 / 縦・ピンチ', 'タイムラインの表示を移動 / 拡大・縮小'], ['⇧クリック', 'クリップを複数選択'],
+      [web && matchMedia('(pointer: coarse)').matches ? '指で横になぞる / 2本指でつまむ' : '2本指で横 / 縦・ピンチ', 'タイムラインの表示を移動 / 拡大・縮小'], ['⇧クリック', 'クリップを複数選択'],
       [pair('Meta+Shift+,', 'Meta+Shift+.'), '映像とタイムラインの大きさを変える'],
     ]], video('映像')],
     clips: () => [['クリップ', [
@@ -270,4 +270,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */

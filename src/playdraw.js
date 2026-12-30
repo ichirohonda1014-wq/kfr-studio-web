@@ -206,7 +206,7 @@
       if (opts.showOrder) for (const g of arrowGeoms(scene.arrows, scene.positions)) drawOrderBadge(ctx, g);
       ctx.restore();
     }
-    for (const c of scene.cones) drawCone(ctx, c);
+    scene.cones.forEach((c, i) => drawCone(ctx, c, opts.highlightCone === i));
     for (const t of scene.tokens) drawToken(ctx, t, opts.highlightToken === t.tok.id);
     // 2個目以降のボール（コーチなど）。パス・ドリブル・シュートで動く（playcore.js ballChains）。持っている間は右上
     for (const b of scene.extraBalls || []) drawBall(ctx, b.pos, b.alpha ?? 1);
@@ -251,8 +251,14 @@
     ctx.restore();
   }
 
-  function drawCone(ctx, c) {
+  function drawCone(ctx, c, selected = false) {
     ctx.save();
+    if (selected) { // 選んでいるコーン（選手と同じ薄い丸）
+      ctx.fillStyle = 'rgba(45,140,255,0.25)';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#ff7a1a';
     ctx.strokeStyle = '#8a3b00';
     ctx.lineWidth = 0.03;
@@ -501,4 +507,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayDraw; else root.KFRPlayDraw = KFRPlayDraw;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.32.0-web-20261230-192439 */
+/* kfr-build:2.33.0-web-20261230-210344 */
