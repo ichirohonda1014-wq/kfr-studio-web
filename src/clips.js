@@ -639,6 +639,7 @@ S.views.clips = (() => {
     try { r = await api.probeGames(files); } catch (e) { return toast(e.message, 'err'); }
     for (const er of r.errors) toast(`${er.file}: ${er.error}`, 'err', 6000);
     if (!r.added.length) return;
+    if (!(await askLighten(r.added))) return; // 重い録画は、軽くしてから入れるか聞く（src/lighten.js）
     const v = await clipEditor({ create: r.added });
     if (!v) return;
     let n = 0;
@@ -650,7 +651,7 @@ S.views.clips = (() => {
       put('games', {
         id: gid, kind: 'single', title, date: v.date || it.date, opponent: String(v.opponent || '').trim(),
         duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps, vcodec: it.info.vcodec, hasAudio: it.info.hasAudio,
-        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible, startedAt: Date.now(), ...upDev() },
+        originalSize: it.info.size, uploadedBy: S.me, uploaderName: S.myName, video: { state: 'copying', transcoded: !it.asIsPossible || !!it.info.lite, startedAt: Date.now(), ...upDev() },
       }, { silent: true });
       put('clips', {
         gameId: gid, start: 0, end: it.info.duration, title, codeId: v.codeId || '', teamId: v.teamId || '', period: v.period || '',
@@ -937,4 +938,4 @@ S.views.clips = (() => {
   return { show, hide: () => C.player && C.player.pause(), onKey };
 })();
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

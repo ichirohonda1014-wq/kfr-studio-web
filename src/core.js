@@ -886,6 +886,41 @@ function collect(root) {
   return o;
 }
 
+/**
+ * 重い映像（画面録画・4K・60コマなど）があれば「軽くして入れますか？」と聞く（src/lighten.js）。
+ * items: probeGames の added。軽くするものは it.info.lite = true にする。
+ * 返り値: true（進める）／false（やめる）。重いものがなければ聞かずに true
+ */
+async function askLighten(items) {
+  if (!window.KFRLighten || !items.length) return true;
+  const web = !!window.KFR_WEB;
+  const s = KFRLighten.summarize(items.map((it) => it.info), web);
+  if (!s.heavy.length) return true;
+  const rows = items.filter((it) => s.heavy.includes(it.info)).slice(0, 6)
+    .map((it) => `<li>${esc(it.title)}<span class="muted small">（${esc(KFRLighten.describe(it.info))}・${fmtSize(it.info.size)} → 約${fmtSize(KFRLighten.estimateBytes(it.info))}）</span></li>`).join('');
+  const more = s.heavy.length > 6 ? `<li class="muted small">ほか ${s.heavy.length - 6}本</li>` : '';
+  const mins = Math.max(1, Math.round(s.seconds / 60));
+  const r = await modal('重い映像を軽くしてから入れますか？', `
+    <p>画面の録画・4K・60コマのような重い映像が <b>${s.heavy.length}本</b> あります。</p>
+    <ul class="small" style="margin:6px 0 10px 1.2em;padding:0">${rows}${more}</ul>
+    <p>合計 <b>${fmtSize(s.before)} → 約${fmtSize(s.after)}</b>（1080p・30コマにします。変換の目安 約${mins}分）</p>
+    <p class="small" style="margin:10px 0 4px"><b>よい点</b></p>
+    <ul class="small" style="margin:0 0 8px 1.2em;padding:0">
+      <li>Google ドライブへ送る時間・共有ドライブの容量が少なくて済みます</li>
+      <li>選手のスマホやほかのメンバーの端末で、読み込みが速くなります</li>
+    </ul>
+    <p class="small" style="margin:10px 0 4px"><b>気をつけること</b></p>
+    <ul class="small" style="margin:0 0 8px 1.2em;padding:0">
+      <li>${web ? 'ブラウザの中で変換するので時間がかかります。<b>終わるまでこの画面を開いたまま</b>にしてください（iPad・スマホは画面を消すと止まります）' : '変換に時間がかかります（送る量が減るので、多くの場合は全体では早く終わります）'}</li>
+      <li>スコア表示などの細かい文字が少しぼやけます。60コマの映像は30コマになり、速い動きのコマ送りが少し粗くなります</li>
+      <li>チームのフォルダには軽くした映像だけが入ります（元の画質には戻せません。元のファイルは${web ? 'この端末' : 'このMac'}に残ります）</li>
+    </ul>
+    <p class="muted small">普通の試合映像（1080p・30コマ）は聞かずにそのまま入れます。</p>`,
+  [['cancel', 'やめる', 'sec'], ['asis', 'そのまま入れる', 'sec'], ['lite', '軽くして入れる', '']], { width: 560 });
+  if (r.act === 'lite') { for (const i of s.heavy) i.lite = true; return true; }
+  return r.act === 'asis';
+}
+
 async function confirmBox(title, body, okLabel = '削除する', kind = 'danger') {
   const r = await modal(title, `<p class="muted">${esc(body)}</p>`, [['cancel', 'キャンセル', 'sec'], ['ok', okLabel, kind]]);
   return r.act === 'ok';
@@ -1561,4 +1596,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

@@ -41,6 +41,8 @@ S.views.library = (() => {
       if (!ch) return;
       if (ch.join) { await addJoined(ch.items, ch.title); render(); return; }
     }
+    // 重い録画（4K・60コマなど）は、軽くしてから入れるか聞く（src/lighten.js）
+    if (!(await askLighten(r.added.filter((it) => !(it.duplicateOf && game(it.duplicateOf)) && !sameGame(it))))) return;
     let n = 0;
     for (const it of r.added) {
       if (it.duplicateOf && game(it.duplicateOf)) { toast(`${it.title} はすでに追加されています`); continue; }
@@ -79,7 +81,7 @@ S.views.library = (() => {
       duration: it.info.duration, width: it.info.width, height: it.info.height, fps: it.info.fps,
       vcodec: it.info.vcodec, hasAudio: it.info.hasAudio, originalSize: it.info.size,
       uploadedBy: S.me, uploaderName: S.myName, thumbRel: '',
-      video: { state: 'copying', transcoded: !it.asIsPossible || !playable, startedAt: Date.now(), ...upDev() },
+      video: { state: 'copying', transcoded: !it.asIsPossible || !playable || !!it.info.lite, startedAt: Date.now(), ...upDev() },
     });
     if (it.thumb) {
       api.gameThumb({ gameId: id, thumb: it.thumb })
@@ -843,4 +845,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

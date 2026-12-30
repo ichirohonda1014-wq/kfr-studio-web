@@ -208,6 +208,12 @@
     }
     for (const c of scene.cones) drawCone(ctx, c);
     for (const t of scene.tokens) drawToken(ctx, t, opts.highlightToken === t.tok.id);
+    // 2個目以降のボール（コーチなど）。パス・ドリブル・シュートで動く（playcore.js ballChains）。持っている間は右上
+    for (const b of scene.extraBalls || []) drawBall(ctx, b.pos, b.alpha ?? 1);
+    // 前の形（読み込んだプレー）の gear: 'ball' は、コーチの右上に付いたまま
+    for (const t of scene.tokens) {
+      if (t.tok.kind === 'C' && t.tok.gear === 'ball') drawBall(ctx, { x: t.pos.x + C.BALL_OFFSET.x, y: t.pos.y + C.BALL_OFFSET.y }, t.alpha ?? 1);
+    }
     if (scene.ball) drawBall(ctx, scene.ball.pos, scene.ball.alpha ?? 1);
     for (const t of scene.texts) drawNote(ctx, t, COLORS.line, THEME.floor);
   }
@@ -307,9 +313,11 @@
     ctx.restore();
   }
 
+  /** コーチの道具は左上（ボールはいつも右上。renderScene） */
   function drawGearBadge(ctx, pos, gear) {
-    const c = { x: pos.x + TOKEN_R * 0.85, y: pos.y - TOKEN_R * 0.85 };
-    const r = 0.15;
+    if (gear === 'ball') return; // 前の形のボールは、ほかのボールと同じく右上に描く（renderScene）
+    const c = { x: pos.x - TOKEN_R * 0.85, y: pos.y - TOKEN_R * 0.85 };
+    const r = 0.2;
     ctx.save();
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#333';
@@ -493,4 +501,4 @@
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayDraw; else root.KFRPlayDraw = KFRPlayDraw;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

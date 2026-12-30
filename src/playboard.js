@@ -15,13 +15,14 @@
   const TYPE_MS = 800;     // 打つのを止めてから保存するまで
   const TOOLS = [
     ['select', '選択・移動', '選手を引っぱって動かします。線・文字・エリアは押すと選べます'],
-    ['draw', '矢印を描く', '選手からなぞると線が引けます。動いた先からも続けて描けます'],
+    ['draw', '矢印を描く', '選手からなぞると線が引けます。種類は「自動」で決まり、描いた後や右クリック（指は長押し）で変えられます'],
     ['erase', '消しゴム', '消したい線・文字・エリアを押します。選手を押すとコートの外に出ます'],
     ['ball', 'ボール所有権', 'ボールを持たせる選手を押します。もう一度押すと外れます'],
     ['text', '文字', '文字を置きたい所を押します'],
     ['zone', 'エリア', 'なぞった範囲に色を付けます'],
   ];
-  const ACTIONS = [['cut', 'カット（移動）'], ['pass', 'パス'], ['dribble', 'ドリブル'], ['screen', 'スクリーン'], ['handoff', 'ハンドオフ'], ['shot', 'シュート']];
+  // 自動: なぞった線の種類を決める（ボールを持つ選手 → 選手へならパス・空いた所ならドリブル、持たない選手 → カット。playcore.js autoType）
+  const ACTIONS = [['auto', '自動'], ['cut', 'カット（移動）'], ['pass', 'パス'], ['dribble', 'ドリブル'], ['screen', 'スクリーン'], ['handoff', 'ハンドオフ'], ['shot', 'シュート']];
   const LINE = [['', '黒', D.COLORS.line], ['red', '赤', D.LINE_COLORS.red], ['blue', '青', D.LINE_COLORS.blue], ['gray', '灰', D.LINE_COLORS.gray]];
   const ZONE = [['amber', '黄'], ['cyan', '水色'], ['red', '赤'], ['green', '緑']];
   const COLS = [['title', 'プレー'], ['series', 'シリーズ'], ['tags', 'タグ'], ['author', '作成者'], ['at', '更新']];
@@ -29,7 +30,7 @@
   const V = {
     id: '', fid: '',                      // 開いているプレー・フレーム（id が空なら一覧）
     q: '', tag: '', sort: 'at', desc: true, // 一覧
-    tool: 'select', act: 'cut', color: '', shape: 'ellipse', zcolor: 'amber',
+    tool: 'select', act: 'auto', color: '', shape: 'ellipse', zcolor: 'amber',
     lines: true, order: true,             // 表示
     sel: null,                            // 選んでいるもの { kind: 'token'|'arrow'|'text'|'zone', id }
     draft: null,                          // 触っている間のフレーム
@@ -103,12 +104,15 @@
     ball: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M3.5 12h17M6 6c3.4 3.3 3.4 8.7 0 12M18 6c-3.4 3.3-3.4 8.7 0 12"/>',
     text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
     zone: '<ellipse cx="12" cy="12" rx="9" ry="6.5" stroke-dasharray="3.2 2.6"/>',
+    auto: '<path d="M4 18L13 9M9.5 8.5L13 9l-.5 3.5"/><path d="M16 3l1.1 2.4L19.5 6.5l-2.4 1.1L16 10l-1.1-2.4L12.5 6.5l2.4-1.1z"/>',
     cut: '<path d="M3 17L20 7M14.5 6.5L20 7l-2.3 5"/>',
     pass: '<path d="M3 17L20 7" stroke-dasharray="3.5 3"/><path d="M14.5 6.5L20 7l-2.3 5"/>',
     dribble: '<path d="M3 17c1-4 3-4 4-1s3 1 4-2 3-3 4 0l5-6"/><path d="M15.5 7.5L20 8l-.5 4.5"/>',
     screen: '<path d="M4 18L16 8M12.5 4l7 8"/>',
     handoff: '<path d="M3 18L16 8.5"/><circle cx="18.2" cy="6.8" r="2.6"/>',
     shot: '<path d="M4 19C6 9 11 5 16 9" stroke-dasharray="3.5 3"/><ellipse cx="17" cy="12" rx="4" ry="1.6"/><path d="M14 13.5l1 4.5h4l1-4.5"/>',
+    coach: '<circle cx="12" cy="12" r="8.5"/><path d="M15 9.2a4 4 0 1 0 0 5.6"/>',
+    cone: '<path d="M12 3.5l6 15H6zM8.6 12h6.8M3.5 19.5h17"/>',
   };
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
   const toolBtn = (act, k, l) => `<button class="bo-t" data-bo="${act}:${k}">${icon(k)}<span>${l}</span></button>`;
@@ -148,8 +152,12 @@
         <div class="bo-body">
           <aside class="bo-side" id="boSide">
             <div class="seg sm bo-half"><button data-bo="region:forecourt">ハーフ</button><button data-bo="region:full">フル</button></div>
+            <h4>コートの外（アウトオブバウンズ）</h4>
+            <div class="seg sm bo-half bo-oob" role="group" aria-label="コートの外を出す">${C.OOB_SIDES.map(([k, l, t]) => `<button data-bo="oob:${k}" title="${t}" aria-pressed="false">${l}</button>`).join('')}</div>
             <h4>ツール</h4>
             <div class="bo-tools">${TOOLS.map(([k, l]) => toolBtn('tool', k, l)).join('')}</div>
+            <h4>コーチ・コーン</h4>
+            <div class="bo-tools">${toolBtn('addcoach', 'coach', 'コーチを置く')}${toolBtn('addcone', 'cone', 'コーンを置く')}</div>
             <h4>アクション</h4>
             <div class="bo-acts">${ACTIONS.map(([k, l]) => toolBtn('act', k, l)).join('')}</div>
             <h4>線の色 <span class="bo-sub" id="boColName"></span></h4>
@@ -205,8 +213,11 @@
     ctx.addEventListener('input', (e) => { if (e.target.id === 'boText' && V.sel) { type(V.sel.id, e.target.value); draw(); } });
     ctx.addEventListener('focusout', (e) => { if (e.target.id === 'boText') flush(); });
     ctx.addEventListener('keydown', (e) => { if (e.target.id === 'boText') blurOnReturn(e); });
+    ctx.addEventListener('change', (e) => { if (e.target.id === 'boCoachName' && V.sel) coachSet(V.sel.id, { label: e.target.value }); });
+    ctx.addEventListener('keydown', (e) => { if (e.target.id === 'boCoachName') blurOnReturn(e); });
     ctx.addEventListener('change', (e) => { if (e.target.id === 'boType') { const t = e.target.value; editArrow((a, st) => changeType(st, a, t)); } });
     cv.addEventListener('pointerdown', onDown);
+    cv.addEventListener('contextmenu', onMenu);
     cv.addEventListener('pointermove', onMove);
     cv.addEventListener('pointerup', onUp);
     cv.addEventListener('pointercancel', () => { V.drag = V.draft = null; draw(); });
@@ -256,6 +267,7 @@
     const notes = C.frameNoteCount(r);
     const parts = [`${dur.frames}フレーム`, dur.animated ? `約${dur.seconds.toFixed(1)}秒` : '静止図'];
     if (b.settings.region === 'full') parts.push('フル');
+    const oob = C.oobLabel(b.settings); if (oob) parts.push(oob);
     if (notes) parts.push(`メモ${notes}`);
     return parts.join(' · ');
   }
@@ -315,7 +327,8 @@
   function close() { flush(); stop(); V.id = ''; V.sel = V.draft = V.drag = null; render(); }
   function create() {
     flush();
-    const [r] = put('plays', { title: '', ...C.newPlay({ region: stored('region') === 'full' ? 'full' : 'forecourt' }), updatedAt: Date.now() });
+    const oob = Object.fromEntries(stored('oob').split(',').filter(Boolean).map((k) => [k, true])); // 前に作ったプレーと同じ外の出し方（BOB を続けて描くとき）
+    const [r] = put('plays', { title: '', ...C.newPlay({ region: stored('region') === 'full' ? 'full' : 'forecourt', oob }), updatedAt: Date.now() });
     if (r) open(r.id, true);
   }
   function copy(id) {
@@ -603,7 +616,13 @@
     if (act && act !== document.body) act.blur(); // 書きかけの文字を先に保存する
     if (V.play) return stop();
     flush();
+    hidePick();
     const p = world(e), step = board.data.steps[idx()];
+    if (e.pointerType === 'touch') { // 指: 線を長押しすると種類のメニュー（パソコンの右クリックと同じ）
+      const a = hitArrow(step, p);
+      clearTimeout(V.press);
+      if (a) V.press = setTimeout(() => { if (V.drag && V.drag.moved) return; V.drag = V.draft = null; pickFor(a.id, e.clientX, e.clientY); }, 550);
+    }
     const begin = (d) => { V.drag = { x0: e.clientX, y0: e.clientY, p0: p, base: step, moved: false, ...d }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} };
     if (V.tool === 'draw') return downDraw(step, p, begin);
     if (V.tool === 'zone') return begin({ t: 'zone-new', from: inCourt(p), at: inCourt(p) });
@@ -619,7 +638,8 @@
       if (c) return begin({ t: 'zone-size', id: z.id, anchor: cs[3 - c.i] });
     }
     const h = hit(step, p);
-    if (!h || h.kind === 'cone') select(null);
+    if (!h) select(null);
+    else if (h.kind === 'cone') select({ kind: 'cone', i: h.i });
     else if (h.kind === 'token') select(h.off ? null : { kind: 'token', id: h.tok.id });
     else select({ kind: h.kind, id: h.id });
     if (!h || h.kind === 'arrow') return begin({ t: 'none' });
@@ -638,9 +658,9 @@
       if (d < reach(0.45, 18) && (!from || d < from.d)) from = { id, d, after: true };
     }
     if (!from) return;
-    const moves = C.movesPlayer({ type: V.act });
+    const moves = V.act === 'auto' ? !C.holdsAtEnd(step, from.id) : C.movesPlayer({ type: V.act });
     const at = (moves || from.after ? C.moveEnd(step, from.id) : null) || step.positions[from.id];
-    begin({ t: 'line', id: from.id, after: from.after && !moves, pts: [at] });
+    begin({ t: 'line', id: from.id, after: from.after && (V.act === 'auto' || !moves), pts: [at] });
   }
 
   function onMove(e) {
@@ -648,6 +668,7 @@
     if (!d) return cursor(e);
     if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return; // 押しただけで動かないように
     d.moved = true;
+    clearTimeout(V.press);
     const p = world(e), q = inCourt(p);
     if (d.t === 'line') { if (C.dist(d.pts[d.pts.length - 1], q) > 0.06) d.pts.push(q); return draw(); }
     if (d.t === 'zone-new') { d.at = q; return draw(); }
@@ -675,13 +696,14 @@
   }
 
   function onUp(e) {
+    clearTimeout(V.press);
     const d = V.drag, s = V.draft; if (!d) return;
     V.drag = V.draft = null;
     const p = inCourt(world(e));
     if (d.t === 'erase') return erase(d.p0);
     if (d.t === 'ball') {
       const t = hitToken(d.base, d.p0);
-      if (t && !t.off) edit((x) => { x.ball = x.ball === t.tok.id ? null : t.tok.id; });
+      if (t && !t.off) edit((x) => { C.toggleBall(x, board.data.tokens, t.tok.id); });
       return;
     }
     if (d.t === 'text') {
@@ -697,7 +719,14 @@
     if (d.t === 'line') {
       const fit = V.act === 'shot' ? {} : d.moved ? C.fitFreehand(d.pts) : null;
       if (!fit) return draw();
-      return edit((x) => (C.addLine(x, d.id, V.act, fit, { color: V.color, afterMove: d.after }) ? undefined : false));
+      let made = null;
+      edit((x) => {
+        const type = V.act === 'auto' ? C.autoType(x, d.id, fit.to) : V.act;
+        made = C.addLine(x, d.id, type, fit, { color: V.color, afterMove: d.after && !C.movesPlayer({ type }) });
+        return made ? undefined : false;
+      });
+      if (made) showPick(made.id, e.clientX, e.clientY, true); // 種類が違えば、ここで選び直す（選ばずに次を描けばそのまま）
+      return;
     }
     if (!s) return draw();
     if (d.t === 'handle' && d.h === 'to') C.snapReceiver(s, s.arrows.find((x) => x.id === d.id));
@@ -706,6 +735,66 @@
     saveStep(s, on && !board.data.tokens.some((t) => t.id === d.tok.id) ? { tokens: [...board.data.tokens, d.tok] } : {});
     select(on ? { kind: 'token', id: d.tok.id } : null);
     draw();
+  }
+
+  // ------------------------------------------------------------------ コートの外（BOB・SOB）
+  /**
+   * エンドライン・左右のサイドラインの外を、1つずつ出し入れする（court.oob）。
+   * 消すとき、外に置いてあるものがあれば、確かめてからコートの内側の端へ寄せる（見えなくならないように）
+   */
+  async function toggleOob(side) {
+    flush(); stop(); hidePick();
+    const r = rec(); if (!r) return;
+    const next = { ...board.settings.oob, [side]: !board.settings.oob[side] };
+    const fields = { court: { ...r.court, oob: next } };
+    if (!next[side]) {
+      const b = C.viewBounds({ ...board.settings, oob: next });
+      const ids = C.frameIds(r);
+      const bad = ids.filter((fid, i) => C.outsideOf(board.data.steps[i], b));
+      if (bad.length) {
+        const name = C.OOB_SIDES.find(([k]) => k === side)[1];
+        if (!(await confirmBox(`${name} の外を消しますか？`, `コートの外に置いてある選手・コーン・線などが${bad.length}つのフレームにあります。消すと、コートの内側の端へ寄せます（元に戻す（⌘Z）で戻せます）。`, '消して寄せる', ''))) return;
+        ids.forEach((fid, i) => { if (bad.includes(fid)) fields[C.frameKey(fid)] = C.pack(C.pullInside(C.clone(board.data.steps[i]), b)); });
+      }
+    }
+    store('oob', Object.keys(next).filter((k) => next[k]).join(','));
+    save(fields);
+  }
+
+  // ------------------------------------------------------------------ コーチとコーン（2026-12-30 川野辺の指定）
+  /** コーチを空いている所に置いて選び、名前の欄にカーソルを置く */
+  function addcoach() {
+    flush(); stop(); setTool('select');
+    const data = C.clone(board.data), t = C.addCoach(data), s = C.clone(board.data.steps[idx()]);
+    s.positions[t.id] = C.freeSpot(s, board.settings);
+    saveStep(s, { tokens: data.tokens });
+    select({ kind: 'token', id: t.id });
+    const n = $('#boCoachName'); if (n) n.focus();
+  }
+  /** コーンを空いている所に置いて選ぶ（このフレームから。次に足すフレームにも残る） */
+  function addcone() {
+    flush(); stop(); setTool('select');
+    const s = C.clone(board.data.steps[idx()]);
+    s.cones = [...(s.cones || []), C.freeSpot(s, board.settings)];
+    saveStep(s);
+    select({ kind: 'cone', i: s.cones.length - 1 });
+  }
+  /** コーチの名前・持ち物（プレー全体で同じ。どのフレームでも） */
+  function coachSet(id, patch) {
+    const tokens = C.setCoach(board.data.tokens, id, patch);
+    if (!eq(tokens, board.data.tokens)) save({ tokens });
+  }
+  /** コーチをこのプレーから消す（どのフレームからも） */
+  async function rmcoach() {
+    const id = V.sel.id, t = board.data.tokens.find((x) => x.id === id);
+    if (!(await confirmBox('コーチをこのプレーから消しますか？', `${t ? C.tokenLabel(t) + (t.label ? `（${t.label}）` : '') : 'コーチ'}を、すべてのフレームから消します。元に戻す（⌘Z）で戻せます。`, '消す'))) return;
+    flush(); stop();
+    const data = C.clone(board.data);
+    C.removeToken(data, id);
+    const fields = { tokens: data.tokens };
+    board.ids.forEach((fid, i) => { if (!eq(C.pack(data.steps[i]), C.pack(board.data.steps[i]))) fields[C.frameKey(fid)] = C.pack(data.steps[i]); });
+    V.sel = null;
+    save(fields);
   }
 
   /** 文字・エリアを置いて、そのまま選ぶ */
@@ -725,6 +814,7 @@
     V.sel = null;
     edit((s) => {
       if (x.kind === 'token') C.takeOff(s, x.id);
+      else if (x.kind === 'cone') s.cones.splice(x.i, 1);
       else if (x.kind === 'arrow') s.arrows = s.arrows.filter((a) => a.id !== x.id);
       else if (x.kind === 'text') s.texts = s.texts.filter((t) => t.id !== x.id);
       else s.zones = s.zones.filter((z) => z.id !== x.id);
@@ -744,13 +834,14 @@
 
   // ------------------------------------------------------------------ ツールと、選んだものの操作
   function select(s) { if (!eq(s, V.sel)) { V.sel = s; renderCtx(); draw(); } }
-  function setTool(t) { stop(); V.tool = t; if (t !== 'select') V.sel = null; renderCtx(); draw(); }
+  function setTool(t) { stop(); hidePick(); V.tool = t; if (t !== 'select') V.sel = null; renderCtx(); draw(); }
 
   function renderSide() {
     const on = (k, v) => $$(`#boSide [data-bo^="${k}:"]`).forEach((b) => { const x = b.dataset.bo === `${k}:${v}`; b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
     const a = V.sel && V.sel.kind === 'arrow' ? cur().arrows.find((x) => x.id === V.sel.id) : null;
     const colKey = a ? a.color || '' : V.color;
     on('region', board.settings.region === 'full' ? 'full' : 'forecourt');
+    $$('#boSide [data-bo^="oob:"]').forEach((b) => { const x = !!board.settings.oob[b.dataset.bo.slice(4)]; b.classList.toggle('on', x); b.setAttribute('aria-pressed', x); });
     on('tool', V.tool); on('act', V.tool === 'draw' ? V.act : '-'); on('color', colKey);
     const colEl = $('#boColName');
     if (colEl) {
@@ -777,9 +868,16 @@
       }
       return `<span class="muted small">${TOOLS.find(([k]) => k === V.tool)[2]}</span>`;
     }
+    if (s.kind === 'cone') return `<b>コーン</b>${del()}<span class="muted small">引っぱると動かせます。次のフレームにも残ります</span>`;
     if (s.kind === 'token') {
       const t = board.data.tokens.find((x) => x.id === s.id);
-      return `<b>${esc(t ? C.tokenLabel(t) : '')}</b><button class="btn sm sec" data-bo="give">${step.ball === s.id ? 'ボールを外す' : 'ボールを持たせる'}</button>${del('コートの外へ')}`;
+      const give = `<button class="btn sm sec" data-bo="give">${C.hasBall(step, t) ? 'ボールを外す' : 'ボールを持たせる'}</button>`;
+      if (t && t.kind === 'C') { // コーチ: 名前と持ち物（2026-12-30 川野辺の指定）
+        return `<b>${esc(C.tokenLabel(t))}</b><input class="inp bo-cname" id="boCoachName" type="text" value="${esc(t.label || '')}" maxlength="12" placeholder="名前" aria-label="コーチの名前" autocomplete="off">
+          <span class="small muted">道具</span>${seg('gear', C.GEARS, t.gear === 'bag' || t.gear === 'stick' ? t.gear : 'none')}${give}${del('コートの外へ')}<button class="btn sm sec" data-bo="rmcoach">このプレーから消す</button>
+          ${(step.held || []).includes(t.id) ? '<span class="muted small">2個目のボールです。パス・ドリブル・シュートの線で、このボールが動きます</span>' : ''}`;
+      }
+      return `<b>${esc(t ? C.tokenLabel(t) : '')}</b>${give}${del('コートの外へ')}`;
     }
     if (s.kind === 'arrow') {
       const a = step.arrows.find((x) => x.id === s.id); if (!a) return '';
@@ -794,6 +892,8 @@
   let ctxWas = null;
   function renderCtx() {
     const i = $('#boText'), writing = i && i === document.activeElement && V.sel && i.dataset.id === V.sel.id;
+    const cn = $('#boCoachName');
+    if (cn && cn === document.activeElement && V.sel && V.sel.kind === 'token') return renderSide(); // 名前を書いている間は作り直さない
     const html = ctxHtml();
     if (!writing && html !== ctxWas) { // 書いている欄は作り直さない
       $('#boCtx').innerHTML = ctxWas = html;
@@ -803,14 +903,46 @@
   }
   function editArrow(fn) { const id = V.sel.id; edit((s) => { const a = s.arrows.find((x) => x.id === id); return a ? fn(a, s) : false; }); }
   function editMark(fn) { const s = V.sel; edit((st) => { const m = markOf(st, s); return m ? fn(m) : false; }); }
-  /** 種類を変える。新しい種類に合わない印（渡す相手・壁の向き・移動の後から）は付け直す */
-  function changeType(step, a, type) {
-    a.type = type;
-    delete a.angle;
-    if (C.movesPlayer(a)) delete a.afterMove;
-    if (type === 'shot') { a.to = C.shotTarget(geomOf(step, a.id).from); delete a.bend; delete a.ctrl2; }
-    if (type === 'screen') a.angle = C.vecToAngle(D.screenDir(geomOf(step, a.id)));
-    C.snapReceiver(step, a);
+  /** 種類を変える（合わない印は playcore.js retype が付け直す） */
+  function changeType(step, a, type) { C.retype(step, a.id, type); }
+
+  // ------------------------------------------------------------------ 線の種類のメニュー（描いた後・右クリック・長押し）
+  /**
+   * 線の近くに、種類のボタンを並べる。fresh（描いた直後）なら「取り消す」、そうでなければ「削除」。
+   * 選ばずに次の操作をすれば閉じる（描いた直後なら、自動で決めた種類のまま）
+   */
+  function showPick(id, cx, cy, fresh) {
+    hidePick();
+    const a = cur().arrows.find((x) => x.id === id), box = $('#boCourt');
+    if (!a || !box) return;
+    const r = box.getBoundingClientRect();
+    const m = document.createElement('div');
+    m.className = 'bo-pick'; m.id = 'boPick'; m.dataset.id = id;
+    m.setAttribute('role', 'group'); m.setAttribute('aria-label', '線の種類'); // ふつうのボタンにする（読み上げ・操作の道具がボタンとして押せるように）
+    m.innerHTML = ACTIONS.filter(([k]) => k !== 'auto').map(([k, l]) => `<button type="button" class="btn sm${k === a.type ? '' : ' sec'}" data-pk="${k}" aria-pressed="${k === a.type}">${l.replace('（移動）', '')}</button>`).join('')
+      + `<button class="btn sm sec" data-pk="${fresh ? 'undo' : 'del'}">${fresh ? '取り消す' : '削除'}</button>`;
+    box.appendChild(m);
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(4, Math.min(r.width - w - 4, cx - r.left + 12)) + 'px';
+    m.style.top = Math.max(4, Math.min(r.height - h - 4, cy - r.top + 12)) + 'px';
+    m.addEventListener('pointerdown', (e) => e.stopPropagation());
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pk]'); if (!b) return;
+      const k = b.dataset.pk; hidePick();
+      if (k === 'undo' || k === 'del') { V.sel = null; return edit((st) => { st.arrows = st.arrows.filter((x) => x.id !== id); }); }
+      edit((st) => (C.retype(st, id, k) ? undefined : false));
+    });
+  }
+  function hidePick() { const m = $('#boPick'); if (m) m.remove(); }
+  /** 右クリック・長押し: その線を選んでメニュー */
+  function pickFor(id, cx, cy) { select({ kind: 'arrow', id }); showPick(id, cx, cy, false); }
+  function onMenu(e) {
+    if (!tf || V.play || !board) return;
+    const a = hitArrow(cur(), world(e));
+    if (!a) return;
+    e.preventDefault();
+    if (V.drag) { V.drag = V.draft = null; draw(); }
+    pickFor(a.id, e.clientX, e.clientY);
   }
 
   // ------------------------------------------------------------------ フレームの帯
@@ -844,12 +976,13 @@
     board = C.toBoard(r);
     if (!board.ids.includes(V.fid)) { V.fid = board.ids[0]; V.sel = V.draft = V.drag = null; }
     const step = cur(), s = V.sel;
-    if (s && !(s.kind === 'token' ? step.positions[s.id] : s.kind === 'arrow' ? step.arrows.some((a) => a.id === s.id) : markOf(step, s))) V.sel = null;
+    if (s && !(s.kind === 'token' ? step.positions[s.id] : s.kind === 'cone' ? step.cones[s.i] : s.kind === 'arrow' ? step.arrows.some((a) => a.id === s.id) : markOf(step, s))) V.sel = null;
     setVal($('#boTitle'), r.title || '');
     setVal($('#boMemo'), step.notes || '');
     const ml = $('#boMemoLbl');
     if (ml) ml.textContent = `フレーム${idx() + 1} / ${board.ids.length} の解説メモ`;
     fitMemo();
+    const pk = $('#boPick'); if (pk && !step.arrows.some((a) => a.id === pk.dataset.id)) hidePick();
     renderCtx(); renderFoot(); draw();
   }
 
@@ -882,6 +1015,7 @@
     redo: () => back(false),
     menu: (v, b) => itemMenu(b, V.id),
     side() { store('sideOff', stored('sideOff') === '1' ? '' : '1'); applySide(); draw(); },
+    oob: toggleOob,
     region(v) { flush(); stop(); store('region', v); if (board.settings.region !== v) save({ court: { ...rec().court, region: v } }); },
     tool: setTool,
     act(v) { V.act = v; setTool('draw'); },
@@ -892,7 +1026,15 @@
     },
     shape(v) { V.shape = v; renderCtx(); },
     nzcol(v) { V.zcolor = v; renderCtx(); },
-    give() { const id = V.sel.id; edit((s) => { s.ball = s.ball === id ? null : id; }); },
+    give() {
+      const id = V.sel.id, t = board.data.tokens.find((x) => x.id === id);
+      if (t && t.kind === 'C' && t.gear === 'ball') return coachSet(id, { gear: 'none' }); // 前の形（読み込んだプレー）のボールは、どのフレームからも外す
+      edit((s) => { C.toggleBall(s, board.data.tokens, id); });
+    },
+    addcoach,
+    addcone,
+    gear: (v) => coachSet(V.sel.id, { gear: v }),
+    rmcoach,
     drop: () => drop(V.sel),
     ord: (v) => editArrow((x) => { if (+v) x.order = +v; else delete x.order; }),
     size: (v) => editMark((m) => { m.size = v; }),
@@ -922,7 +1064,7 @@
 
   S.views.playboard = {
     show() { if (!el) build(); render(); },
-    hide() { flush(); V.draft = V.drag = null; stop(); },
+    hide() { flush(); hidePick(); V.draft = V.drag = null; stop(); },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
       if (!V.id || !board || $('.pop')) return;
@@ -930,7 +1072,7 @@
       if (c === ' ') { e.preventDefault(); if (!e.repeat) EDIT_ACT.play(); }
       else if (c === 'ArrowLeft' || c === 'ArrowRight') { e.preventDefault(); goFrame(idx() + (c === 'ArrowLeft' ? -1 : 1)); }
       else if ((c === 'Backspace' || c === 'Delete') && V.sel) { e.preventDefault(); drop(V.sel); }
-      else if (c === 'Escape') { e.preventDefault(); if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); }
+      else if (c === 'Escape') { e.preventDefault(); if ($('#boPick')) hidePick(); else if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); }
     },
   };
   onChange((w) => { if (!w || ['plays', 'members', 'siteItems', 'playerSite', 'pbBlocks', 'playbooks'].includes(w)) render(); });
@@ -940,4 +1082,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

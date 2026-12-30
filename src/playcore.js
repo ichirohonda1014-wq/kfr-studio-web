@@ -311,6 +311,36 @@
     return { x0, x1, y0: -endPad, y1: HALF_L + PAD };
   }
 
+  // ---- アウトオブバウンズ（BOB・SOB。2026-12-30 川野辺の指定。FastDraw の「Out of Bounds」と同じく、エンドライン・左右のサイドラインを1つずつ出し入れ） ----
+  const OOB_SIDES = [['end', 'BOB', 'エンドラインの外（ベースラインからのスローイン）'], ['left', 'SOB 左', '左のサイドラインの外（サイドからのスローイン）'], ['right', 'SOB 右', '右のサイドラインの外']];
+
+  /** 一覧などに出す短い名前（BOB・SOB）。外を出していなければ '' */
+  function oobLabel(s) {
+    const o = (s && s.oob) || {};
+    const out = [];
+    if (o.end) out.push('BOB');
+    if (o.left || o.right) out.push('SOB');
+    return out.join('・');
+  }
+
+  /** 表示の範囲の外にあるもの（選手・コーン・文字・エリア・線）が1つでもあるか */
+  function outsideOf(step, b) {
+    const out = (p) => p && (p.x < b.x0 + 0.2 - 1e-9 || p.x > b.x1 - 0.2 + 1e-9 || p.y < b.y0 + 0.2 - 1e-9 || p.y > b.y1 - 0.2 + 1e-9);
+    return Object.values(step.positions).some(out) || (step.cones || []).some(out) || (step.texts || []).some(out) || (step.zones || []).some(out)
+      || step.arrows.some((a) => out(a.to) || out(a.bend) || out(a.ctrl2));
+  }
+
+  /** 範囲の外にあるものを、範囲の内側の端へ寄せる（step を書き換える）。外を消したときに、見えなくならないように */
+  function pullInside(step, b) {
+    const c = (p) => { if (p) { p.x = Math.max(b.x0 + 0.2, Math.min(b.x1 - 0.2, p.x)); p.y = Math.max(b.y0 + 0.2, Math.min(b.y1 - 0.2, p.y)); } };
+    Object.values(step.positions).forEach(c);
+    (step.cones || []).forEach(c);
+    (step.texts || []).forEach(c);
+    (step.zones || []).forEach(c);
+    for (const a of step.arrows) { c(a.to); c(a.bend); c(a.ctrl2); }
+    return step;
+  }
+
   function nearestGoal(p) {
     return p.y <= HALF_L ? GOALS[0] : GOALS[1];
   }
@@ -337,6 +367,24 @@
     return { events, final: holder };
   }
 
+  /**
+   * フレームの中のボール全部の動き（2026-12-30: 2個目以降のボールも、パス・ドリブル・シュートで動く）。
+   * 1つ目はパスのボール（step.ball）、2つ目からは step.held の順。線は、使われた順にそのボールのものになり、
+   * 2つのボールで同じ線を使わない。1つ目の結果は resolveBallEvents と同じ（前からのプレーの動きは変わらない）
+   */
+  function ballChains(step) {
+    const used = new Set();
+    const out = [];
+    const starts = [step.ball || null, ...(step.held || [])];
+    starts.forEach((start, i) => {
+      if (i > 0 && (!start || starts.indexOf(start) !== i)) return; // 同じ人に2つは数えない
+      const r = resolveBallEvents(i === 0 ? step : { ...step, ball: start, arrows: step.arrows.filter((a) => !used.has(a.id)) });
+      for (const e of r.events) used.add(e.arrow.id);
+      out.push({ start, main: i === 0, ...r });
+    });
+    return out;
+  }
+
   function isBallArrow(a) {
     return a.type === 'pass' || a.type === 'handoff' || a.type === 'shot';
   }
@@ -355,7 +403,11 @@
     for (const a of step.arrows) {
       if (movesPlayer(a) && positions[a.tokenId]) positions[a.tokenId] = { ...a.to };
     }
-    return carry(step, { name, ball: ballAfterStep(step), positions, arrows: [], cones: clone(step.cones) });
+    const next = carry(step, { name, ball: ballAfterStep(step), positions, arrows: [], cones: clone(step.cones) });
+    const held = []; // 2個目以降のボールも、動いた後の人へ
+    for (const c of ballChains(step)) if (!c.main && c.final && positions[c.final] && c.final !== next.ball && !held.includes(c.final)) held.push(c.final);
+    if (held.length) next.held = held;
+    return next;
   }
 
   /** 次フレームへ引き継ぐ背景。エリアは残し、そのフレーム固有の文字と説明文は引き継がない */
@@ -397,6 +449,7 @@
     step.arrows = step.arrows.filter((a) => a.tokenId !== tokenId);
     for (const a of step.arrows) if (a.toTokenId === tokenId) delete a.toTokenId;
     if (step.ball === tokenId) step.ball = null;
+    if (step.held) { step.held = step.held.filter((x) => x !== tokenId); if (!step.held.length) delete step.held; }
   }
 
   /** kind と番号のトークンを取得（無ければ作る） */
@@ -410,6 +463,77 @@
       data.tokens.push(t);
     }
     return t;
+  }
+
+  // ---- コーチとコーン（2026-12-30 川野辺の指定） ----
+
+  /**
+   * コーチの道具（左に出す）。ボールは道具に入れず「ボールを持たせる」で持たせる（右に出す）。
+   * パスに使うボールは1つ（step.ball）。ほかの人がもう持っていれば、コーチには「持っているだけのボール」（step.held）を持たせる。
+   * 持っているだけのボールはコーチと一緒に動くだけで、何個あってもパスと選手の動きは変わらない。
+   * 前の形の gear: 'ball'（Play Board 3D から読み込んだもの）は、どのフレームでも持っているだけのボールとして扱う
+   */
+  const GEARS = [['none', 'なし'], ['bag', 'コンタクトバッグ'], ['stick', 'スティック']];
+  const GEAR_KEYS = GEARS.map(([k]) => k);
+  const NAME_MAX = 12;
+
+  /** 次の番号のコーチを足す（data.tokens を書き換えて、足したコーチを返す） */
+  function addCoach(data) {
+    let n = 1;
+    while (data.tokens.some((t) => t.kind === 'C' && t.num === n)) n++;
+    return ensureToken(data, 'C', n);
+  }
+
+  /** そのフレームで、その人がボールを持っているか（パスのボールか、持っているだけのボール） */
+  function hasBall(step, tok) {
+    if (!tok) return false;
+    return step.ball === tok.id || (step.held || []).includes(tok.id) || (tok.kind === 'C' && tok.gear === 'ball');
+  }
+
+  /**
+   * 「ボールを持たせる／外す」。持っていれば外す。だれもパスのボールを持っていなければパスのボールを持たせる。
+   * もうほかの人が持っているとき: コーチには持っているだけのボールを足し、選手にはパスのボールを移す（今までどおり）
+   */
+  function toggleBall(step, tokens, id) {
+    const tok = tokens.find((t) => t.id === id);
+    const held = step.held || [];
+    if (step.ball === id) step.ball = null;
+    else if (held.includes(id)) step.held = held.filter((x) => x !== id);
+    else if (!step.ball || !step.positions[step.ball] || !tok || tok.kind !== 'C') step.ball = id;
+    else step.held = [...held, id];
+    if (step.held && !step.held.length) delete step.held;
+  }
+
+  /** コーチの名前・持ち物を変えた tokens（新しい配列）。名前は前後の空白を除いて12文字まで */
+  function setCoach(tokens, id, { label, gear } = {}) {
+    return tokens.map((t) => {
+      if (t.id !== id || t.kind !== 'C') return t;
+      const n = { ...t };
+      if (label !== undefined) { const v = String(label).trim().slice(0, NAME_MAX); if (v) n.label = v; else delete n.label; }
+      if (gear !== undefined) n.gear = GEAR_KEYS.includes(gear) ? gear : 'none';
+      return n;
+    });
+  }
+
+  /** コートの中の空いている所（ほかの選手・コーチ・コーンから離れた所）。置くときの最初の場所 */
+  function freeSpot(step, settings, near) {
+    const b = viewBounds(settings);
+    const taken = [...Object.values(step.positions), ...(step.cones || [])];
+    const base = near || { x: COURT_W / 2, y: b.y0 + (b.y1 - b.y0) * 0.55 };
+    for (let r = 0; r < 8; r++) {
+      for (let k = 0; k < Math.max(1, r * 6); k++) {
+        const a = (k / Math.max(1, r * 6)) * Math.PI * 2;
+        const p = { x: Math.max(0.5, Math.min(COURT_W - 0.5, base.x + Math.cos(a) * r * 0.9)), y: Math.max(b.y0 + 0.5, Math.min(b.y1 - 0.5, base.y + Math.sin(a) * r * 0.9)) };
+        if (taken.every((q) => dist(p, q) > 0.8)) return p;
+      }
+    }
+    return { ...base };
+  }
+
+  /** コーチをこのプレーから消す: tokens から外し、どのフレームでも外す（線・ボールも） */
+  function removeToken(data, id) {
+    data.tokens = data.tokens.filter((t) => t.id !== id);
+    for (const s of data.steps) if (s.positions[id] || s.ball === id || s.arrows.some((a) => a.tokenId === id || a.toTokenId === id)) takeOff(s, id);
   }
 
   function shotTarget(from) {
@@ -442,11 +566,69 @@
     if (best) { a.toTokenId = best.id; a.to = { ...best.p }; }
   }
 
+  // ---- 線の種類を自動で決める・後から変える（2026-12-30 川野辺の指定） ----
+
+  /** その選手が、このフレームの今描いてある線を全部終えた時点で、パスのボールを持っているか */
+  function holdsAtEnd(step, tokenId) {
+    return ballChains(step).some((c) => c.final === tokenId);
+  }
+
+  /** 終点の近くにいる、ほかの選手（か、その選手の移動の終点）。いなければ null */
+  function receiverNear(step, tokenId, to) {
+    let best = null, bd = TOKEN_HIT_R;
+    for (const id of Object.keys(step.positions)) {
+      if (id === tokenId) continue;
+      for (const p of [step.positions[id], moveEnd(step, id)]) {
+        const d = p ? dist(p, to) : Infinity;
+        if (d <= bd) { bd = d; best = id; }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * なぞった線の種類を決める。ボールを持っている選手: 終点がほかの選手の上ならパス、空いている所ならドリブル。
+   * 持っていない選手: カット。違えば、描いた後のメニューか右クリックで変える
+   */
+  function autoType(step, tokenId, to) {
+    if (!holdsAtEnd(step, tokenId)) return 'cut';
+    return to && receiverNear(step, tokenId, to) ? 'pass' : 'dribble';
+  }
+
+  /**
+   * 線の種類を変える（step を書き換える）。合わない印（渡す相手・壁の向き・移動の後から・順番）は付け直す。
+   * 移動の線 → ボールの線にしたとき、その前に同じ選手の移動があれば、移動の終点から出す
+   */
+  function retype(step, arrowId, type) {
+    const i = step.arrows.findIndex((a) => a.id === arrowId);
+    if (i < 0 || !ARROW_TYPES.includes(type)) return null;
+    const a = step.arrows[i], was = a.type;
+    if (was === type) return a;
+    a.type = type;
+    delete a.angle;
+    const before = step.arrows.slice(0, i).some((x) => x.tokenId === a.tokenId && movesPlayer(x));
+    if (movesPlayer(a)) delete a.afterMove;
+    else if (MOVE_TYPES.includes(was) && before) a.afterMove = true;
+    if (isBallArrow(a)) {
+      if (!isBallArrow({ type: was })) {
+        const rest = { ...step, arrows: step.arrows.filter((x) => x !== a) };
+        const n = ballOrder(rest, a.tokenId);
+        if (n) a.order = n; else delete a.order;
+      }
+    }
+    const g = () => arrowGeoms(step.arrows, step.positions).find((x) => x.arrow === a);
+    if (type === 'shot') { a.to = shotTarget(g().from); delete a.bend; delete a.ctrl2; }
+    snapReceiver(step, a);
+    if (type === 'screen') { const x = g(); a.angle = vecToAngle(tangentAt(x.poly, x.poly.length)); }
+    return a;
+  }
+
   /** 描いた選手が、前の線でボールを受け取っているなら、その次の順番。ちがえば undefined（順番なし） */
   function ballOrder(step, tokenId) {
-    const { events } = resolveBallEvents(step);
-    if (step.ball === tokenId && !events.some((e) => e.from === tokenId)) return undefined;
-    const got = events.filter((e) => e.to === tokenId);
+    const chains = ballChains(step);
+    const events = chains.flatMap((c) => c.events);
+    if (chains.some((c) => c.start === tokenId) && !events.some((e) => e.from === tokenId)) return undefined;
+    const got = events.filter((e) => e.to === tokenId).sort((a, b) => a.group - b.group);
     return got.length ? got[got.length - 1].group + 1 : undefined;
   }
 
@@ -480,6 +662,7 @@
   // 空のときは、いつも同じ配列を返す（作り直さない）
   const NO_TEXTS = [];
   const NO_ZONES = [];
+  const NO_HELD = [];
   const marksOf = (step) => ({ texts: step.texts ?? NO_TEXTS, zones: step.zones ?? NO_ZONES });
 
   /** 静止フレームのシーン */
@@ -497,6 +680,8 @@
       arrows: step.arrows,
       positions: step.positions,
       cones: step.cones,
+      held: step.held || NO_HELD,
+      extraBalls: (step.held || []).filter((id, i, a) => step.positions[id] && id !== step.ball && a.indexOf(id) === i).map((id) => ({ pos: withOffset(step.positions[id]) })),
       ...marksOf(step),
     };
   }
@@ -627,10 +812,11 @@
     const h0 = valid(step.ball);
     const h1 = next.ball && next.positions[next.ball] ? next.ball : null;
     const { events, final } = resolveBallEvents({ ...step, ball: h0 });
+    const flightsOf = (evs) => {
     const flights = [];
-    events.forEach((e, idx) => {
+    evs.forEach((e, idx) => {
       const ts = groupStart(e.group);
-      const nextTs = idx + 1 < events.length ? groupStart(events[idx + 1].group) : 1;
+      const nextTs = idx + 1 < evs.length ? groupStart(evs[idx + 1].group) : 1;
       const fromPos = step.positions[e.from];
       const target = e.to ? next.positions[e.to] ?? step.positions[e.to] : e.arrow.type === 'shot' ? nearestGoal(fromPos) : e.arrow.to;
       const d = target && fromPos ? dist(fromPos, target) : 5;
@@ -645,10 +831,23 @@
         shot: e.arrow.type === 'shot',
       });
     });
-    const lastEnd = flights.length ? flights[flights.length - 1].ta : 0;
-    const correction = final !== h1 ? { u0: Math.max(lastEnd, 0.55) } : null;
+    return flights;
+    };
+    const correctionOf = (flights, fin, to) => (fin !== to ? { u0: Math.max(flights.length ? flights[flights.length - 1].ta : 0, 0.55) } : null);
+    const flights = flightsOf(events);
+    const correction = correctionOf(flights, final, h1);
 
-    const plan = { next, tokensRef: data.tokens, duration, motions, flights, h0, h1, correction, groupStart };
+    // 2個目以降のボール。次のフレームでも同じ人が持っていればそのまま、いなければ消える
+    const nextHeld = (next.held || []).filter((id) => next.positions[id]);
+    const extras = [];
+    for (const c of ballChains({ ...step, ball: h0 })) {
+      if (c.main || !valid(c.start)) continue;
+      const f = flightsOf(c.events);
+      const to = c.final && nextHeld.includes(c.final) ? c.final : null;
+      extras.push({ motions, flights: f, h0: c.start, h1: to, correction: correctionOf(f, c.final, to) });
+    }
+
+    const plan = { next, tokensRef: data.tokens, duration, motions, flights, h0, h1, correction, groupStart, extras };
     planCache.set(step, plan);
     return plan;
   }
@@ -733,6 +932,8 @@
       arrows: step.arrows,
       positions: step.positions,
       cones: step.cones,
+      held: step.held || NO_HELD,
+      extraBalls: plan.extras.map((x) => ballAt(x, u)).filter(Boolean).map((x) => ({ pos: x.pos, alpha: x.alpha })),
       ...marksOf(step),
       ballZ: b ? b.z : 1.0,
     };
@@ -893,7 +1094,7 @@
   }
 
   /** 新しいプレー。攻撃の5人を外に広げて置き、守備の5人は枠の外に置いておく */
-  function newPlay({ region = 'forecourt' } = {}) {
+  function newPlay({ region = 'forecourt', oob } = {}) {
     const tokens = [];
     for (const kind of ['O', 'X']) for (let n = 1; n <= 5; n++) tokens.push({ id: kind + n, kind, num: n });
     const step = emptyStep();
@@ -903,7 +1104,9 @@
       step.positions['O' + (i + 1)] = { x: mm(cx + 7.2 * Math.sin(a) * 0.95), y: mm(GOAL_Y + 7.4 * Math.cos(a)) };
     });
     step.ball = 'O1';
-    return { kind: 'play', court: courtOf({ ...defaultSettings(), region }), tokens, ...framesToFields([step]) };
+    const d = defaultSettings();
+    if (oob) d.oob = { end: !!oob.end, left: !!oob.left, right: !!oob.right };
+    return { kind: 'play', court: courtOf({ ...d, region }), tokens, ...framesToFields([step]) };
   }
 
   /** 複製。フレームの番号は新しく振る。src は引き継がない（読み込みの重複判定に使うため） */
@@ -937,12 +1140,12 @@
   const KFRPlayCore = {
     ARROW_TYPES, ARROW_LABEL, COURT_LABEL, REGION_LABEL, movesPlayer, isBallArrow, defaultSettings, emptyStep, uid, tokenLabel, clone,
     add, sub, mul, dist, lerp, norm, perp, pointAt, tangentAt, slicePoly, distToPoly, angleToVec, vecToAngle, fitFreehand,
-    COURT_W, HALF_L, FULL_L, GOAL_Y, TOKEN_R, TOKEN_HIT_R, COURT_SPECS, viewBounds, nearestGoal,
-    resolveBallEvents, advanceStep, duplicateStep, mirrorStep, takeOff, ensureToken, shotTarget, moveEnd, follow, snapReceiver, ballOrder, addLine,
+    COURT_W, HALF_L, FULL_L, GOAL_Y, TOKEN_R, TOKEN_HIT_R, COURT_SPECS, viewBounds, nearestGoal, OOB_SIDES, oobLabel, outsideOf, pullInside,
+    resolveBallEvents, advanceStep, duplicateStep, mirrorStep, takeOff, ensureToken, GEARS, hasBall, toggleBall, ballChains, holdsAtEnd, receiverNear, autoType, retype, addCoach, setCoach, freeSpot, removeToken, shotTarget, moveEnd, follow, snapReceiver, ballOrder, addLine,
     BALL_OFFSET, sceneFromStep, arrowGeoms, movementPath, transitionSeconds, playDuration, stepHasContent, frameNoteCount, sceneAt, positionsAt,
     frameKey, isFrameKey, frameIds, newFrameId, toBoard, pack, newPlay, copyPlay, parseBoardFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlayCore; else root.KFRPlayCore = KFRPlayCore;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

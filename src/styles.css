@@ -1699,7 +1699,9 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .bo-sub { font-weight: 400; color: var(--text2); font-size: var(--fs-2); }
 .bo-half { display: flex; }
 .bo-half button { flex: 1; }
+.bo-oob button { white-space: nowrap; padding-left: 0; padding-right: 0; }
 .bo-tools, .bo-acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.bo-cname { width: 8em; }
 .bo-t { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-0); min-height: 48px; padding: 4px 2px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card2); color: var(--text2); font-size: var(--fs-2); line-height: 1.2; }
 .bo-t:hover { background: var(--hover); }
 .bo-t svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -1717,6 +1719,7 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .bo-curpill { background: var(--selbg); color: var(--chipfg); border: 1px solid color-mix(in srgb, var(--link) 45%, transparent); }
 #boText { width: 200px; }
 .bo-court { position: relative; flex: 1; min-height: 0; }
+.bo-pick { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; gap: var(--sp-1); max-width: 360px; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
 #boCv { position: absolute; left: 0; top: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
 .bo-memowrap { flex: none; display: flex; align-items: flex-start; gap: var(--sp-2); }
 .bo-memolbl { flex: none; padding-top: 8px; font-size: var(--fs-2); font-weight: 700; color: var(--muted); white-space: nowrap; }
@@ -1752,4 +1755,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 #anCodesH { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
 #tab-live .lv-head + p { max-width: 760px; line-height: 1.8; }
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */

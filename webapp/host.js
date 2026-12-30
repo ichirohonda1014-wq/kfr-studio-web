@@ -1248,14 +1248,18 @@
     else if (had && had.made && await KFR_CONV.kept(had.made.tmp, had.made.size)) return sendKept({ gameId, title, jobId });
     upSet(gameId, { src: sig });
     const key = folder === 'single' ? 'singles' : 'games';
-    if ((!info.asIs || playable === false) && window.KFR_CONV && await KFR_CONV.supported()) {
+    if ((!info.asIs || playable === false || info.lite) && window.KFR_CONV && await KFR_CONV.supported()) {
       return runJob(jobId, `チームのフォルダへ: ${title}`, async (cancelled) => {
-        const show = (r) => { job(jobId, { ratio: r * 0.6, message: `再生できる形式（mp4）に変換中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'convert', ratio: r }); };
+        const what = info.lite ? '軽くしています' : '再生できる形式（mp4）に変換中';
+        const show = (r) => { job(jobId, { ratio: r * 0.6, message: `${what} ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'convert', ratio: r }); };
+        // lite: 重い録画を軽くする（短い辺 1080・30コマ・約5Mbps。src/lighten.js）
+        const lp = info.lite && window.KFRLighten ? KFRLighten.litePlan(info) : null;
+        const liteOpt = lp ? { maxHeight: lp.height, vbps: lp.vbps, ...(lp.fps ? { fps: lp.fps } : {}) } : {};
         const made = await inLine(jobId, async () => {
           stopIf(cancelled);
-          const force = info.mp4 && playable === false; // mp4 なのに再生できないときは、入れ物を替えても直らない
-          let r = await KFR_CONV.convert(L.file, { force, cancelled, onProgress: show });
-          if (!r.transcoded && !(await canPlay(r.blob))) { await r.drop(); r = await KFR_CONV.convert(L.file, { force: true, cancelled, onProgress: show }); }
+          const force = !!lp || (info.mp4 && playable === false); // mp4 なのに再生できないときは、入れ物を替えても直らない
+          let r = await KFR_CONV.convert(L.file, { force, cancelled, onProgress: show, ...liteOpt });
+          if (!r.transcoded && !(await canPlay(r.blob))) { await r.drop(); r = await KFR_CONV.convert(L.file, { force: true, cancelled, onProgress: show, ...liteOpt }); }
           return r;
         });
         const up = await sendMade(made, key, `${sanitize(title)} [${gameId}].mp4`, (r) => { job(jobId, { ratio: 0.6 + r * 0.4, message: `アップロード中 ${pct(r)}（${KEEP}）` }); emit('gameadd', { gameId, phase: 'copy', ratio: r }); }, cancelled, gameId);
@@ -1405,4 +1409,4 @@
   };
 })();
 
-/* kfr-build:2.30.0-web-20261229-234831 */
+/* kfr-build:2.31.0-web-20261230-125754 */
