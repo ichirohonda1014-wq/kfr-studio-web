@@ -365,6 +365,19 @@ S.views.library = (() => {
   let onlyAttention = false;
   function sortKey() { try { const k = localStorage.getItem('kfr.libSort'); return SORTS.some(([v]) => v === k) ? k : 'date-desc'; } catch (_) { return 'date-desc'; } }
   function setSort(k) { try { localStorage.setItem('kfr.libSort', k); } catch (_) {} }
+  /** 一覧に出す項目（このMacに覚える）。スマホは選べず、今までの形（カードの追加日まで）のまま */
+  function libCols() {
+    if (window.KFR_PHONE) return ['date', 'dur', 'added'];
+    let raw = null; try { raw = localStorage.getItem('kfr.libCols'); } catch (_) {}
+    return KFRGameSearch.parseCols(raw);
+  }
+  async function pickCols(anchor) {
+    const cols = libCols();
+    const k = await popMenu(anchor, KFRGameSearch.LIB_COLS.map(([value, label]) => ({ value, label, checked: cols.includes(value) })));
+    if (!k) return;
+    try { localStorage.setItem('kfr.libCols', JSON.stringify(KFRGameSearch.toggleCol(cols, k))); } catch (_) {}
+    render();
+  }
   const searchWords = (g) => {
     const t = studyTeams(g);
     const added = addedDay(g);
@@ -429,12 +442,13 @@ S.views.library = (() => {
     $('#libCount').textContent = filtered ? `${all.length}本のうち ${games.length}本` : `${all.length}本`;
     $('#libQ').hidden = !all.length;
     $('#libSitePending').innerHTML = sitePendingHtml();
-    const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length ? viewToggle('library') : ''}`;
+    const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length && !window.KFR_PHONE ? '<button type="button" class="btn sm sec" id="libCols" aria-haspopup="menu">表示項目 ▾</button>' : ''}${all.length ? viewToggle('library') : ''}`;
     if (tools !== toolsHtml) { $('#libTools').innerHTML = tools; toolsHtml = tools; }
     const dups = dupNotes(all); // 重複の判定は、検索で絞る前の全部で見る
+    const cols = libCols();
     const noticeHtml = att.length ? `<div class="lib-notice" id="libNotice" role="status"><span class="bdg warn">要確認 ${att.length}本</span><span class="small">追加に失敗した試合や、再生できない試合があります</span><div class="hspacer"></div><button type="button" class="btn xs ${onlyAttention ? '' : 'sec'}" id="libAttToggle" aria-pressed="${onlyAttention}">${onlyAttention ? 'すべて表示に戻す' : '確認が必要な試合だけ表示'}</button></div>` : '';
     const fbarHtml = filtered ? `<div class="lib-fbar" id="libFilterBar"><span class="muted small">${all.length}本のうち <b>${games.length}本</b> を表示中${hasQuery ? `（検索「${esc(query.trim())}」）` : ''}${onlyAttention ? '（確認が必要な試合）' : ''}</span><button type="button" class="btn xs sec" id="libClearAll">${hasQuery && onlyAttention ? '条件をすべて解除' : hasQuery ? '検索を解除' : '絞り込みを解除'}</button></div>` : '';
-    const contentHtml = games.length ? (viewMode('library') === 'list' ? table(games, dups) : `<div class="ggrid">${games.map((g) => card(g, dups)).join('')}</div>`)
+    const contentHtml = games.length ? (viewMode('library') === 'list' ? table(games, dups, cols, counts) : `<div class="ggrid">${games.map((g) => card(g, dups, cols, counts)).join('')}</div>`)
       : filtered ? `<div class="empty"><h3>${hasQuery ? `「${esc(query.trim())}」に合う試合映像がありません` : '条件に合う試合映像がありません'}</h3><p>${hasQuery ? '言葉を減らすか、別の言葉で試してください。' : '絞り込みを解除すると、すべての試合映像が表示されます。'}</p><button class="btn sec" id="libClear">${hasQuery && onlyAttention ? '条件をすべて解除' : hasQuery ? '検索をやめる' : '絞り込みを解除'}</button></div>` : `
         <div class="empty big" id="libDrop">
           ${window.KFR_WEB ? `<h3>まだ試合映像がありません</h3><p>試合の映像（mp4・mov・mkv・ts など）を選ぶと、必要なら再生できる形に変換して、Google ドライブのチームのフォルダにアップロードします。大きい映像は時間がかかるので、終わるまでこの画面を開いたままにしてください。<br>前半・後半などに分かれた映像は、まとめて選ぶと1つの試合につなげられます。AVI・WMV などの古い形式は Mac 版で追加してください。</p>
@@ -542,19 +556,30 @@ S.views.library = (() => {
     ].join('');
   }
 
-  function card(g, dups) {
+  /** 選べる項目の中身（一覧とカードで共通） */
+  const colText = (k, g, counts) => ({
+    date: () => g.date || '—',
+    dur: () => fmtTime(g.duration),
+    added: () => addedDay(g),
+    clips: () => `${counts[g.id] || 0}本`,
+    size: () => fmtSize(KFRGameSearch.sizeOf(g)),
+  })[k]();
+
+  function card(g, dups, cols, counts) {
     const v = g.video || {};
     const src = gameSource(g);
     const st = statusText(g);
     const busy = !!live[g.id] || v.state === 'copying';
     const badges = noticeBadges(g) + dupBadge(dups || new Map(), g);
     const thumb = pendingThumb[g.id] ? fileUrl(pendingThumb[g.id]) : g.thumbRel ? fileUrl(teamPath(g.thumbRel)) : '';
+    const line1 = [cols.includes('date') && colText('date', g, counts), g.opponent && `vs ${g.opponent}`].filter(Boolean).join(' ・ ');
+    const line2 = [cols.includes('added') && `追加日 ${addedDay(g)}`, cols.includes('clips') && `クリップ ${colText('clips', g, counts)}`, cols.includes('size') && colText('size', g, counts)].filter(Boolean).join(' ・ ');
     return `<div class="gcard" data-gid="${g.id}">
-      <div class="gthumb${src.url ? '' : ' disabled'}" data-act="open"${src.url ? '' : ' aria-disabled="true"'}>${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}<span class="dur">${fmtTime(g.duration)}</span></div>
+      <div class="gthumb${src.url ? '' : ' disabled'}" data-act="open"${src.url ? '' : ' aria-disabled="true"'}>${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}${cols.includes('dur') ? `<span class="dur">${fmtTime(g.duration)}</span>` : ''}</div>
       <div class="gbody">
         <div class="gtitle" title="${esc(g.title)}">${esc(g.title)}</div>
-        <div class="muted small">${esc(g.date || '—')}${g.opponent ? ` ・ vs ${esc(g.opponent)}` : ''}</div>
-        <div class="muted small">追加日 ${addedDay(g)}</div>
+        ${line1 ? `<div class="muted small">${esc(line1)}</div>` : ''}
+        ${line2 ? `<div class="muted small">${esc(line2)}</div>` : ''}
         ${badges ? `<div class="badges">${badges}</div>` : ''}
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
@@ -566,7 +591,7 @@ S.views.library = (() => {
   }
 
   /** リスト表示 */
-  function table(games, dups) {
+  function table(games, dups, cols, counts) {
     const sk = sortKey();
     const head = (col, name) => {
       const on = KFRGameSearch.HEADS[col].includes(sk);
@@ -574,8 +599,11 @@ S.views.library = (() => {
       const tip = on ? `${KFRGameSearch.sortLabel(sk)}で並べ替え中。もう一度押すと${KFRGameSearch.sortLabel(KFRGameSearch.nextSort(col, sk))}` : `${KFRGameSearch.sortLabel(KFRGameSearch.HEADS[col][0])}で並べ替え`;
       return `<span><button type="button" class="thsort${on ? ' on' : ''}" data-sort="${col}"${on ? ` aria-current="true" aria-label="${esc(tip)}"` : ''} title="${esc(tip)}">${name}${on ? (down ? ' ▼' : ' ▲') : ''}</button></span>`;
     };
-    return `<div class="gtable">
-      <div class="gtr head"><span></span>${head('title', '試合')}${head('date', '日付')}${head('added', '追加日')}${head('dur', '長さ')}<span>状態</span><span></span></div>
+    const tracks = KFRGameSearch.colTracks(cols);
+    const colName = (k) => KFRGameSearch.LIB_COLS.find(([c]) => c === k)[1];
+    // 見出しと行は、同じ cols から同じ順で作る（列がずれないように）
+    return `<div class="gtable" style="--gmid:${tracks.mid};--gmin:${tracks.min}px">
+      <div class="gtr head"><span></span>${head('title', '試合')}${cols.map((k) => head(k, colName(k))).join('')}<span>状態</span><span></span></div>
       ${games.map((g) => {
         const v = g.video || {};
         const src = gameSource(g);
@@ -586,9 +614,7 @@ S.views.library = (() => {
         return `<div class="gtr" data-gid="${g.id}">
           <div class="gthumb sm${src.url ? '' : ' disabled'}" data-act="open"${src.url ? '' : ' aria-disabled="true"'}>${thumb ? `<img src="${esc(thumb)}" alt="" data-gamethumb="${g.id}">` : '<span class="thumb-err">画像なし</span>'}</div>
           <div class="gt"><b title="${esc(g.title)}">${esc(g.title)}</b><small title="${g.opponent ? 'vs ' + esc(g.opponent) : ''}">${g.opponent ? 'vs ' + esc(g.opponent) : ''}</small></div>
-          <span class="gnum">${esc(g.date || '—')}</span>
-          <span class="gnum">${addedDay(g)}</span>
-          <span class="gnum">${fmtTime(g.duration)}</span>
+          ${cols.map((k) => `<span class="gnum${k === 'date' ? ' gdate' : ''}">${esc(colText(k, g, counts))}</span>`).join('')}
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
             <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
@@ -602,15 +628,18 @@ S.views.library = (() => {
   async function editGame(g) {
     const L = S.local.games[g.id] || {};
     const lf = localFileNotice(L, !!gameSource(g).url, HERE);
-    const r = await modal('試合の情報', `<p style="margin:0 0 10px">${pubBadge('game', g)}</p>
+    const r = await modal('試合の情報', `<section class="gedit">
+      <h4>基本の情報 ${pubBadge('game', g)}</h4>
       <label class="fld"><span>タイトル</span><input type="text" name="title" value="${esc(g.title)}"></label>
       <div class="row2">
         <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(g.date || '')}"></label>
         <label class="fld"><span>対戦相手</span><input type="text" name="opponent" value="${esc(g.opponent || '')}" placeholder="例：明治大学"></label>
       </div>
       <label class="fld"><span>試合のメモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
-      <div class="dlbox">
-        <b>映像を${HERE}に保存</b>
+      </section>
+      <section class="gedit">
+        <h4>映像</h4>
+        <p class="small">長さ ${fmtTime(g.duration)}</p>
         <p class="muted small">${lf
           ? `${esc(lf.text)}。${esc(lf.help)}。`
           : L.savedFrom && L.fileOk
@@ -619,7 +648,7 @@ S.views.library = (() => {
           : `いまは Google ドライブから少しずつ取り寄せて再生しています。<b>${HERE}に保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（${HERE}の容量を使います）。${window.KFR_WEB ? '空きが少なくなると、ブラウザが自動で消すことがあります。' : ''}`}</p>
         <div class="addrow">${lf && !window.KFR_PHONE ? '<button class="btn sm sec" data-act="relink">元ファイルを選び直す</button>' : ''}${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">' + HERE + 'から消す</button>'
           : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">${HERE}に保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
-      </div>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
+      </section>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
     const patch = KFRGameSearch.gameEditPatch(g, r.vals);
     if (r.act === 'save' || r.act === 'unsave' || r.act === 'relink') {
       if (patch) { put('games', patch); toast('試合の情報を保存しました', 'ok'); g = game(g.id) || { ...g, ...patch }; }
@@ -691,29 +720,31 @@ S.views.library = (() => {
     const n = S.db.clips.filter((c) => c.gameId === g.id).length;
     const L = S.local.games[g.id] || {};
     const v = g.video || {};
-    const items = [];
-    // ver2: 「編集」と「…」を1つにまとめた。分析の設定は分析タブからも開ける。トリミングはここからだけ変える
+    // ver2: 「編集」と「…」を1つにまとめた。まとまりに見出しを付ける。分析の設定は分析タブからも開ける。トリミングはここからだけ変える
     const cn = gameCuts(g).length;
-    items.push({ label: '詳細…', value: 'detail' });
-    items.push({ label: '試合の情報を編集…', value: 'edit' });
-    items.push({ label: `分析の設定（分析のモード：${MODES[gameMode(g)]}）…`, value: 'gameSettings' });
-    if (isAdmin()) items.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
-    {
-      if (L.savedFrom && L.fileOk) items.push({ label: `${HERE}から消す（保存した映像）…`, value: 'unsave' });
-      else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) items.push({ label: `${HERE}に保存（オフラインで使う・${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
-    }
-    if (isCoach()) items.push(S.views.share.site.menuItem('game', g.id));
-    items.push({ sep: true });
-    if (v.state === 'ready' && v.rel) items.push({ label: window.KFR_WEB ? 'Google ドライブで表示' : 'チームのフォルダで表示', value: 'revealTeam' });
-    if (L.fileOk && !window.KFR_WEB) items.push({ label: 'このPCの元ファイルを Finder で表示', value: 'reveal' });
-    if (!window.KFR_PHONE) items.push({ label: window.KFR_WEB ? 'この端末にある元ファイルで再生…' : L.file ? '元ファイルを選び直す…' : 'このPCにある元ファイルを使う…', value: 'relink' });
-    if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && (KFR_WEB.resumable(g.id) || {}).made) items.push({ label: '続きから送る', value: 'resume' });
-    else if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) items.push({ label: 'チームのフォルダへのコピーをやり直す', value: 'retry' });
-    else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) items.push({ label: '同じファイルを選んで、続きから送る…', value: 'reselect' });
+    const send = []; // 困っているときの操作。あるときは先頭
+    if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && (KFR_WEB.resumable(g.id) || {}).made) send.push({ label: '続きから送る', value: 'resume' });
+    else if (g.uploadedBy === S.me && v.state === 'failed' && L.fileOk) send.push({ label: 'コピーをやり直す', value: 'retry' });
+    else if (window.KFR_WEB && g.uploadedBy === S.me && v.state === 'failed' && !(g.parts || []).length) send.push({ label: '同じファイルを選んで続きから送る…', value: 'reselect' });
     else if (broken(g) && !window.KFR_PHONE && canRemove(g)) {
-      if (!window.KFR_WEB && L.fileOk && !L.savedFrom) items.push({ label: '元の映像で送り直す（コピーをやり直す）', value: 'retry' });
-      else items.push({ label: '元の映像を選び直して送り直す…', value: 'reupload' });
+      if (!window.KFR_WEB && L.fileOk && !L.savedFrom) send.push({ label: '元の映像で送り直す', value: 'retry' });
+      else send.push({ label: '元の映像を選び直して送り直す…', value: 'reupload' });
     }
+    const info = [
+      { label: '試合の情報を編集…', value: 'edit' },
+      { label: '分析の設定…', value: 'gameSettings' },
+      { label: '詳細…', value: 'detail' },
+    ];
+    const video = [];
+    if (isAdmin()) video.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
+    if (L.savedFrom && L.fileOk) video.push({ label: `${HERE}から消す…`, value: 'unsave' });
+    else if (!L.fileOk && v.state === 'ready' && v.rel && !S.offline) video.push({ label: `${HERE}に保存（${fmtSize(v.size || g.originalSize || 0)}）`, value: 'save' });
+    if (!window.KFR_PHONE) video.push({ label: window.KFR_WEB ? 'この端末の元ファイルで再生…' : L.file ? '元ファイルを選び直す…' : '元ファイルを使う…', value: 'relink' });
+    if (v.state === 'ready' && v.rel) video.push({ label: window.KFR_WEB ? 'Google ドライブで表示' : 'チームのフォルダで表示', value: 'revealTeam' });
+    if (L.fileOk && !window.KFR_WEB) video.push({ label: '元ファイルを Finder で表示', value: 'reveal' });
+    const site = isCoach() ? [S.views.share.site.menuItem('game', g.id)] : [];
+    const items = [['送信', send], ['試合', info], ['映像', video], ['選手サイト', site]]
+      .flatMap(([head, list]) => (list.length ? [{ head }, ...list] : []));
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
     if (a === 'detail') return showDetail(g);
@@ -783,6 +814,8 @@ S.views.library = (() => {
     if (e.target.closest('#libAdd, #libAdd2')) {
       try { return importFiles(await api.pickVideos()); } catch (err) { return toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000); }
     }
+    const colBtn = e.target.closest('#libCols');
+    if (colBtn) return pickCols(colBtn);
     if (e.target.closest('#libGone')) return openDeleted();
     if (e.target.closest('#libAttToggle')) { onlyAttention = !onlyAttention; return render(); }
     const th = e.target.closest('[data-sort]');
@@ -845,4 +878,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

@@ -11,7 +11,9 @@ function setTab(tab) {
   if (prev !== tab && S.views[prev] && S.views[prev].hide) S.views[prev].hide();
   S.tab = tab;
   // 選手は「分析」のボタンがないので、試合を開いて分析の画面にいるときは「試合映像」を選んだ形にする
-  const shown = tab === 'analyze' && S.role === 'player' ? 'library' : tab;
+  // ライブコーディングは上の並びに出さないので、「分析」を選んだ形にする（2026-12-30 本多の指定）
+  const at = tab === 'live' ? 'analyze' : tab;
+  const shown = at === 'analyze' && S.role === 'player' ? 'library' : at;
   $$('#tabs button').forEach((b) => { const on = b.dataset.tab === shown; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   const sb = $('#settingsBtn');
   if (sb) { sb.classList.toggle('on', tab === 'settings'); sb.setAttribute('aria-pressed', tab === 'settings' ? 'true' : 'false'); }
@@ -28,17 +30,17 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  *   （試合を開くと映像は見られる。そのときは「試合映像」を選んだ形で表示）
  * - コーチ・管理者: これまでどおり（試合映像・分析・クリップ・プレイリスト）＋「プレーブック」（src/playbook.js）・「プレーボード」（src/playboard.js）。どちらもスマホでは出さない＋「選手に送る」（サインインなしの選手ページ。src/sharepages.js）
  */
-// ライブコーディング（live）: 上のモードの最後にも出す（分析の画面のボタンからも入れる）。スマホでは出さない
-// ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングは最後で ⌘8）。設定は ⌘,
+// ライブコーディング（live・ベータ版）: 上の並びには出さない。分析の画面のモード名のボタンから入る（2026-12-30 本多の指定）。スマホでは出さない
+// ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングは ⌘8）。設定は ⌘,
 const MODE_KEYS = ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share', 'live'];
 const modeKeyText = (tab) => (MODE_KEYS.includes(tab) ? comboLabel(`Meta+${MODE_KEYS.indexOf(tab) + 1}`) : '');
-const MODE_ORDER = { player: ['library', 'playlists', 'live', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share', 'live'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
   const order = player ? MODE_ORDER.player : MODE_ORDER.staff;
   const btns = Object.fromEntries($$('#tabs button[data-tab]').map((b) => [b.dataset.tab, b]));
-  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'live', 'playbook', 'playboard'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); b.title = modeKeyText(k); }
+  for (const [k, b] of Object.entries(btns)) { b.hidden = !order.includes(k) || (['analyze', 'playbook', 'playboard'].includes(k) && !!window.KFR_PHONE); b.classList.toggle('minor', player && k === 'clips'); b.title = modeKeyText(k); }
   for (const k of order) if (btns[k]) nav.appendChild(btns[k]);
   if (btns.clips && player) btns.clips.title = `作ったクリップを1本ずつ見たいときに（${modeKeyText('clips')}）`;
   siteMarkSoon();
@@ -106,7 +108,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
     ]]],
   }[tab];
   const modes = player ? ['library', 'clips', 'playlists', 'live'] : MODE_KEYS; // 選手は使える画面の番号だけ
-  const NAMES = { library: '試合映像', analyze: '分析', clips: 'クリップ', playlists: 'プレイリスト', playbook: 'プレーブック', playboard: 'プレーボード', share: '選手に送る', live: 'ライブコーディング' };
+  const NAMES = { library: '試合映像', analyze: '分析', clips: 'クリップ', playlists: 'プレイリスト', playbook: 'プレーブック', playboard: 'プレーボード', share: '選手に送る', live: 'ライブコーディング（ベータ版）' };
   return [...(own ? own() : []), ['どの画面でも', [
     [player ? modes.map(modeKeyText).join(' ') : `${L('Meta+1')} 〜 8`, modes.map((m) => NAMES[m]).join('・')],
     [L('Meta+,'), '設定'], ...(web ? [[`${L('Alt+1')} 〜 8・${L('Alt+,')}`, 'ブラウザが上のキーを使うときは、こちらでも同じ']] : []),
@@ -115,7 +117,7 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
 }
 async function openKeyGuide() {
   const b = $(`#tabs button[data-tab="${S.tab}"]`);
-  const name = S.tab === 'settings' ? '設定' : b ? b.textContent : '';
+  const name = S.tab === 'settings' ? '設定' : S.tab === 'live' ? 'ライブコーディング' : b ? b.textContent : '';
   const r = await modal(`キーボード操作の早見表${name ? `（${name}）` : ''}`, `<div class="kguide">${keyGuide(S.tab, keymap(), { player: S.role === 'player', web: !!window.KFR_WEB })
     .map(([h, rows]) => `<section><h4>${esc(h)}</h4><dl>${rows.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></section>`).join('')}</div>
     <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。<br>⌘Z（元に戻す）は、開いている間のクリップ・プレイリスト・プレーブック・プレーボード・コード/ラベル設定の編集に使えます（試合の削除は一覧下の「最近削除した試合」、映像の書き出しや選手への反映、アップロードした映像の削除は対象外です）。</p>`,
@@ -268,4 +270,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

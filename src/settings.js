@@ -145,38 +145,38 @@ S.views.settings = (() => {
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
   const menuItems = () => ST_MENU;
-  // 設定の検索（3-6）: [名前, メニュー, 飛ぶ先の欄 data-stfind, 探す言葉, よく使うか]。保存の形は変えない（画面だけ）
+  // 設定の検索（3-6）: [名前, メニュー, 飛ぶ先の欄 data-stfind, 探す言葉]。保存の形は変えない（画面だけ）
   const ST_FIND = [
-    ['はじめの設定', 'setup', 'setup', 'はじめ 最初 セットアップ 手順 共有 メンバー 鍵 準備', 0],
-    ['明るさ・カラーテーマ', 'ui', 'ui', '明るさ ダーク ライト 色 テーマ カラー 見た目', 1],
-    ['公開範囲の初期値', 'ui', 'ui', '公開 自分だけ 全員 初期値 既定 クリップ', 1],
-    ['2本指の操作', 'ui', 'ui', 'トラックパッド ジェスチャー 向き スクロール', 0],
-    ['キーボード操作', 'keys', 'keys', 'キー ショートカット 速さ 秒数 早送り 戻し', 1],
-    ['コードリスト', 'lists', 'codes', 'コード ボタン キー リスト', 1],
-    ['ラベル', 'lists', 'labels', 'ラベル キー グループ セット', 1],
-    ['チーム', 'lists', 'teams', 'チーム 対戦相手 登録 名前', 0],
-    ['メンバーと権限', 'admin', 'members', 'メンバー 権限 管理者 コーチ 選手', 0],
-    ['あなた・チームのフォルダ', 'admin', 'account', '名前 フォルダ 共有 アカウント', 0],
-    ['データと保存', 'data', 'data', '保存場所 空き オフライン この端末 ディスク', 0],
-    ['アプリの情報・更新', 'about', 'about', 'バージョン アップデート 更新 情報', 0],
+    ['はじめの設定', 'setup', 'setup', 'はじめ 最初 セットアップ 手順 共有 メンバー 鍵 準備'],
+    ['明るさ・カラーテーマ', 'ui', 'ui', '明るさ ダーク ライト 色 テーマ カラー 見た目'],
+    ['公開範囲の初期値', 'ui', 'ui', '公開 自分だけ 全員 初期値 既定 クリップ'],
+    ['2本指の操作', 'ui', 'ui', 'トラックパッド ジェスチャー 向き スクロール'],
+    ['キーボード操作', 'keys', 'keys', 'キー ショートカット 速さ 秒数 早送り 戻し'],
+    ['コードリスト', 'lists', 'codes', 'コード ボタン キー リスト'],
+    ['ラベル', 'lists', 'labels', 'ラベル キー グループ セット'],
+    ['チーム', 'lists', 'teams', 'チーム 対戦相手 登録 名前'],
+    ['メンバーと権限', 'admin', 'members', 'メンバー 権限 管理者 コーチ 選手'],
+    ['あなた・チームのフォルダ', 'admin', 'account', '名前 フォルダ 共有 アカウント'],
+    ['データと保存', 'data', 'data', '保存場所 空き オフライン この端末 ディスク'],
+    ['アプリの情報・更新', 'about', 'about', 'バージョン アップデート 更新 情報'],
   ];
   const ST_MENU_LABEL = Object.fromEntries(ST_MENU.map(([k, n]) => [k, n]));
   const stNorm = (s) => String(s || '').toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
   function stFindMatches(qRaw) {
     const q = stNorm(qRaw).trim();
     const all = ST_FIND.filter(([, sg]) => sg !== 'admin' || isAdmin());
-    return { q, hits: q ? all.filter(([n, , , words]) => stNorm(n + ' ' + words).includes(q)) : all.filter((x) => x[4]), popular: all.filter((x) => x[4]) };
+    return { q, hits: q ? all.filter(([n, , , words]) => stNorm(n + ' ' + words).includes(q)) : [] };
   }
   function stFindHtml() {
-    const { q, hits, popular } = stFindMatches(ST.q);
-    const btn = ([n, sg, find]) => `<button type="button" class="stfind-hit" data-stfind-go="${sg}:${find}">${esc(n)}${q ? `<small>${esc(ST_MENU_LABEL[sg] || '')}</small>` : ''}</button>`;
-    const empty = q && !hits.length ? `<div class="stfind-empty"><span class="muted small">見つかりませんでした。別の言葉で試してください。</span><div class="stfind-list"><span class="muted small">よく使う設定</span>${popular.map(btn).join('')}</div></div>` : '';
+    const { q, hits } = stFindMatches(ST.q);
+    const btn = ([n, sg, find]) => `<button type="button" class="stfind-hit" data-stfind-go="${sg}:${find}">${esc(n)}<small>${esc(ST_MENU_LABEL[sg] || '')}</small></button>`;
+    const found = !q ? '' : hits.length ? `<span class="muted small">見つかった設定（${hits.length}件・Enterで先頭へ）</span>${hits.map(btn).join('')}` : '<span class="muted small stfind-empty">見つかりませんでした。別の言葉で試してください。</span>';
     return `<div class="stfind">
       <div class="stfind-row">
         <input type="search" class="inp" id="stFind" placeholder="設定を探す（例: 色、キー、公開）" aria-label="設定を探す" value="${esc(ST.q)}" autocomplete="off">
         ${ST.q ? '<button type="button" class="stfind-clr" data-stfind-clr aria-label="検索をクリア" title="検索をクリア">×</button>' : ''}
       </div>
-      <div class="stfind-list">${empty || `<span class="muted small">${q ? `見つかった設定（${hits.length}件・Enterで先頭へ）` : 'よく使う設定'}</span>${hits.map(btn).join('')}`}</div>
+      ${found ? `<div class="stfind-list">${found}</div>` : ''}
     </div>`;
   }
   /** ウェブ版: この端末に保存した映像と、取り置きの量 */
@@ -966,4 +966,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

@@ -1,5 +1,5 @@
 /* ライブコーディング（src/live.js） */
-body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-tab="live"]::after, body.lv-running [data-goto="live"]::after { content: ' ●'; color: var(--red); }
+body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs:has([data-tab="analyze"][hidden]) [data-tab="library"]::after, body.lv-running #anModeBtn::after, body.lv-running [data-goto="live"]::after { content: ' ●'; color: var(--red); }
 /* タイマーに連動したタイムライン */
 .lv-ltl { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; background: var(--field); border-radius: var(--r-sm); user-select: none; }
 .lv-ltl-top { position: sticky; top: 0; z-index: 2; background: var(--field); }
@@ -226,4 +226,4 @@ body.lv-running #tabs [data-tab="analyze"]::after, body.lv-running #tabs [data-t
   .lv-filterbar button { min-height: 36px; }
 }
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

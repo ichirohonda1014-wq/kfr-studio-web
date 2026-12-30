@@ -1,7 +1,7 @@
 'use strict';
 /*
  * 試合ごとの「分析の設定」と「トリミング」の画面。
- * 試合映像タブの各試合の「編集 ▾」と、分析タブの試合名の横の「⚙ 分析の設定」から開く（同じ画面を共用）。
+ * 試合映像タブの各試合の「編集 ▾」と、分析の画面のモード名のボタン（「チーム・コードリストなどの設定…」）から開く（同じ画面を共用）。
  */
 
 /** フィルムスタディのチームボタンの作り方（試合に保存。なければこのPCの以前の設定、なければ「開始/終了」） */
@@ -17,6 +17,18 @@ const MODE_DESC = {
 };
 
 // ---------------------------------------------------------------- 分析の設定（モード・チーム・コードリスト・ラベルセット）
+/** この試合の分析のモードを変える（この画面と、分析の画面のモード名のボタンで共用）。変えたら true */
+function setGameMode(gid, m) {
+  const g = game(gid);
+  if (!g || gameMode(g) === m) return false;
+  const patch = { id: g.id, mode: m };
+  const byName = (n) => teamsSorted().find((t) => t.name === n);
+  if (m === 'scout' && !g.scoutTeamId && byName(g.opponent)) { patch.scoutTeamId = byName(g.opponent).id; patch.scoutTeam = g.opponent; }
+  if (m === 'study' && !g.teamAId && !g.teamBId && byName(g.opponent)) { patch.teamBId = byName(g.opponent).id; patch.teamB = g.opponent; }
+  put('games', patch);
+  return true;
+}
+
 async function openGameSettings(gid) {
   let saved = false;
   let savedT = 0;
@@ -45,7 +57,7 @@ async function openGameSettings(gid) {
     }).join('');
     return `
       <p class="muted small" style="margin-top:0">${esc(g.date || '')} ${esc(g.title)} ・ この試合の設定です（変えると自動で保存され、チームで共有されます）。<span class="bdg ok" id="gsSaved"${saved ? '' : ' hidden'}>保存しました</span></p>
-      <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}" aria-pressed="${m === k}">${n}</button>`).join('')}</div><small class="muted">${esc(MODE_DESC[m] || '')}</small></div>
+      <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}" aria-pressed="${m === k}">${n}</button>`).join('')}</div><small class="muted">${esc(MODE_DESC[m] || '')}</small>${window.KFR_PHONE ? '' : '<div><button type="button" class="btn sm sec" data-act="live" title="この設定を閉じて、試合を見ながら記録する画面を開きます">ライブコーディング（ベータ版）</button></div>'}</div>
       ${m === 'scout' ? teamSel('scoutTeam', 'スカウティングするチーム') : ''}
       ${m === 'study' ? `<div class="row2">${teamSel('teamA', 'チームA', sideColor(g, 'A'))}${teamSel('teamB', 'チームB', sideColor(g, 'B'))}</div>
         ${sameTeam ? '<p class="muted small" style="margin:0 0 8px"><span class="bdg warn">確認</span> チームAとチームBに同じチームが選ばれています</p>' : ''}
@@ -54,7 +66,7 @@ async function openGameSettings(gid) {
       <label class="fld"><span>ラベルセット</span><select data-gs-g="labelSetId"><option value="">分析のモードの既定（${esc(labelSetName(modeLabelSet(m)))}）</option>${labelSets().map((s) => `<option value="${s.id}"${s.id === g.labelSetId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
       ${m !== 'own' && !S.db.teams.length ? '<p class="muted small">チームは「設定」の「コード設定」→「チーム」でまとめて登録できます。</p>' : ''}`;
   };
-  await modal('分析の設定', `<div id="gsBody">${html()}</div>`, [['close', '閉じる', '']], {
+  const r = await modal('分析の設定', `<div id="gsBody">${html()}</div>`, [['close', '閉じる', '']], {
     width: 560,
     onOpen: (ov) => {
       const body = ov.querySelector('#gsBody');
@@ -70,13 +82,8 @@ async function openGameSettings(gid) {
       const redraw = () => { body.innerHTML = html(); };
       body.addEventListener('click', (e) => {
         const b = e.target.closest('[data-gs-mode]'); if (!b) return;
-        const g = game(gid); const m = b.dataset.gsMode;
-        if (!g || gameMode(g) === m) return;
-        const patch = { id: g.id, mode: m };
-        const byName = (n) => teamsSorted().find((t) => t.name === n);
-        if (m === 'scout' && !g.scoutTeamId && byName(g.opponent)) { patch.scoutTeamId = byName(g.opponent).id; patch.scoutTeam = g.opponent; }
-        if (m === 'study' && !g.teamAId && !g.teamBId && byName(g.opponent)) { patch.teamBId = byName(g.opponent).id; patch.teamB = g.opponent; }
-        put('games', patch);
+        const m = b.dataset.gsMode;
+        if (!setGameMode(gid, m)) return;
         markSaved();
         toast(`「${MODES[m]}」にしました`);
         redraw();
@@ -110,6 +117,7 @@ async function openGameSettings(gid) {
     },
   });
   clearTimeout(savedT);
+  if (r.act === 'live') setTab('live');
 }
 
 // ---------------------------------------------------------------- トリミング（管理者だけ。映像を見ながら決める）
@@ -332,4 +340,4 @@ async function makeTrimmed(gid, ranges) {
   } catch (e) { jobError(e, jobId); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

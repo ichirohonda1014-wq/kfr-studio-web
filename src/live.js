@@ -134,7 +134,7 @@ S.views.live = (() => {
     } catch (e) { toast('ライブコーディングを読めません: ' + e.message, 'err', 10000); }
     tabDot();
   }
-  /** 記録中は、入り口（分析モード・切り替えのボタン）に ● を出す */
+  /** 記録中は、入り口（分析のタブ・モード名のボタン。分析のタブがない人は試合映像のタブ）に ● を出す */
   function tabDot() {
     document.body.classList.toggle('lv-running', V.list.some((x) => L.running(x.session)) || (!!V.s && !!L.running(V.s)));
   }
@@ -148,7 +148,7 @@ S.views.live = (() => {
   function renderList() {
     if (!$('#lvListBody', el)) {
       el.innerHTML = `<div class="lv-page">
-        <div class="lv-head">${toAnalyze()}<h2>ライブコーディング</h2><div class="hspacer"></div>
+        <div class="lv-head">${toAnalyze()}<h2>ライブコーディング <small>ベータ版</small></h2><div class="hspacer"></div>
           <input type="search" class="inp" id="lvQ" placeholder="日時・対象・相手・メモ・記録者で検索" aria-label="記録を検索" autocomplete="off">
           <button class="btn" id="lvNewBtn" data-lv="new">＋ 新しい記録</button></div>
         <div class="lv-alert hidden" id="lvSaveErr" role="alert"></div>
@@ -250,7 +250,7 @@ S.views.live = (() => {
   function head(s) {
     const tab = (k, n) => `<button data-lv="stage" data-stage="${k}" class="${V.stage === k ? 'on' : ''}">${n}</button>`;
     return `<div class="lv-head">
-      ${toAnalyze()}<button class="btn sm sec" data-lv="back">記録の一覧</button>
+      ${toAnalyze()}<button class="btn sm sec" data-lv="back">記録の一覧</button><span class="muted small">ライブコーディング（ベータ版）</span>
       <b>${TARGET[s.target]}${s.defs.scoutTeam ? '：' + esc(s.defs.scoutTeam) : ''}</b><span class="muted small">${esc(s.memo || '')}</span>
       <div class="hspacer"></div>
       <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
@@ -1107,4 +1107,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

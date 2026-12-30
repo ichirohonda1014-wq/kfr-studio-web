@@ -77,6 +77,25 @@
     return [...games].sort(cmp);
   }
 
+  // 試合映像の一覧に出す項目（試合名・状態・ボタンはいつも出す）。[鍵, 名前, 列の幅px]。並びはこの順
+  const LIB_COLS = [['date', '日付', 92], ['dur', '長さ', 64], ['added', '追加日', 92], ['clips', 'クリップの数', 88], ['size', 'サイズ', 80]];
+  const LIB_COLS_DEFAULT = ['date', 'dur'];
+  const libColOrder = (keys) => LIB_COLS.map(([k]) => k).filter((k) => keys.includes(k));
+  /** 覚えた値（文字）から出す項目。ないときや壊れた値は既定 */
+  function parseCols(raw) {
+    let v = null;
+    try { v = JSON.parse(raw); } catch (_) {}
+    const ok = Array.isArray(v) && v.every((k) => LIB_COLS.some(([c]) => c === k));
+    return ok ? libColOrder(v) : [...LIB_COLS_DEFAULT];
+  }
+  const toggleCol = (cols, key) => libColOrder(cols.includes(key) ? cols.filter((k) => k !== key) : [...cols, key]);
+  /** 一覧の列の幅。mid は選んだ項目の分（grid-template-columns に入る）、min は全部が入る行の幅（狭いときは横にスクロール） */
+  function colTracks(cols) {
+    const w = libColOrder(cols).map((k) => LIB_COLS.find(([c]) => c === k)[2]);
+    // サムネイル96・試合180・状態160・ボタン214（指の端末の幅）・すき間8・左右の余白22
+    return { mid: w.map((x) => `${x}px`).join(' '), min: 96 + 180 + 160 + 214 + w.reduce((a, b) => a + b, 0) + (w.length + 3) * 8 + 22 };
+  }
+
   // プレイリストの一覧の並べ替え。counts は { プレイリストの番号: 本数 }
   const PL_SORTS = [['updated', '更新が新しい順'], ['name', '名前順'], ['count', '本数が多い順']];
   function sortPlaylists(pls, key, counts = {}) {
@@ -85,9 +104,9 @@
     return [...pls].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, finder, dateWords, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch };
+  const KFRGameSearch = { norm, finder, dateWords, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch, LIB_COLS, LIB_COLS_DEFAULT, parseCols, toggleCol, colTracks };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */

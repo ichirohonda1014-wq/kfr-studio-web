@@ -58,7 +58,7 @@ const KFRPads = (() => {
   /** st: { rec: 記録中の ref の Set, on: 付いているラベルの Set, counts, can: ラベルを付けられるか } */
   function gridHTML(g, p, st) {
     const items = itemsOf(g, p);
-    if (!items.length) return '<p class="muted small">この配置にはボタンがありません。「✎ 配置を編集」で置いてください。</p>';
+    if (!items.length) return '<p class="muted small">この配置にはボタンがありません。「今の配置を編集」で置いてください。</p>';
     const n = missingCount(g, items);
     const one = (it) => {
       const i = info(g, it), fill = it.fill ? ' fill' : '', css = boxStyle(it, i);
@@ -72,7 +72,7 @@ const KFRPads = (() => {
       return `<button class="pb pcode${fill}${rec ? ' rec' : ''}" ${attr} aria-pressed="${rec}" style="${css}" title="${esc(i.name)}${it.stop ? '（押すと、記録中のほかのボタンが終わります）' : ''}">${face(i, `<b>${rec ? '●' : st.counts[it.ref] || ''}</b>`)}</button>`;
     };
     const z = K.sizeOf(items);
-    return `<div class="padfit"><div class="padsize"><div class="padgrid" data-w="${z.w}" data-h="${z.h}" style="width:${z.w}px;height:${z.h}px">${items.map(one).join('')}</div></div></div>${n ? `<p class="muted small padmiss">この配置に置いていないボタンが${n}個あります${isCoach() ? '（「✎ 配置を編集」で置けます）' : ''}。キーでは使えます。</p>` : ''}`;
+    return `<div class="padfit"><div class="padsize"><div class="padgrid" data-w="${z.w}" data-h="${z.h}" style="width:${z.w}px;height:${z.h}px">${items.map(one).join('')}</div></div></div>${n ? `<p class="muted small padmiss">この配置に置いていないボタンが${n}個あります${isCoach() ? '（「今の配置を編集」で置けます）' : ''}。キーでは使えます。</p>` : ''}`;
   }
   /** 欄に入る大きさに縮める・広げる。右の欄は幅に合わせ（小さくなりすぎる分は横にスクロール）、別ウィンドウは全体が入るように */
   function fit(el) {
@@ -90,17 +90,24 @@ const KFRPads = (() => {
     el.innerHTML = html; fit(el);
     const b = el.querySelector('.padfit'); if (b && x) b.scrollLeft = x;
   }
-  /** 配置を選ぶ欄。別ウィンドウの中でも使えるよう、ふつうの選択欄にする */
-  function barHTML(g) {
+  // iPad では別ウィンドウが別のタブになり、映像が止まるので出さない
+  const canOut = () => !window.KFR_PHONE && (!window.KFR_WEB || matchMedia('(pointer: fine)').matches);
+  /** 分析の画面の「⋯」に並べる、ボタンの並びの項目 */
+  function menuItems(g) {
     const cur = current(g);
-    const canOut = !window.KFR_PHONE && (!window.KFR_WEB || matchMedia('(pointer: fine)').matches); // iPad では別ウィンドウが別のタブになり、映像が止まるので出さない
-    const out = !canOut ? '' : OUT.win ? '<button class="btn xs sec" data-padfront title="別ウィンドウをいちばん手前に出す">前面に出す</button><button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>'
-      : '<button class="btn xs sec" data-padout title="コードとラベルのボタンだけを別のウィンドウに出す（別のディスプレイにも置けます）">⧉ 別ウィンドウ</button>';
+    return [{ head: 'ボタンの並び' }, { label: '標準の並び', value: 'pick:', checked: !cur },
+      ...listFor(g).map((p) => ({ label: p.name || '（名前なし）', value: 'pick:' + p.id, checked: !!cur && cur.id === p.id })),
+      ...(isCoach() ? [{ label: '新しい配置を作る…', value: 'new' }, ...(cur ? [{ label: '今の配置を編集…', value: 'edit' }] : [])] : [])];
+  }
+  /** 別ウィンドウに出している間の、配置を選ぶ欄（別ウィンドウの中ではメニューが出せないので、そのまま並べる）。出していないときは何もない */
+  function barHTML(g) {
+    if (!OUT.win) return '';
+    const cur = current(g);
     return `<select class="sel sm" data-padpick title="ボタンの配置（どれを使うかは、${HERE}に覚えます）">
         <option value="">標準の並び</option>${listFor(g).map((p) => `<option value="${esc(p.id)}"${cur && cur.id === p.id ? ' selected' : ''}>${esc(p.name || '（名前なし）')}</option>`).join('')}
         ${isCoach() ? '<option value="__new">＋ 新しい配置を作る…</option>' : ''}</select>
       ${cur && isCoach() ? '<button class="btn xs sec" data-padedit title="この配置を編集">✎ 配置を編集</button>' : ''}
-      <div class="hspacer"></div>${out}`;
+      <div class="hspacer"></div><button class="btn xs sec" data-padfront title="別ウィンドウをいちばん手前に出す">前面に出す</button><button class="btn xs sec" data-padin title="ボタンを分析の画面に戻す">元の画面に戻す</button>`;
   }
 
   // ---------------------------------------------------------------- 別ウィンドウ
@@ -459,7 +466,7 @@ const KFRPads = (() => {
   }
   const front = () => { if (OUT.win) OUT.win.focus(); };
 
-  return { current, pick, stops, gridHTML, barHTML, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
+  return { current, pick, stops, gridHTML, barHTML, menuItems, canOut, fit, paint, edit, popOut, dock, setUsable, status, front, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.31.0-web-20261230-125754 */
+/* kfr-build:2.32.0-web-20261230-192439 */
