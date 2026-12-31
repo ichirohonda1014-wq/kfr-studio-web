@@ -42,16 +42,26 @@
 
   /** 進んでいる・待っている処理だけ（終わった・失敗したものは含めない。閉じるときの警告に使う） */
   const active = (list) => (Array.isArray(list) ? list : Object.values(list || {})).filter((j) => j && (j.state === 'running' || j.state === 'queued'));
+  /**
+   * 進んでいる間、ほかの作業をしてよいか・何を閉じてはいけないか（E-10）。{ text: 一覧の1行, short: まとめに出す短い形, front }
+   * いくつも動いているときは、一番厳しいもの（keep: 'front' ＝ タブを前に出したままでないと止まる録画）に合わせる。進んでいるものがなければ null
+   */
+  function stay(list, web) {
+    const a = active(list);
+    if (!a.length) return null;
+    if (a.some((j) => j.keep === 'front')) return { front: true, short: 'このタブのまま', text: 'アプリの中のほかの画面は使えます。このタブを前に出したままにしてください' };
+    return { front: false, short: '作業OK・閉じない', text: web ? 'ほかの画面で作業できます。このタブは閉じないでください（端末が眠ると止まります）' : 'ほかの画面で作業できます。アプリは閉じないでください（最小化は大丈夫）' };
+  }
   /** 閉じようとしたときの説明（処理の名前を最大3件まで） */
   function leaveDetail(list) {
     const a = active(list);
     if (!a.length) return '';
     const names = a.slice(0, 3).map((j) => `・${j.label || '処理中'}`).join('\n');
-    return `${names}${a.length > 3 ? `\n・ほか ${a.length - 3}件` : ''}\n\n閉じると、進んでいる処理は途中で止まります。終わるまで開いたままにしてください。止めて閉じても、記録や元の映像は消えません（作りかけのものは、次に開いたときに続きからできるものと、やり直しになるものがあります）。`;
+    return `${names}${a.length > 3 ? `\n・ほか ${a.length - 3}件` : ''}\n\n閉じると、進んでいる処理は途中で止まります。終わるまで閉じないでください。止めて閉じても、記録や元の映像は消えません（作りかけのものは、次に開いたときに続きからできるものと、やり直しになるものがあります）。`;
   }
-  const KFRJobInfo = { track, left, leftText, text, order, active, leaveDetail };
+  const KFRJobInfo = { track, left, leftText, text, order, active, stay, leaveDetail };
   if (typeof module === 'object' && module.exports) module.exports = KFRJobInfo;
   else root.KFRJobInfo = KFRJobInfo;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

@@ -14,6 +14,8 @@
  *   - 「自分だけ」のクリップ・プレイリストは作った人にだけ出す
  *   - 試合・クリップ・プレイリストの削除（と、削除の取り消し）は、作った人かコーチ・管理者の操作だけ有効。
  *     クリップは、その試合を追加した人も消せる（試合ごと消すときにクリップも消すため）
+ *   - チームに共有した絞り込み（filters）の名前・条件は、作った人が書いたものだけ有効。削除は作った人かコーチ・管理者。
+ *     COACH_ONLY にはしない（コーチから選手に変わった人の「作った人」が無効になり、誰が作ったか分からなくなるため）
  *   - 試合映像の「トリミング」（games の cuts）は管理者の記録だけ
  *   - クリップの「止める印」（clips の marks）はコーチ・管理者の記録だけ
  *   - プレーブック（playbooks / pbBlocks）とプレーボード（plays）はコーチ・管理者の記録だけ
@@ -27,7 +29,7 @@
 (function (root) {
   const TEAM_COLLS = ['games', 'clips', 'playlists', 'teams', 'codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'members',
     'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config', 'sharePages', 'shares', 'shareConfig', 'panels',
-    'playerSite', 'siteItems', 'playbooks', 'pbBlocks', 'plays'];
+    'playerSite', 'siteItems', 'playbooks', 'pbBlocks', 'plays', 'filters'];
   const COACH_ONLY = new Set(['codeLists', 'codes', 'labelSets', 'labelGroups', 'labels', 'fr_teams', 'fr_series', 'fr_groups', 'fr_categories', 'fr_clips', 'fr_config',
     'sharePages', 'shares', 'panels', 'playerSite', 'siteItems', 'playbooks', 'pbBlocks', 'plays']);
   /** 管理者だけが書けるコレクション（members は権限の計算で別に扱う） */
@@ -35,7 +37,9 @@
   const coachRole = (r) => r === 'coach' || r === 'admin';
   const lc = (s) => String(s || '').toLowerCase();
   /** 削除できる人が決まっているコレクション */
-  const GUARDED_DEL = new Set(['games', 'clips', 'playlists']);
+  const GUARDED_DEL = new Set(['games', 'clips', 'playlists', 'filters']);
+  /** 作った人が書いたものだけを使う項目 */
+  const CREATOR_FIELDS = { filters: new Set(['name', 'cond']) };
   /** 管理者だけが決められる項目 */
   const ADMIN_FIELDS = { games: new Set(['cuts']) };
   /** コーチ・管理者だけが決められる項目（クリップの「止める印」と、プレーブックに入れて公開した印） */
@@ -140,7 +144,7 @@
         if (ADMIN_COLLS.has(coll) && !admins.has(a)) { reject(file, a, k, '', 'admin', lastTs(f)); continue; }
         const r = acc[k] || (acc[k] = {});
         for (const [fld, e] of Object.entries(f)) {
-          if (!Array.isArray(e)) continue;
+          if (!Array.isArray(e) || fld.startsWith('__')) continue; // __ で始まる名前は、合成の途中の置き場所（__own など）。記録にあっても読まない
           if (ADMIN_FIELDS[coll] && ADMIN_FIELDS[coll].has(fld) && !admins.has(a)) { reject(file, a, k, fld, 'admin', e[1]); continue; }
           if (COACH_FIELDS[coll] && COACH_FIELDS[coll].has(fld) && !coach) { reject(file, a, k, fld, 'coach', e[1]); continue; }
           if (fld === 'createdBy') { // 「作った人」は本人が書いたものだけ。一番早いもの
@@ -156,6 +160,11 @@
           if (fld === 'visibility') { // 公開範囲は作った人の設定だけ有効
             const vis = r.__vis || (r.__vis = {});
             if (!vis[a] || e[1] > vis[a][1]) vis[a] = e;
+            continue;
+          }
+          if (CREATOR_FIELDS[coll] && CREATOR_FIELDS[coll].has(fld)) { // 作った人が決まってから、その人の分だけ見る
+            const own = r.__own || (r.__own = {}), my = own[a] || (own[a] = {});
+            if (!my[fld] || e[1] > my[fld][1]) my[fld] = [e[0], e[1], a];
             continue;
           }
           const cur = r[fld];
@@ -183,6 +192,10 @@
         }
         if (best) r._del = best;
       }
+      if (r.__own && r.createdBy) {
+        Object.assign(r, r.__own[r.createdBy[2]]);
+        for (const [by, o] of Object.entries(r.__own)) if (by !== r.createdBy[2]) for (const [f, e] of Object.entries(o)) reject('', by, k, f, 'own', e[1]);
+      }
     }
     return { acc, roles, admins, owner, rejected, files };
   }
@@ -199,7 +212,7 @@
       const coll = k.slice(0, i);
       if (r._del && r._del[0]) continue;
       const o = { id: k.slice(i + 1) };
-      for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis' && fld !== '__dels' && fld !== 'opened') o[fld] = e[0];
+      for (const [fld, e] of Object.entries(r)) if (fld !== '_del' && fld !== '__vis' && fld !== '__dels' && fld !== '__own' && fld !== 'opened') o[fld] = e[0];
       if (coll === 'clips' || coll === 'playlists') {
         const creator = o.createdBy || '';
         const vis = creator && r.__vis && r.__vis[creator];
@@ -319,4 +332,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

@@ -66,6 +66,22 @@
       .map((x) => ({ id: x.id, order: num(x.order), at: num(x.createdAt), obj: by.get(parseId(x.id).id) }))
       .filter((x) => x.obj).sort((a, b) => a.order - b.order || a.at - b.at || (a.id < b.id ? -1 : 1));
   }
+  /**
+   * ids のうち、選手に見せているもの（まだ反映していない「見せる設定」も含む）。coll は clips・playlists・playbooks。
+   * 選手サイト（見せるプレイリスト・冊と、その中で使っているもの）と、選手ページのまとめ（下書きを除く）を見る
+   */
+  function shownToPlayers(db, coll, ids) {
+    const books = shown(db, 'book').map((x) => x.obj.id);
+    if (coll === 'playbooks') return ids.filter((id) => books.includes(id));
+    const media = books.flatMap((id) => mediaIn(PB.forPlayers(bookRows(db, id))));
+    const pls = new Set([...shown(db, 'playlist').map((x) => x.obj.id), ...media.filter((m) => m.k === 'playlist').map((m) => m.id)]);
+    if (coll === 'playlists') return ids.filter((id) => pls.has(id));
+    const site = new Set(media.filter((m) => m.k === 'clip').map((m) => m.id));
+    for (const p of db.playlists || []) if (pls.has(p.id) && !isPrivate(p)) for (const id of p.items || []) site.add(id);
+    const sent = new Set((db.shares || []).filter((s) => !s.draft).flatMap((s) => s.items || []).filter((i) => i.k === 'clip').map((i) => i.id));
+    const clips = new Map((db.clips || []).map((c) => [c.id, c]));
+    return ids.filter((id) => sent.has(id) || (site.has(id) && !isPrivate(clips.get(id)))); // 「自分だけ」のクリップは選手サイトに出ない
+  }
   /** 並べ替え: ids の i 番目を to 番目へ動かしたときに、書き直す { id, order } */
   function reorder(list, i, to) {
     if (i < 0 || to < 0 || i >= list.length || to >= list.length) return [];
@@ -292,8 +308,8 @@
     return { counts, selected, issues };
   }
 
-  const KFRSite = { PAGE, KINDS, FORMAT, itemId, parseId, siteOf, publishGuard, fileRel, rowsOf, shown, reorder, build, bookInfo, sections, privates, table, tableSummary, sortTableNames, publishChecklist };
+  const KFRSite = { PAGE, KINDS, FORMAT, itemId, parseId, siteOf, publishGuard, fileRel, rowsOf, shown, shownToPlayers, reorder, build, bookInfo, sections, privates, table, tableSummary, sortTableNames, publishChecklist };
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

@@ -176,6 +176,7 @@
   }
   async function openGame(id, t) {
     const g = game(id); if (!g) return;
+    recentPush('games', id);
     if (!V) build();
     V.gameId = id; V.cid = ''; V.mk = newMk(); V.P.clearRange();
     paintMk();
@@ -334,4 +335,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

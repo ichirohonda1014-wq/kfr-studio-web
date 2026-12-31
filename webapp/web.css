@@ -1,4 +1,5 @@
 /* Web 版（iPad の Safari）だけの見た目。src/styles.css の上に重ねる */
+:root { --phone-red: #FF3B30; } /* スマホの再生位置・選んでいるクリップの赤 */
 
 /* Mac の信号機ボタンの余白はいらない。iPad の画面の端（ホームバー・時計）をよける */
 html.web .hdr { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top); height: calc(50px + env(safe-area-inset-top)); }
@@ -36,7 +37,7 @@ html.web [data-acct="finder"] { display: none !important; }
   html.web .btn.xs { min-height: 36px; }
   html.web .vctl-b { width: 44px; height: 44px; }
   html.web .seg.sm button { min-height: 36px; padding: 4px 12px; }
-  html.web .rng > button:not(.link) { min-width: 42px; min-height: 36px; font-size: var(--fs-2); }
+  html.web .rng > button:not(.link) { min-width: 42px; min-height: 36px; font-size: var(--fs-3); }
   html.web .mk-go { bottom: 60px; min-height: 36px; } /* 右下の音・全画面のボタン（44px）の上に */
   html.web .rng .link { padding: 6px 8px; }
   html.web .tl-split { height: 14px; margin: -6px 0; }
@@ -140,6 +141,8 @@ html.phone body { --nav: calc(54px + env(safe-area-inset-bottom)); padding-botto
 html.phone .hdr { height: calc(44px + env(safe-area-inset-top)); gap: var(--sp-2); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); backdrop-filter: none; -webkit-backdrop-filter: none; }
 html.phone .brand { display: block; font-size: var(--fs-5); letter-spacing: .02em; white-space: nowrap; }
 html.phone .websave, html.phone .tabs-lbl { display: none; }
+html.phone .recent { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-left: 12px; padding-right: 12px; }
+html.phone .recent .btn { flex: none; max-width: 70vw; }
 html.phone .job-list { position: fixed; left: 10px; right: 10px; width: auto; top: calc(48px + env(safe-area-inset-top)); }
 html.phone .websave.errt { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
 html.phone .account { max-width: min(42vw, 100%); white-space: nowrap; text-overflow: ellipsis; }
@@ -197,7 +200,7 @@ html.phone .cl:has(.cl-filter.open) .cl-prev { display: none; } /* 絞り込み�
 html.phone .cl-acts [data-a="all"] { display: none; }
 html.phone .pltrans .tp { width: 32px; }
 html.phone .pltrans .tp.play { width: 42px; height: 42px; }
-html.phone .pltrans .times { font-size: var(--fs-2); }
+html.phone .pltrans .times { font-size: var(--fs-3); }
 html.phone .prow .c-count { display: none !important; }
 html.phone .cgrid { padding: 4px 12px 20px; }
 html.phone #clGrid .ccard.lrow { grid-template-columns: 14px minmax(0, 1fr); gap: var(--sp-2); min-height: 48px; }
@@ -265,7 +268,7 @@ html.phone .blk span, .phv-i span { flex: 1; min-width: 0; }
 html.phone .blk b, .phv-i b { display: block; font-size: var(--fs-4); line-height: 1.35; overflow-wrap: anywhere; }
 html.phone .blk small, .phv-i small { display: block; color: var(--muted); font-size: var(--fs-2); line-height: 1.4; overflow-wrap: anywhere; }
 html.phone .blk em, .phv-i em { font-style: normal; color: var(--muted); font-size: var(--fs-2); flex: none; }
-html.phone .blk.cur, .phv-i.on { outline: none; border-color: #FF3B30; background: var(--nowbg); }
+html.phone .blk.cur, .phv-i.on { outline: none; border-color: var(--phone-red); background: var(--nowbg); }
 html.phone .blk.cur::after { display: none; }
 /* 選手に送る・設定は、横に並べず縦に */
 html.phone .sp, html.phone .stwrap { flex-direction: column; height: auto; }
@@ -292,12 +295,12 @@ html.phone .stwrap .st { padding: 12px 12px 30px; overflow: visible; }
 .phv-pos { flex: none; white-space: nowrap; font-size: var(--fs-2); }
 .phv .phv-v { flex: none; width: 100%; aspect-ratio: 16/9; min-height: 0; border-radius: 0; }
 .phv-seek { display: flex; align-items: center; gap: var(--sp-2); padding: 6px 12px 2px; }
-.phv-mode { flex: none; font-size: var(--fs-1); }
-.phv-seek input { flex: 1; min-width: 0; min-height: 36px; accent-color: #FF3B30; }
+.phv-mode { flex: none; font-size: var(--fs-3); }
+.phv-seek input { flex: 1; min-width: 0; min-height: 36px; accent-color: var(--phone-red); }
 .phv-time { font-size: var(--fs-2); white-space: nowrap; }
 .phv-c { display: flex; gap: var(--sp-2); padding: 6px 12px 8px; }
 .phv-c button { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); font-weight: 700; font-size: var(--fs-4); padding: 0; }
-.phv-c .play { background: var(--navy); color: #fff; border-color: var(--navy); flex: 1.4; }
+.phv-c .play { background: var(--navy); color: var(--on-accent); border-color: var(--navy); flex: 1.4; }
 .phv-l { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 12px calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .phv-now { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-2); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); border-radius: var(--r-md); background: var(--nowbg); }
 .phv-now-t { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-0); }
@@ -372,7 +375,7 @@ html.web .lv-codes button, html.web .lv-tags button, html.web .lv-za button, htm
   html.web:not(.phone) .prow .c-x button { min-width: 40px; min-height: 40px; font-size: var(--fs-5); }
   html.web:not(.phone) .prow .aa { width: 40px; height: 36px; }
   html.web:not(.phone) .blk { height: 34px; min-width: 56px; overflow: hidden; }
-  html.web:not(.phone) .blk .bn { display: block; padding: 0 4px; font-size: var(--fs-1); line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; }
+  html.web:not(.phone) .blk .bn { display: block; padding: 0 4px; font-size: var(--fs-3); line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-accent); text-shadow: 0 0 3px var(--video-bg), 0 0 3px var(--video-bg); pointer-events: none; }
   html.web:not(.phone) .plpick { flex-wrap: wrap; }
   html.web:not(.phone) .plpick > span { flex: 1 1 100%; }
 }
@@ -422,7 +425,7 @@ html.phone .pagebar #plQ { order: 4; flex: 1 1 100%; width: auto; font-size: var
 }
 /* スマホ: 再生のボタンを1列に収める（右の「拡大」が切れないように） */
 html.phone .cl-prev .pctl { gap: var(--sp-1); padding: 0 var(--sp-2); }
-html.phone .cl-prev .pctl button { padding-left: 6px; padding-right: 6px; }
+html.phone .cl-prev .pctl button { padding-left: 5px; padding-right: 5px; }
 /* スマホ: プレイリストの上の欄は、見出しと追加 → 検索 → 絞る・並べ替え の順 */
 html.phone #plIdxTools > select:not(.sortsel select) { order: 5; flex: 1 1 100%; }
 html.phone #tab-playlists .pagebar .sortsel { order: 6; }
@@ -439,4 +442,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

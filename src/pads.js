@@ -45,11 +45,11 @@ const KFRPads = (() => {
 
   /** ボタンの名前・元の色・キー */
   function info(g, it) {
-    if (it.t === 'text') return { name: it.name, color: '#6E7891', key: '' };
-    if (it.t === 'label') { const l = label(it.ref) || {}; return { name: l.name || '', color: (get('labelGroups', l.groupId) || {}).color || '#6E7891', key: l.key || '' }; }
+    if (it.t === 'text') return { name: it.name, color: NO_COLOR, key: '' };
+    if (it.t === 'label') { const l = label(it.ref) || {}; return { name: l.name || '', color: (get('labelGroups', l.groupId) || {}).color || NO_COLOR, key: l.key || '' }; }
     if (it.ref.startsWith('team:')) { const s = it.ref.slice(5); return { name: studyTeams(g)[s], color: sideColor(g, s), key: s === 'A' ? '1' : '2' }; }
     const c = code(it.ref) || {};
-    return { name: c.name || '', color: c.color || '#6E7891', key: c.key || '' };
+    return { name: c.name || '', color: c.color || NO_COLOR, key: c.key || '' };
   }
 
   // ---------------------------------------------------------------- 描く
@@ -332,7 +332,7 @@ const KFRPads = (() => {
         if (a === 'cancel') return cancel();
         if (a === 'save') return save(id || rid());
         if (a === 'copy') { if (E.name === src.name) E.name += ' のコピー'; return save(rid()); }
-        if (a === 'del' && await confirmBox(`配置「${src.name}」を削除しますか？`, '使っている人の画面は、標準の並びに戻ります。コード・ラベル・クリップは消えません。')) { del('panels', [id]); close(true); changed('panels'); }
+        if (a === 'del' && await confirmBox(`配置「${src.name}」を削除しますか？`, '使っている人の画面は、標準の並びに戻ります。コード・ラベル・クリップは消えません。⌘Z では戻せません。')) { del('panels', [id]); close(true); changed('panels'); }
       }
       ov.addEventListener('click', (e) => {
         const b = e.target.closest('[data-pa]'); if (b) { b.blur(); return act(b.dataset.pa); }
@@ -468,4 +468,4 @@ const KFRPads = (() => {
   return { current, pick, stops, gridHTML, barHTML, menuItems, canOut, fit, paint, edit, popOut, dock, setUsable, status, isOut: () => !!OUT.win };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

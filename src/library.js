@@ -420,6 +420,7 @@ S.views.library = (() => {
         <button class="btn" id="libAdd" title="チームのフォルダ（Google ドライブ）で共有します。複数のファイルを一緒に選ぶと、1つの試合につなげられます">＋ 試合映像を追加</button>
       </div>
       <div class="lib-dropbar" id="libDropBar" aria-hidden="true">ここにドロップして試合映像を追加（複数選ぶと1つの試合につなげられます）</div>
+      <div class="recent" id="libRecent" role="group" aria-label="最近開いた試合"></div>
       <div id="libBody"></div>`;
     const qEl = $('#libQ');
     qEl.value = query;
@@ -429,6 +430,13 @@ S.views.library = (() => {
       if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); query = ''; qEl.value = ''; render(); }
     });
   }
+  function openGame(id) {
+    const g = game(id); if (!g) return;
+    if (!gameUrl(g)) return toast('チームのフォルダに届くと再生できます');
+    keys.select(id, false); // 戻ったときに、どれを見ていたか分かるように
+    return openAnalyze(id);
+  }
+  const keys = KFRListKeys.create({ box: el, search: '#libQ', items: '#libBody [data-gid]', id: (n) => n.dataset.gid, open: openGame, apply: (v) => { query = v; render(); } });
   let toolsHtml = '';
   function render() {
     buildBar();
@@ -445,6 +453,7 @@ S.views.library = (() => {
     $('#libCount').textContent = filtered ? `${all.length}本のうち ${games.length}本` : `${all.length}本`;
     $('#libQ').hidden = !all.length;
     $('#libSitePending').innerHTML = sitePendingHtml();
+    recentRow($('#libRecent'), filtered ? [] : KFRRecent.pick(recentAll().games, (id) => all.some((g) => g.id === id)).map((id) => { const g = game(id), d = g.date ? ' ' + g.date.slice(5).replace('-', '/') : ''; return { v: id, label: g.title + d, title: `「${g.title}」を開く` }; }));
     const tools = `${all.length > 1 ? `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="libSort">${SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}${all.length && !window.KFR_PHONE ? '<button type="button" class="btn sm sec" id="libCols" aria-haspopup="menu">表示項目 ▾</button>' : ''}${all.length ? viewToggle('library') : ''}`;
     if (tools !== toolsHtml) { $('#libTools').innerHTML = tools; toolsHtml = tools; }
     const dups = dupNotes(all); // 重複の判定は、検索で絞る前の全部で見る
@@ -460,6 +469,7 @@ S.views.library = (() => {
           <button class="btn" id="libAdd2">ファイルを選ぶ</button>`}
         </div>`;
     $('#libBody').innerHTML = noticeHtml + fbarHtml + contentHtml;
+    keys.mark();
     if (!filtered) {
       const gn = deletedCount();
       $('#libBody').insertAdjacentHTML('beforeend', `<p class="libgone"><button class="link" id="libGone">最近削除した試合${gn ? `（${gn}本）` : ''}</button></p>`);
@@ -586,7 +596,7 @@ S.views.library = (() => {
         ${badges ? `<div class="badges">${badges}</div>` : ''}
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
-          <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
+          <button class="btn sm sec row-go" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
           <button class="btn sm sec" data-act="more">編集 ▾</button>
         </div>
       </div>
@@ -620,7 +630,7 @@ S.views.library = (() => {
           ${cols.map((k) => `<span class="gnum${k === 'date' ? ' gdate' : ''}">${esc(colText(k, g, counts))}</span>`).join('')}
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
           <div class="gacts">
-            <button class="btn sm" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
+            <button class="btn sm sec row-go" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
           <button class="btn sm sec" data-act="more">編集 ▾</button>
           </div>
         </div>`;
@@ -820,6 +830,8 @@ S.views.library = (() => {
     const colBtn = e.target.closest('#libCols');
     if (colBtn) return pickCols(colBtn);
     if (e.target.closest('#libGone')) return openDeleted();
+    const rc = e.target.closest('[data-recent]');
+    if (rc) return openGame(rc.dataset.recent);
     if (e.target.closest('#libAttToggle')) { onlyAttention = !onlyAttention; return render(); }
     const th = e.target.closest('[data-sort]');
     if (th) { setSort(KFRGameSearch.nextSort(th.dataset.sort, sortKey())); return render(); }
@@ -829,7 +841,7 @@ S.views.library = (() => {
     if (!card || !act) return;
     const g = game(card.dataset.gid);
     if (!g) return;
-    if (act.dataset.act === 'open') { if (!gameUrl(g)) return toast('チームのフォルダに届くと再生できます'); return openAnalyze(g.id); }
+    if (act.dataset.act === 'open') return openGame(g.id);
     if (act.dataset.act === 'edit') return editGame(g);
     if (act.dataset.act === 'relink') return relinkGame(g);
     if (act.dataset.act === 'detail') return showDetail(g);
@@ -878,7 +890,7 @@ S.views.library = (() => {
   setInterval(() => { if (!S.db) return; if (S.tab === 'library' || S.tab === 'analyze') refreshPresent(); else if (S.db.games.some((g) => g.video && (g.video.next || g.video.prev))) finishTrims(); }, 15000);
   api.on('menu', (m) => { if (m === 'import') api.pickVideos().then(importFiles, (err) => toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000)); });
 
-  return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
+  return { render, show: () => { render(); keys.select(keys.current()); refreshLocal(); refreshPresent(); }, onKey: keys.onKey, find: keys.find, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

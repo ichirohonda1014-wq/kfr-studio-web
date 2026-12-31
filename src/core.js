@@ -24,6 +24,8 @@ const S = {
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 色が決まっていないものの予備の灰と、Instagram の色（styles.css の --ig と同じ値）。ここ以外に書かない
+const NO_COLOR = '#6E7891', IG_COLOR = '#E1306C';
 const rid = () => Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -60,6 +62,20 @@ const skipCuts = (g, showAll) => (showAll ? gameRemoved(g) : gameCuts(g));
 /** クリップだけをアップロードしたときの入れ物（試合映像の一覧には出さない） */
 const isSingle = (g) => !!g && g.kind === 'single';
 const realGames = () => S.db.games.filter((g) => !isSingle(g));
+
+// ---- 「最近」の行（決まりは src/recent.js）。同じ端末を別の人が使っても混ざらないよう、チームのフォルダと人ごとに分ける
+const recentKey = () => `kfr.recent|${S.team.dir || ''}|${S.me || ''}`;
+/** 端末から読めないときは空（行を出さない） */
+function recentAll() { try { return KFRRecent.read(localStorage.getItem(recentKey())); } catch (_) { return KFRRecent.read(''); } }
+/** 開いた・使ったものを覚える。端末に書けなくても、ほかの動きは止めない */
+function recentPush(kind, item, same) {
+  try { const all = recentAll(), next = KFRRecent.push(all, kind, item, same); if (next !== all) localStorage.setItem(recentKey(), JSON.stringify(next)); } catch (_) { /* 覚えないだけ */ }
+}
+/** 1行の中身を box に入れる。items: [{ v: data-recent の値, label, title }]。空なら行ごと消える */
+function recentRow(box, items) {
+  const html = items.length ? `<span class="rc-h">最近</span>${items.map((x) => `<button type="button" class="btn xs sec" data-recent="${esc(x.v)}" title="${esc(x.title || x.label)}">${esc(x.label)}</button>`).join('')}` : '';
+  if (box && box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+}
 const gameLabel = (g) => (!g ? '' : isSingle(g) ? `アップロード${g.opponent ? ' ・ vs ' + g.opponent : ''}` : g.title || '');
 /** 単体クリップの Instagram リール・投稿情報（src/pbcore.js に委譲） */
 const clipReel = (c) => (window.KFRPlaybook ? window.KFRPlaybook.clipReel(c) : null);
@@ -227,7 +243,7 @@ function clipTitle(c) {
   const r = clipReel(c);
   return [cd ? cd.name : c.side ? clipTeam(c) : r ? reelLabel(r) : 'クリップ', ...ls].join(' ');
 }
-const clipColor = (c) => (c && c.side && !code(c.codeId) ? sideColor(game(c.gameId), c.side) : (code(c.codeId) || {}).color || (isReelClip(c) ? '#E1306C' : '#6E7891'));
+const clipColor = (c) => (c && c.side && !code(c.codeId) ? sideColor(game(c.gameId), c.side) : (code(c.codeId) || {}).color || (isReelClip(c) ? IG_COLOR : NO_COLOR));
 
 /** チームのフォルダ内の相対パス → このPCのパス */
 const teamPath = (rel) => (rel && S.team.dir ? S.team.dir + '/' + rel : '');
@@ -455,8 +471,25 @@ function runHistory(back, step) {
   if (S.tab === 'analyze' && back1.length === 1) S.views.analyze.showRestored(back1[0].id);
   toast(`${KFRHistory.describe(r.step)}を${back ? '取り消しました' : 'やり直しました'}`);
 }
-/** 「元に戻す」ボタン付きの知らせ（直前の操作の分） */
-function undoToast(msg, step = HISTORY.commit()) { toast(msg, '', 7000, step ? ['元に戻す', () => runHistory(true, step)] : null); }
+/** 今の画面で ⌘Z が使えるか（スマホにはキーボードがない） */
+const undoKeyHere = () => HISTORY_TABS.includes(S.tab) && !window.KFR_PHONE;
+/** 戻し方の文。戻せる削除の知らせ・確認は、すべてこの言い方にそろえる */
+const undoHint = () => (undoKeyHere() ? `${comboLabel('Meta+z')} で元に戻せます` : 'すぐ後なら「元に戻す」で戻せます');
+/** 「元に戻す」ボタン付きの知らせ（直前の操作の分）。「⌘Z で元に戻せます」はここで付けるので、msg には書かない */
+function undoToast(msg, step = HISTORY.commit(), run = () => runHistory(true, step)) {
+  toast(step && undoKeyHere() ? `${msg}（${undoHint()}）` : msg, '', 10000, step ? ['元に戻す', run] : null);
+}
+/**
+ * 消す前の確認。⌘Z で戻せるので聞かずに true。選手に見せているものが入っているときだけ確かめる
+ * （戻すまでの間に反映すると、選手の画面から消えるため）
+ */
+async function okToDelete(coll, ids, title, body = '', must = false) { // must: 選手に見せていなくても確かめる（消せないものが混ざっているとき）
+  const n = KFRSite.shownToPlayers(S.db, coll, ids).length;
+  if (!n && !must) return true;
+  if (!n) return confirmBox(title, `${body}${undoHint()}。`);
+  const which = ids.length > 1 ? `うち${n}${coll === 'clips' ? '本' : '件'}は、` : '';
+  return confirmBox(title, `${which}選手に見せる設定になっています。次に選手に反映すると、選手の画面からも消えます。${body}${undoHint()}。`);
+}
 /** ⌘Z・⌘⇧Z なら実行して true */
 function historyKey(e) {
   const c = comboOf(e);
@@ -472,13 +505,15 @@ function wasDeleted(coll, id) {
   return Object.values(TEAM.files).some((d) => d && d.rec && d.rec[k] && Array.isArray(d.rec[k]._del) && d.rec[k]._del[0]);
 }
 
-/** 消してよいか。クリップ・プレイリストは作った人かコーチ・管理者（クリップはその試合を追加した人も）。決まりは src/merge.js と同じ */
+/** 消してよいか。クリップ・プレイリスト・共有した絞り込みは作った人かコーチ・管理者（クリップはその試合を追加した人も）。決まりは src/merge.js と同じ */
 function canDelete(coll, it) {
   if (!it) return false;
-  if (coll !== 'clips' && coll !== 'playlists') return true;
+  if (!['clips', 'playlists', 'filters'].includes(coll)) return true;
   if (isCoach() || lc(it.createdBy) === S.me) return true;
   return coll === 'clips' && lc((game(it.gameId) || {}).createdBy) === S.me;
 }
+/** 選んだクリップのうち、何本に効くか（op: del / vis / export。決まりは src/bulkplan.js） */
+const bulkPlan = (op, ids) => KFRBulkPlan.plan(op, ids, { get: (id) => get('clips', id), me: S.me, canDelete: (c) => canDelete('clips', c), isReel: isReelClip });
 /** 消せるものだけに絞る。他の人が作ったものが混ざっていたら知らせる */
 function deletable(coll, ids) {
   const ok = ids.filter((id) => canDelete(coll, get(coll, id)));
@@ -493,7 +528,7 @@ function deletable(coll, ids) {
 
 function del(coll, ids) {
   if (permissionDenied(coll)) return;
-  if (coll === 'clips' || coll === 'playlists') ids = ids.filter((id) => canDelete(coll, get(coll, id)));
+  if (['clips', 'playlists', 'filters'].includes(coll)) ids = ids.filter((id) => canDelete(coll, get(coll, id)));
   if (!ids.length) return;
   const set = new Set(ids);
   const ops = ids.map((id) => ({ coll, id, del: true }));
@@ -1034,7 +1069,7 @@ function popMenu(anchor, items) {
     m.className = 'pop'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map((it, i) => it.sep ? '<div class="pop-sep"></div>' :
       it.head ? `<div class="pop-head">${esc(it.head)}</div>` :
-      `<button data-i="${i}" role="menuitem"${it.danger ? ' class="pop-danger"' : ''}${it.checked ? ' aria-current="true"' : ''}${it.disabled ? ' disabled' : ''}${it.title ? ` title="${esc(it.title)}"` : ''}>${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
+      `<button data-i="${i}" role="menuitem"${it.danger ? ' class="pop-danger"' : ''}${it.checked ? ' aria-current="true"' : ''}${it.disabled ? ' disabled' : ''}${it.title ? ` title="${esc(it.title)}"` : ''}>${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.sub ? `<small class="pop-sub">${esc(it.sub)}</small>` : ''}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     const mh = m.offsetHeight, mw = m.offsetWidth;
@@ -1061,7 +1096,7 @@ function labelPicker(anchor, clipIds) {
     const multi = labelSets().length > 1;
     const groups = labelSets().flatMap((st) => setGroups(st.id).map((g) => [{ ...g, name: multi ? `${st.name}／${g.name}` : g.name }, S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder)]));
     const loose = S.db.labels.filter((l) => !get('labelGroups', l.groupId)).sort(byOrder);
-    if (loose.length) groups.push([{ id: '', name: 'その他', color: '#6E7891' }, loose]);
+    if (loose.length) groups.push([{ id: '', name: 'その他', color: NO_COLOR }, loose]);
     if (!groups.some(([, ls]) => ls.length)) { toast('ラベルは「設定」タブで追加できます'); return resolve(0); }
     // 状態: all（全部に付ける）/ none（全部から外す）/ some（今のまま）
     const st = {};
@@ -1076,7 +1111,7 @@ function labelPicker(anchor, clipIds) {
     const draw = () => {
       m.innerHTML = `<div class="lp-h"><b>${clips.length > 1 ? `${clips.length}本の` : ''}ラベル</b><small>欄外をクリックで反映、Esc で取り消し</small></div>
         ${groups.filter(([, ls]) => ls.length).map(([g, ls]) => `<div class="lp-g"><div class="pop-head">${esc(g.name)}${g.exclusive ? '（どれか1つ）' : ''}</div>
-          <div class="lp-items">${ls.map((l) => `<button class="lp-i ${st[l.id]}" data-l="${l.id}" aria-pressed="${st[l.id] === 'all' ? 'true' : st[l.id] === 'some' ? 'mixed' : 'false'}" style="--c:${esc(g.color || '#6E7891')}"><span class="lp-box">${st[l.id] === 'all' ? '✓' : st[l.id] === 'some' ? '−' : ''}</span>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div></div>`).join('')}
+          <div class="lp-items">${ls.map((l) => `<button class="lp-i ${st[l.id]}" data-l="${l.id}" aria-pressed="${st[l.id] === 'all' ? 'true' : st[l.id] === 'some' ? 'mixed' : 'false'}" style="--c:${esc(g.color || NO_COLOR)}"><span class="lp-box">${st[l.id] === 'all' ? '✓' : st[l.id] === 'some' ? '−' : ''}</span>${esc(l.name)}${l.key ? `<kbd>${esc(l.key.toUpperCase())}</kbd>` : ''}</button>`).join('')}</div></div>`).join('')}
         <div class="lp-f"><button class="link" data-lp="none">すべて外す</button><div class="hspacer"></div><button class="btn sm" data-lp="done" title="欄の外を押しても同じ。Esc で取り消し">完了</button></div>`;
     };
     draw();
@@ -1146,12 +1181,12 @@ let jobTimer = null, jobsOpen = false;
 /** 上には1つにまとめて出し（押すと全部の一覧）、いくつ動いていても「モード」の字を押しつぶさない */
 function renderJobs() {
   const el = $('#jobs');
-  const now = Date.now(), list = KFRJobInfo.order(Object.values(JOBS)), top = list[0];
+  const now = Date.now(), list = KFRJobInfo.order(Object.values(JOBS)), top = list[0], stay = KFRJobInfo.stay(list, !!window.KFR_WEB);
   if (!top) jobsOpen = false;
-  el.innerHTML = !top ? '' : `<button class="job-sum ${top.state}" data-jobs aria-expanded="${jobsOpen}" title="${esc(`${top.label}\n${KFRJobInfo.text(top, now)}\n（押すと一覧と中止）`)}">
+  el.innerHTML = !top ? '' : `<button class="job-sum ${top.state}" data-jobs aria-expanded="${jobsOpen}" title="${esc(`${top.label}\n${KFRJobInfo.text(top, now)}${stay ? `\n${stay.text}` : ''}\n（押すと一覧と中止）`)}">
       <b>${top.state === 'queued' ? '待機' : top.state === 'error' ? '失敗' : Math.round((top.ratio || 0) * 100) + '%'}</b>
-      <span class="job-l">${esc(top.label)}<small>${esc(KFRJobInfo.text(top, now))}</small></span>${list.length > 1 ? `<i>${list.length}件</i>` : ''}</button>
-    ${jobsOpen ? `<div class="job-list">${list.map((j) => `<div class="job ${j.state}">
+      <span class="job-l">${esc(top.label)}<small>${esc(KFRJobInfo.text(top, now))}</small></span>${list.length > 1 ? `<i>${list.length}件</i>` : ''}${stay ? `<em class="job-stay${stay.front ? ' front' : ''}"><u aria-hidden="true">${stay.front ? '!' : 'i'}</u><span>${esc(stay.short)}</span></em>` : ''}</button>
+    ${jobsOpen ? `<div class="job-list">${stay ? `<div class="job-note${stay.front ? ' front' : ''}">${esc(stay.text)}</div>` : ''}${list.map((j) => `<div class="job ${j.state}">
       <div class="job-l">${esc(j.label)}<small>${esc(KFRJobInfo.text(j, now))}</small><div class="job-bar"><i style="width:${Math.round((j.ratio || 0) * 100)}%"></i></div>
         ${j.state === 'error' && (j.retry || j.goto) ? `<div class="job-acts">${j.retry ? `<button type="button" class="btn xs" data-jretry="${j.id}">${esc(j.retryLabel || 'やり直す')}</button>` : ''}${j.goto ? `<button type="button" class="btn xs sec" data-jgoto="${j.id}">${esc(j.gotoLabel || '画面を開く')}</button>` : ''}</div>` : ''}
       </div>
@@ -1263,11 +1298,11 @@ const clipDests = () => [{ label: 'プレイリストへ…', value: 'pl' },
   ...(S.views.playbook && S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : []),
   ...(isCoach() && S.views.share ? [{ label: '選手に送る…', value: 'send' }] : [])];
 const addClipsLabel = () => (clipDests().length > 1 ? '追加する ▾' : 'プレイリストへ');
-async function addClipsMenu(anchor, ids, name = '') {
+async function addClipsMenu(anchor, ids, name = '', listName = name) { // listName: 新しいプレイリストの名前の最初の値
   if (!ids.length) return;
   const dests = clipDests();
   const v = dests.length > 1 ? await popMenu(anchor, [{ head: `${ids.length}本を追加` }, ...dests]) : 'pl';
-  if (v === 'pl') return addToPlaylistMenu(anchor, ids, name);
+  if (v === 'pl') return addToPlaylistMenu(anchor, ids, name || listName);
   if (v === 'pb' || v === 'send') document.querySelectorAll('video').forEach((x) => x.pause()); // 次の画面が前に出るので止める
   if (v === 'pb') return S.views.playbook.addFrom(ids.map((id) => ({ k: 'clip', id })));
   if (v === 'send') return S.views.share.sendClips(anchor, ids, name);
@@ -1285,11 +1320,13 @@ async function addToPlaylistMenu(anchor, clipIds, newName = '') { // newName: �
     [pl] = put('playlists', { name, items: [], visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() });
   } else pl = get('playlists', v);
   const items = [...(pl.items || [])];
-  let n = 0;
-  for (const id of clipIds) if (!items.includes(id)) { items.push(id); n++; }
+  let n = 0; const dup = [];
+  for (const id of clipIds) if (!items.includes(id)) { items.push(id); n++; } else dup.push(id);
   put('playlists', { id: pl.id, items, updatedAt: Date.now() });
+  const step = HISTORY.commit();
   const priv = clipIds.filter((id) => isPrivate(get('clips', id))).length;
   toast(`「${pl.name}」に${n}本追加しました${n < clipIds.length ? `（${clipIds.length - n}本は追加済み）` : ''}${priv && !isPrivate(pl) ? `。うち「自分だけ」の${priv}本は、他のメンバーのプレイリストには表示されません` : ''}`, '', priv && !isPrivate(pl) ? 7000 : 3000);
+  return { name: pl.name, n, dup, step };
 }
 
 /** 入力欄にフォーカスがあるか（ショートカットを無効にする判定） */
@@ -1397,7 +1434,7 @@ function setupBannerItems() {
   try { if (localStorage.getItem(key) === todo.map((x) => x.id).join(',')) return []; } catch (_) {}
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
   return [{ kind: 'info', html: `<b>はじめの設定が ${todo.length}件残っています</b>（${todo.map((x) => esc(x.title)).join('・')}）。`,
-    btns: btn('setup', '手順を見る', false) + btn('setupDismiss', '閉じる') }];
+    btns: btn('setup', '手順を見る') + btn('setupDismiss', '閉じる') }];
 }
 function healthItems() {
   const h = S.health; if (!h) return [...handoverItems(), ...setupBannerItems()];
@@ -1536,11 +1573,11 @@ document.addEventListener('click', async (e) => {
  */
 const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレイリスト', teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット',
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
-  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行', plays: 'プレーボードのプレー' };
+  sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行', plays: 'プレーボードのプレー', filters: '共有した絞り込み' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', opened: 'プレーブックに入れて公開', coachOnly: 'コーチだけ', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
-  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: '分析のモード', video: '映像', caption: 'キャプション', text: '本文', styles: '書式', links: '映像リンク' };
+  cond: '条件', codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: '分析のモード', video: '映像', caption: 'キャプション', text: '本文', styles: '書式', links: '映像リンク' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
-  admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
+  admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの', own: '作った人だけが変えられるもの' };
 const fmtWhen = (t) => (t ? new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
 function auditItemName(k) {
@@ -1634,4 +1671,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

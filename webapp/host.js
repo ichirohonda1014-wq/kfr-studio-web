@@ -996,7 +996,7 @@
   function job(id, patch) { if (id) emit('job', { id, ...patch }); }
 
   // ---------------------------------------------------------------- 変換・つなげる・送る用の切り出し（webapp/convert.js。v2.2）
-  const KEEP = '画面を閉じると止まります';
+  const KEEP = 'タブを閉じると止まります';
   const pct = (r) => Math.round(r * 100) + '%';
   /** Google ドライブの映像を、必要な所だけ読む（convert.js の読み込み元） */
   async function driveSrc(rel) {
@@ -1227,7 +1227,7 @@
     return runJob(jobId, label, async (cancelled) => {
       const direct = await canCompose(items, seen);
       for (let i = 0; i < items.length; i++) {
-        const it = items[i], show = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}  ${it.title}${m ? '  ' + m : ''}（${KEEP}）` });
+        const it = items[i], show = (r, m) => job(jobId, { ratio: (i + r) / items.length, message: `${i + 1}/${items.length}  ${it.title}${m ? '  ' + m : ''}（${KEEP}）`, ...(direct ? {} : { keep: 'front' }) });
         if (!direct) { stopIf(cancelled); const r = await recordOne([recItem(it)], { preset: '1080p', cancelled, onProgress: (x) => show(x, '録画中') }); outs.push(await saveOut(r.blob, it.title, r.ext, dir)); continue; }
         const made = await inLine(jobId, async () => { stopIf(cancelled); return KFR_CONV.master(await exportSrc(it, seen), it.start, it.end, { cancelled, onProgress: show }); });
         outs.push((await saveMade(made, it.title, dir)).output);
@@ -1241,7 +1241,7 @@
     return KFR_REC.record(items, opts);
   }
   async function recordJob(jobId, label, items, opts, name, to) {
-    job(jobId, { state: 'running', ratio: 0, message: '再生しながら録画しています（この画面を開いたままにしてください）', label });
+    job(jobId, { state: 'running', ratio: 0, message: '再生しながら録画しています', label, keep: 'front' });
     try {
       const r = await recordOne(items, { ...opts, cancelled: () => !!JOBC[jobId], onProgress: (x, m) => job(jobId, { ratio: x, message: `録画中 ${Math.round(x * 100)}%  ${m || ''}` }) });
       const file = await saveOut(r.blob, name, r.ext, to);
@@ -1425,4 +1425,4 @@
   };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

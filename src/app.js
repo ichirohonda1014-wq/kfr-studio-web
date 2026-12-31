@@ -74,23 +74,29 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
   ]];
   const used = new Set(km.flatMap((a) => [a.key, a.back, a.fwd]).filter(Boolean)); // 映像の操作に割り当てたキーは、そちらが先に働く
   const free = (rows) => rows.filter(([, , ...keys]) => !keys.some((k) => used.has(k))).map(([k, d]) => [k, d]);
+  /** 一覧の画面で共通のキー（src/listkeys.js） */
+  const listKeys = (what, open = '開く') => [[L('Meta+f'), '検索欄へ'], ['検索欄で ↓ か Return', '一番上の結果を選ぶ'], ['↑ / ↓', `前 / 次の${what}を選ぶ`], ['Return', `選んだ${what}を${open}`], ['Esc', '選ぶのをやめる']];
   const own = {
+    library: () => [['試合映像', [...listKeys('試合'), [L('Meta+1'), '分析から一覧に戻る（開いていた試合が選ばれています）']]]],
+    share: () => [['選手に送る', listKeys('選手ページ', '出す')]],
     analyze: () => [['分析', [
       ['コードのキー', 'コードボタンを押す（キーはボタンに出ています）'], ['ラベルのキー', '選んでいる・記録中のクリップにラベルを付ける / 外す'],
       ...free([['1 / 2', 'フィルムスタディのチームのボタン', '1', '2']]),
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップ'], ['Return', '選んでいるレーンの編集'], [L('Meta+e'), 'ラベルを選ぶ'], [L('Meta+a'), '全部選ぶ'],
       [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んでいるクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
-      ...free([[pair('Shift+i', 'Shift+o'), '選んでいるクリップの開始 / 終了を、今の位置に', 'Shift+i', 'Shift+o'], ['P', '選んでいるクリップを再生', 'p'], ['J / K / L', '遅くする / 止める / 速くする', 'j', 'k', 'l']]),
+      ...free([[pair('Shift+i', 'Shift+o'), '選んでいるクリップの開始 / 終了を、今の位置に', 'Shift+i', 'Shift+o'], ['[ / ]', '選んでいるクリップの開始を 0.5秒 前 / 後へ', '[', ']'], ['⇧[ / ⇧]', '選んでいるクリップの終了を 0.5秒 前 / 後へ', 'Shift+[', 'Shift+]', 'Shift+{', 'Shift+}'], ['P', '選んでいるクリップを再生', 'p'], ['⇧P', '最後に作ったクリップを選んで再生', 'Shift+p'], ['J / K / L', '遅くする / 止める / 速くする', 'j', 'k', 'l']]),
       [web && matchMedia('(pointer: coarse)').matches ? '指で横になぞる / 2本指でつまむ' : '2本指で横 / 縦・ピンチ', 'タイムラインの表示を移動 / 拡大・縮小'], ['⇧クリック', 'クリップを複数選択'],
       [pair('Meta+Shift+,', 'Meta+Shift+.'), '映像とタイムラインの大きさを変える'],
     ]], video('映像')],
     clips: () => [['クリップ', [
+      [L('Meta+f'), '検索欄へ'], ['検索欄で ↓ か Return', '一番上の結果を選んで再生'],
       ['↑ / ↓', '前 / 次のクリップを選んで再生'], [pair('Shift+ArrowUp', 'Shift+ArrowDown'), '続けていくつも選ぶ'], ['Return', '選んだクリップを再生'],
       [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ'], ['X', '大きく表示する / 閉じる'], [L('Meta+a'), '全部選ぶ'], [L('Meta+e'), 'ラベルを選ぶ'],
       [L('Meta+Alt+v'), 'プレイリストへ'], ['Delete', '選んだクリップを削除'], undo, ['Esc', '選ぶのをやめる'],
     ]], video('映像', false)],
-    playlists: () => [['プレイリストの中', [
-      [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ（再生しているとき）'], ['Delete', '選んだクリップをプレイリストから外す'], undo, ['Esc', '一覧に戻る'],
+    playlists: () => [['プレイリストの一覧', listKeys('プレイリスト')], ['プレイリストの中', [
+      [pair('Tab', 'Shift+Tab'), '次 / 前のクリップへ（再生しているとき）'], ['Delete', '選んだクリップをプレイリストから外す'],
+      [pair('Meta+Shift+ArrowLeft', 'Meta+Shift+ArrowRight'), 'クリップを行の中で 前 / 後ろへ'], [pair('Meta+Shift+ArrowUp', 'Meta+Shift+ArrowDown'), 'クリップのある行を 上 / 下へ'], undo, ['Esc', '一覧に戻る'],
     ]], video('映像')],
     live: () => [['ライブコーディング（記録の画面）', [
       ['コード・ラベルのキー', 'ボタンに出ているキーで記録する'], [L('Meta+Enter'), '目印を残す'], [pair('Meta+z', 'Meta+Shift+z'), '1つ前に戻す / やり直す（押し間違いに）'],
@@ -98,15 +104,16 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
       ['A S D F Z V', '始まり方（速攻・ハーフ・ATO・サイド・エンド・2次攻撃）'], ['J K M ,', '守り方（マンツー・2-3ゾーン・マッチアップ・プレス。守備のとき）'],
       ['Shift と Z / X / C', '打った形（ワイドオープン・コンテスト・タフ）'], ['Shift と E / R / T', '終わり方（FT・TOV・ファウル）'], ['1 〜 5', 'PnR・DHO の直後だけ、相手の守り'],
     ]]],
-    settings: () => (isCoach() ? [['コード・ラベルの設定', [undo]]] : []),
-    playbook: () => [['プレーブックを書く', [
+    settings: () => (isCoach() ? [['コード・ラベルの設定', [undo, [`${L('Meta+c')} / ${L('Meta+x')} / ${L('Meta+v')}`, 'ラベル: 選んだ列・ラベルをコピー / カット / 貼り付け'], ['Esc', 'ラベル: 選ぶのをやめる']]]] : []),
+    playbook: () => [['プレーブックの一覧', listKeys('冊')], ['プレーブックを書く', [
+      [L('Meta+f'), '中身を検索'],
       ['Return', '次の行'], [L('Shift+Enter'), '見出しのすぐ下に本文の行'], [pair('Tab', 'Shift+Tab'), '段を下げる / 上げる'], [`${L('Meta+Alt+1')} 〜 4`, '見出し1〜4にする'], [L('Meta+Alt+0'), '本文にする'],
       [pair('Meta+b', 'Meta+u'), '太字 / 下線'], [pair('Meta+Shift+c', 'Meta+Shift+h'), '文字の色 / ハイライト'], [L('Meta+\\'), '書式をクリア'],
       [pair('Meta+Shift+8', 'Meta+Shift+7'), '箇条書き / 番号付きリスト'], ['# 〜 #### ・ - ・ 1. + Space', '行頭で見出し・リストに変換'],
-      ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], ['映像の行で ⌫', 'その映像・図の行を消す'], undo, ['Esc', '書くのを終える・映像を閉じる'],
+      ['行の頭で ⌫', 'リストを外す・本文にする・前の行とつなげる'], ['映像の行で ⌫', 'その映像・図の行を消す'], undo, ['Esc', '書くのを終える・映像を閉じる（何もなければ一覧に戻る）'],
     ]], video('映像（開いているとき）')],
-    playboard: () => [['プレーボード（プレーを開いているとき）', [
-      ['Space', '再生・停止'], ['← / →', '前 / 次のフレーム'], ['Delete', '選んだ線・文字・エリアを消す（選手はコートの外へ）'], undo, ['Esc', '選ぶのをやめる'],
+    playboard: () => [['プレーボードの一覧', listKeys('プレー')], ['プレーボード（プレーを開いているとき）', [
+      ['Space', '再生・停止'], ['← / →', '前 / 次のフレーム'], ['Delete', '選んだ線・文字・エリアを消す（選手はコートの外へ）'], undo, ['Esc', '選ぶのをやめる（何も選んでいなければ一覧に戻る）'],
     ]]],
   }[tab];
   const modes = player ? ['library', 'clips', 'playlists', 'live'] : MODE_KEYS; // 選手は使える画面の番号だけ
@@ -115,6 +122,12 @@ function keyGuide(tab, km, { player = false, web = false } = {}) {
     [player ? modes.map(modeKeyText).join(' ') : `${L('Meta+1')} 〜 8`, modes.map((m) => NAMES[m]).join('・')],
     [L('Meta+,'), '設定'], ...(web ? [[`${L('Alt+1')} 〜 8・${L('Alt+,')}`, 'ブラウザが上のキーを使うときは、こちらでも同じ']] : []),
     [L('Meta+o'), '試合映像を追加'], ['?（⇧/）', 'この早見表'], ['↑ / ↓ ・ Return ・ Esc', 'メニューを開いているとき: 選ぶ・決定・閉じる'],
+  ]], ['間違えたとき', [
+    ...(HISTORY_TABS.includes(tab) ? [undo] : [['知らせの「元に戻す」', '消した直後なら、画面の下の知らせのボタンで戻せる']]),
+    ['戻せるもの', '開いている間の自分の操作（クリップ・プレイリスト・プレーブック・プレーボード・コード/ラベルの設定）。その後に変わった所は上書きしない'],
+    ...(tab === 'live' ? [['⌘Z', 'この画面では、記録を1つ前に戻す']] : []),
+    ['試合を消した', '試合映像の一番下の「最近削除した試合」から、30日以内なら戻せる'],
+    ['戻せないもの', '選手への反映・アップロードした映像の削除・チームの削除など。実行する前に「⌘Z では戻せません」と出る'],
   ]]];
 }
 async function openKeyGuide() {
@@ -122,7 +135,7 @@ async function openKeyGuide() {
   const name = S.tab === 'settings' ? '設定' : S.tab === 'live' ? 'ライブコーディング' : b ? b.textContent : '';
   const r = await modal(`キーボード操作の早見表${name ? `（${name}）` : ''}`, `<div class="kguide">${keyGuide(S.tab, keymap(), { player: S.role === 'player', web: !!window.KFR_WEB })
     .map(([h, rows]) => `<section><h4>${esc(h)}</h4><dl>${rows.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></section>`).join('')}</div>
-    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。<br>⌘Z（元に戻す）は、開いている間のクリップ・プレイリスト・プレーブック・プレーボード・コード/ラベル設定の編集に使えます（試合の削除は一覧下の「最近削除した試合」、映像の書き出しや選手への反映、アップロードした映像の削除は対象外です）。</p>`,
+    <p class="muted small">文字を入れているときは、文字の入力が優先されます。映像の操作のキーと速さは、設定の「キーボード操作」で変えられます。</p>`,
   [['set', 'キーを変える…', 'sec'], ['ok', '閉じる', '']], { width: 820 });
   if (r.act === 'set') S.views.settings.open('keys');
 }
@@ -238,6 +251,12 @@ function boot(data) {
 
   document.addEventListener('keydown', (e) => {
     if ($('.ov') || e.isComposing) return;            // モーダル表示中・日本語変換中
+    // ⌘F: その画面の検索欄へ（文字を入れているときも。検索欄が出ていない画面では何もしない）
+    if (cmdKey(e) && !e.shiftKey && !e.altKey && e.code === 'KeyF' && !$('.pop')) {
+      const v = S.views[S.tab];
+      if (v && v.find && v.find()) e.preventDefault();
+      return;
+    }
     // ⌘Z・⌘⇧Z（選択欄などにフォーカスが残っていても効く。文字を入れる欄の中では、文字の取り消し）
     if (!isTextField(document.activeElement) && historyKey(e)) return;
     if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
@@ -272,4 +291,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

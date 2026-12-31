@@ -58,8 +58,10 @@
   }
   const saveLook = () => store('kfr.pb.' + V.book, JSON.stringify({ folded: [...look.folded].filter(block) }));
 
+  let keys = null; // 一覧のキー操作（build で作る）
   function openBook(id) {
     close(); closeVideo();
+    if (keys) keys.select(id, false);
     V.mode = 'edit'; V.book = id; V.now = ''; V.sel = new Set(); V.anchor = ''; V.find = { q: '', id: '', s: -1 }; V.here = '';
     const q = $('#pbQ'); if (q) q.value = '';
     store('kfr.pb.book', id);
@@ -69,7 +71,7 @@
   function openList() {
     close(true); closeVideo();
     V.mode = 'list'; V.picking = false; V.sel = new Set();
-    render();
+    render(); if (keys) keys.select(keys.current());
   }
 
   // ------------------------------------------------------------------ 記録に書く
@@ -187,7 +189,7 @@
     V.keep = { ...block(id) };
     HISTORY.commit();
   }
-  const undoToast = (msg, step) => toast(msg, '', 6000, step ? ['元に戻す', () => undo(true, step)] : null);
+  const undone = (msg, step) => undoToast(msg, step || null, () => undo(true, step)); // 書いている途中の行を閉じてから戻す
   function undo(back, step) {
     if (V.ed && !step && (back ? V.localUndo.length : V.localRedo.length)) {
       const from = back ? V.localUndo : V.localRedo, to = back ? V.localRedo : V.localUndo;
@@ -240,6 +242,7 @@
 
   function build() {
     el = $('#tab-playbook');
+    keys = KFRListKeys.create({ box: el, search: '#pbListQ', items: '#pbIndex [data-open-book]', id: (n) => n.dataset.openBook, open: openBook });
     const ic = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
     const IC = {
       undo: ic('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/>'),
@@ -372,7 +375,7 @@
       const st = bookStats(b, byBook.get(b.id)), k = bookKind(b);
       return `<div class="pb-card" data-open-book="${esc(b.id)}">
         <div class="pb-card-top">
-          <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
+          <span class="bdg${k === 'stock' ? ' sub' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
           ${pubBadge('book', b)}
           <div class="hspacer"></div>
           <button class="ib pb-card-more" data-pb="card-menu" data-book="${esc(b.id)}" title="操作" aria-label="この冊の操作">⋯</button>
@@ -387,7 +390,7 @@
     const listRow = (b) => {
       const st = bookStats(b, byBook.get(b.id)), k = bookKind(b);
       return `<div class="pb-lrow" data-open-book="${esc(b.id)}">
-        <span class="bdg${k === 'stock' ? ' warn' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
+        <span class="bdg${k === 'stock' ? ' sub' : ''}">${k === 'stock' ? 'スペシャル・ストック' : '基本'}</span>
         <b class="pb-lrow-name">${esc(b.name || '名前のない冊')}</b>
         ${pubBadge('book', b)}
         <span class="muted small pb-lrow-meta">${metaBadges(b, st).join(' ・ ')}</span>
@@ -437,6 +440,7 @@
       });
       if (focusQ) { qIn.focus(); if (selPos) qIn.setSelectionRange(selPos[0], selPos[1]); }
     }
+    if (keys) keys.mark();
   }
 
   function render() {
@@ -1196,7 +1200,7 @@
       const toOn = ids.filter((id) => !hid.has(id));
       if (!toOn.length) return;
       const step = saveAs(toOn.map((id) => ({ id, coachOnly: true })));
-      return undoToast(`${toOn.length}行を「コーチだけ」にしました（選手サイトに出ません）`, step);
+      return undone(`${toOn.length}行を「コーチだけ」にしました（選手サイトに出ません）`, step);
     }
     const inside = new Set(PB.withInside(list, ids)); // 見出しを外したら、その中の「コーチだけ」はそのまま残す
     const on = ids.filter((id) => block(id).coachOnly), after = list.map((b) => (on.includes(b.id) ? { ...b, coachOnly: false } : b));
@@ -1204,8 +1208,8 @@
     const left = PB.hiddenIds(after);
     if (ids.some((id) => left.has(id))) return toast('上の見出しが「コーチだけ」なので、この行も選手には出ません。出すには、上の見出しの「コーチだけ」を外してください', '', 8000);
     const n = [...inside].filter((id) => left.has(id)).length;
-    if (n) return undoToast(`「コーチだけ」を外しました（中に「コーチだけ」の行が、あと${n}行あります）`, step);
-    if (on.length) undoToast(`${on.length}行の「コーチだけ」を外しました`, step);
+    if (n) return undone(`「コーチだけ」を外しました（中に「コーチだけ」の行が、あと${n}行あります）`, step);
+    if (on.length) undone(`${on.length}行の「コーチだけ」を外しました`, step);
   }
   /** 選手サイトでの見え方（見せる設定でない冊も）。公開用のファイルと同じ中身から作る */
   function preview(bookId) {
@@ -1306,7 +1310,7 @@
     const next = blocks()[Math.max(0, i - 1)];
     V.now = next ? next.id : '';
     renderMarks();
-    undoToast(`${gone.length}行を消しました`, step);
+    undone(`${gone.length}行を消しました`, step);
   }
 
   function removeMedia(id) {
@@ -1319,7 +1323,7 @@
     const next = blocks()[Math.max(0, i - 1)];
     if (!V.now && next) V.now = next.id;
     renderMarks();
-    undoToast('映像・図を消しました', step);
+    undone('映像・図を消しました', step);
   }
   async function bookMenu(anchor, bookId) {
     const b = get('playbooks', bookId || V.book); if (!b) return;
@@ -1348,11 +1352,11 @@
     }
     if (v === 'del') {
       const rows = PB.blocksOf(S.db.pbBlocks, b.id).map((x) => x.id);
-      if (!await confirmBox(`「${b.name}」を消しますか？`, `中の ${rows.length}行も一緒に、全員の画面から消えます。すぐ後なら「元に戻す」で戻せます。`, '消す')) return;
+      if (!await okToDelete('playbooks', [b.id], `「${b.name}」を消しますか？`, `中の ${rows.length}行も一緒に消えます。`)) return;
       if (V.book === b.id) close();
       HISTORY.commit();
       together(() => { if (rows.length) del('pbBlocks', rows); del('playbooks', [b.id]); });
-      undoToast(`「${b.name}」を消しました（⌘Z で元に戻せます）`, HISTORY.commit());
+      undone(`「${b.name}」を消しました${rows.length ? `。中の${rows.length}行も消えました` : ''}`, HISTORY.commit());
     }
   }
   async function newBook(defaultKind) {
@@ -1555,7 +1559,7 @@ ${tocHtml}
         if (V.vid && V.vid.row === rId && V.vid.m.u === b.dataset.u) closeVideo();
         const nextLinks = PB.linksOf(b2).filter((x) => x.u !== b.dataset.u);
         const step = save([{ id: rId, links: nextLinks }]);
-        return undoToast('リンクを消しました', step);
+        return undone('リンクを消しました', step);
       }
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
       if (a === 'fold') return toggleFold(row.dataset.id);
@@ -1695,7 +1699,7 @@ ${tocHtml}
     const step = save([...patches, ...made], swap ? [cur.id] : []);
     const last = made[made.length - 1];
     edit(last.id, last.text.length);
-    undoToast(`${made.length}行を入れました`, step);
+    undone(`${made.length}行を入れました`, step);
   }
   document.addEventListener('paste', (e) => { // 行を開いていないときの貼り付け: 選んだ行の次（なければ最後）へ
     if (S.tab !== 'playbook' || V.mode !== 'edit' || !V.book || $('.ov') || isTextField(document.activeElement)) return;
@@ -1827,7 +1831,7 @@ ${tocHtml}
       const b = block(v.row), links = PB.linksOf(b); if (!b) return;
       closeVideo();
       const step = save([{ id: b.id, links: links.filter((l) => l.u !== v.m.u) }]);
-      undoToast('文字から映像を外しました。文字は残ります', step);
+      undone('文字から映像を外しました。文字は残ります', step);
     }
   }
   /** 開いている映像の欄を、今の記録に合わせる */
@@ -2041,7 +2045,7 @@ ${tocHtml}
       const cur = block(now), t = cur && (cur.text || '');
       if (!cur || t.slice(s, e) !== words) return toast('その間に文字が変わったので、付けませんでした。もう一度選んでください', '', 6000);
       const step = save([{ id: now, links: PB.addLink(PB.linksOf(cur), t, s, e, { u: rid(), ...list[0] }) }]);
-      return undoToast(`「${words}」に${list[0].k === 'play' ? '図' : '映像'}を付けました`, step);
+      return undone(`「${words}」に${list[0].k === 'play' ? '図' : '映像'}を付けました`, step);
     }
     if (place === 'inline' && inText && b) {
       const cur = block(now), t = (cur && cur.text) || '';
@@ -2059,7 +2063,7 @@ ${tocHtml}
       });
       const step = save([{ id: now, text: nextText, links: nextLinks, ...(nextStyles.length || PB.stylesOf(cur).length ? { styles: nextStyles } : {}) }]);
       edit(now, at + ins.length);
-      return undoToast(`文章中に${list.every((m) => m.k === 'play') ? '図' : '映像'}リンクを${list.length}件入れました`, step);
+      return undone(`文章中に${list.every((m) => m.k === 'play') ? '図' : '映像'}リンクを${list.length}件入れました`, step);
     }
     const all = blocks(), i = all.findIndex((x) => x.id === (sel || now)), refRow = i >= 0 ? all[i] : null, at = i < 0 ? all.length : i + 1;
     const indent = refRow && (PB.isBody(refRow) || PB.isMedia(refRow)) ? PB.indentOf(refRow) : 0;
@@ -2067,7 +2071,7 @@ ${tocHtml}
     const step = save([...patches, ...made]);
     edit(made[made.length - 1].id);
     keepInView(V.rows.get(V.now).el);
-    undoToast(`${list.every((m) => m.k === 'play') ? 'プレーの図' : '映像'}を${made.length}行入れました`, step);
+    undone(`${list.every((m) => m.k === 'play') ? 'プレーの図' : '映像'}を${made.length}行入れました`, step);
   }
   /** 映像の行で Return: その下に同じ字下げの本文の行を作る */
   function addBelow(id) {
@@ -2104,8 +2108,16 @@ ${tocHtml}
     canAdd: () => isCoach() && !window.KFR_PHONE,
     show() { if (window.KFR_PHONE) return KFRPhone.showBooks(); if (!el) { const lv = stored('kfr.pb.view'); if (lv === 'card' || lv === 'list') V.listView = lv; build(); } render(); },
     hide() { if (!el) return; close(true); closeVideo(); V.picking = false; V.sel = new Set(); },
+    /** ⌘F: 一覧では冊の検索、冊の中では中身の検索へ */
+    find() {
+      if (!el) return false;
+      if (V.mode !== 'edit') return keys.find();
+      const q = $('#pbQ'); if (!q || !q.getClientRects().length) return false;
+      q.focus(); q.select(); return true;
+    },
     /** 入力欄の外でのキー（src/app.js から） */
     onKey(e) {
+      if (V.mode !== 'edit' && keys) { keys.onKey(e); return; }
       if (V.mode !== 'edit' || !V.book || command(e)) return;
       const c = comboOf(e);
       if (c === 'Escape' && V.vid) { e.preventDefault(); return closeVideo(); }
@@ -2116,6 +2128,8 @@ ${tocHtml}
       if (V.vid && !V.vid.reel && !V.vid.play && !PB.isReelClip(nowClip()) && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
       if ((c === 'Backspace' || c === 'Delete') && V.sel.size) { e.preventDefault(); act('del'); }
       if ((c === 'Backspace' || c === 'Delete') && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); return removeMedia(V.now); }
+      if (c === 'Escape' && $('.pop')) return;
+      if (c === 'Escape' && !V.sel.size && !V.picking) { e.preventDefault(); return openList(); } // 閉じるものがなければ一覧へ
       if (c === 'Escape') { V.sel = new Set(); V.picking = false; renderMarks(); }
       if (c === 'Enter' && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); addBelow(V.now); }
       else if (c === 'Enter' && !V.sel.size && V.now && block(V.now)) { e.preventDefault(); edit(V.now, (block(V.now).text || '').length); }
@@ -2129,4 +2143,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

@@ -26,8 +26,10 @@ S.views.clips = (() => {
             ${window.KFR_WEB ? '<button class="btn sec phone-only" id="clFilterBtn">絞り込み</button>' : ''}
             <button class="btn" id="clAdd" aria-haspopup="menu" title="動画ファイルをアップロード、または Instagram リール・投稿のリンクを追加">＋ クリップを追加 ▾</button>
           </div>
+          <div class="recent" id="clRecent" role="group" aria-label="最近使った絞り込み"></div>
           <div class="cl-active" id="clActive"></div>
           <div class="cl-acts" id="clActs"></div>
+          <div class="cl-last" id="clLast" role="status"></div>
           <div class="cgrid" id="clGrid"></div>
           <div class="cs hidden" id="clStats"></div>
         </div>
@@ -86,7 +88,7 @@ S.views.clips = (() => {
     return L.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 
-  // 保存した絞り込み（この端末だけ。チームのフォルダごとに分ける。決まりは src/savedfilter.js）
+  // 保存した絞り込み（この端末だけの分。チームのフォルダごとに分ける。決まりは src/savedfilter.js）
   const savedKey = () => 'kfr.clFilters|' + (S.team.dir || '');
   const savedFilters = () => { try { return SF.read(localStorage.getItem(savedKey())); } catch (_) { return []; } };
   function keepFilters(list) {
@@ -95,22 +97,100 @@ S.views.clips = (() => {
   async function saveFilter() {
     const cond = SF.pack(C); if (SF.empty(cond)) return;
     const first = [...cond.codes.map((id) => (code(id) || {}).name), ...cond.labels.map((id) => (label(id) || {}).name), ...cond.teams, ...cond.games.map((id) => (game(id) || {}).title), cond.q].filter(Boolean);
-    const name = await promptBox('絞り込みを保存', '名前（この端末だけに保存します）', first.slice(0, 3).join('・').slice(0, 30));
+    const r = await modal('絞り込みを保存', `<label class="fld"><span>名前</span><input type="text" name="v" value="${esc(first.slice(0, 3).join('・').slice(0, 30))}"></label>
+      <label class="ck"><input type="radio" name="to" value="me" checked> この端末だけ</label>
+      <label class="ck"><input type="radio" name="to" value="team"> チーム全員（名前と条件が全員に見えます）</label>`);
+    const name = r.act === 'ok' ? SF.cutName(String(r.vals.v || '').trim()) : '';
     if (!name) return;
+    if (r.vals.to === 'team') {
+      const done = await shareCond(name, cond);
+      if (done) { toast(`絞り込み「${name}」をチームに共有しました`, '', 6000, ['元に戻す', done.undo]); renderFilter(); }
+      return;
+    }
     const list = savedFilters(), dup = list.some((x) => x.name === name);
     if (dup && !(await confirmBox(`「${name}」を上書きしますか？`, '同じ名前の絞り込みがあります。今の条件に置き換えます。', '上書きする', ''))) return;
     if (!dup && list.length >= SF.MAX) return toast(`保存できるのは${SF.MAX}個までです。使わないものを × で消してください`, 'err');
     if (keepFilters(SF.add(list, rid(), name, cond))) { toast(`絞り込み「${name}」を保存しました`); renderFilter(); }
   }
-  function useFilter(id) {
+
+  // チームに共有した絞り込み（チームの記録の filters。中身を変えられるのは作った人だけ、消せるのは作った人とコーチ・管理者）
+  const sharedFilters = () => SF.shared(S.db.filters);
+  /** 共有する。同じ名前の自分の共有があれば、確かめてから置き換える。やめたら null、できたら { undo } */
+  async function shareCond(name, cond) {
+    const mine = () => sharedFilters().filter((x) => x.createdBy === S.me);
+    const dup = mine().find((x) => x.name === name);
+    if (dup && !(await confirmBox(`「${name}」を上書きしますか？`, '同じ名前で共有した絞り込みがあります。チーム全員の分が、今の条件に置き換わります。', '上書きする', ''))) return null;
+    if (!dup && mine().length >= SF.MAX) { toast(`共有できるのは1人${SF.MAX}個までです。使わないものを × でやめてください`, 'err'); return null; }
+    const now = dup && get('filters', dup.id); // 確かめている間に、別の端末で消したかもしれない
+    const [x] = put('filters', now ? { id: now.id, cond } : { name, cond });
+    if (!x) return null;
+    return { undo: () => { if (now) { if (get('filters', x.id)) put('filters', { id: x.id, cond: dup.cond }); } else del('filters', [x.id]); } };
+  }
+  /** この端末に保存したものを、チームに共有する（端末の分は外して、二重に並べない） */
+  async function shareFilter(id) {
     const f = savedFilters().find((x) => x.id === id); if (!f) return;
-    const { cond, gone } = SF.clean(f.cond, { games: (x) => x === '__single' || x === '__instagram' || !!game(x), codes: (x) => x === '' || !!code(x), labels: (x) => !!label(x) });
-    if (SF.empty(cond)) return toast(`「${f.name}」の試合・コード・ラベルは、もうありません`, 'err');
-    if (SF.same(cond, SF.pack(C))) return clearFilter(); // もう一度押すと外す
+    if (!(await confirmBox(`「${f.name}」をチームに共有しますか？`, '名前と条件が全員に見え、だれでも使えるようになります。「自分だけ」のクリップは、共有しても他の人には見えません。', '共有する', ''))) return;
+    const done = await shareCond(f.name, f.cond); if (!done) return;
+    keepFilters(savedFilters().filter((x) => x.id !== id));
+    renderFilter();
+    toast(`絞り込み「${f.name}」をチームに共有しました`, '', 6000, ['元に戻す', () => { if (keepFilters([...savedFilters().filter((x) => x.id !== id), f])) done.undo(); renderFilter(); }]);
+  }
+  /** 共有をやめる。自分のものは端末に残し、他の人のもの（コーチ・管理者だけ）は消す */
+  async function unshareFilter(id) {
+    const f = sharedFilters().find((x) => x.id === id); if (!f || !canDelete('filters', f)) return;
+    const own = f.createdBy === S.me, who = userName(f.createdBy) || '不明';
+    if (!(await (own ? confirmBox(`「${f.name}」の共有をやめますか？`, '他の人の画面から消えます。この端末には残します。', '共有をやめる', '')
+      : confirmBox(`${who}さんの「${f.name}」を消しますか？`, `${who}さんが共有した絞り込みです。チーム全員の画面から消えます。`, '消す')))) return;
+    if (!get('filters', id)) return renderFilter();
+    let kept = '';
+    if (own) {
+      const list = savedFilters();
+      if (!list.some((x) => SF.same(x.cond, f.cond))) {
+        if (list.length >= SF.MAX) return toast(`この端末に残せるのは${SF.MAX}個までです。保存した絞り込みを × で消してから、もう一度押してください`, 'err', 6000);
+        kept = rid();
+        if (!keepFilters([...list, { id: kept, name: SF.uniqueName(f.name, list.map((x) => x.name)), cond: f.cond }])) return;
+      }
+    }
+    del('filters', [id]);
+    renderFilter();
+    toast(own ? `「${f.name}」の共有をやめました。この端末には残っています` : `${who}さんの絞り込み「${f.name}」を消しました`, '', 6000, ['元に戻す', () => {
+      teamWrite([{ coll: 'filters', id, data: { _del: false } }]); applyMerge(false); // 名前・条件・作った人は、作った人の記録に残っている
+      if (kept) keepFilters(savedFilters().filter((x) => x.id !== kept));
+      renderFilter();
+    }]);
+  }
+  /** もうない試合・コード・ラベルを外した条件（{ cond, gone }） */
+  const cleanCond = (o) => SF.clean(o, { games: (x) => x === '__single' || x === '__instagram' || !!game(x), codes: (x) => x === '' || !!code(x), labels: (x) => !!label(x) });
+  function applyCond(cond, gone) {
     for (const k of ['games', 'codes', 'labels', 'teams', 'owners']) C[k] = new Set(cond[k]);
     C.vis = cond.vis; C.q = $('#clQ').value = cond.q;
     if (gone) toast(`もうない条件を${gone}個外して絞り込みました`, '', 6000);
     render();
+  }
+  /** 今の条件を「最近」に覚える（再生・一括操作・プレイリスト作成のとき。集計のマスで絞っている間は、条件だけでは同じ一覧に戻れないので覚えない） */
+  function rememberFilter() {
+    const cond = SF.pack(C);
+    if (!C.statIds && !SF.empty(cond)) recentPush('filters', cond, SF.same);
+  }
+  /** 「最近」の行。検索中・集計は出さない。今の条件と、名前を付けて保存した条件も出さない */
+  function renderRecent() {
+    const now = SF.pack(C), saved = [...savedFilters(), ...sharedFilters()];
+    const items = C.q.trim() || C.view === 'stats' ? [] : KFRRecent.pick(recentAll().filters.map((raw) => ({ raw, ...cleanCond(raw) })),
+      (x) => !SF.empty(x.cond) && !SF.same(x.cond, now) && !saved.some((s) => SF.same(s.cond, x.raw) || SF.same(s.cond, x.cond)));
+    recentRow($('#clRecent'), items.map((x) => { const name = filterName(x.cond, ''); return { v: JSON.stringify(x.raw), label: name, title: `${name}\nこの絞り込みに戻る` }; }));
+  }
+  function useRecent(text) {
+    const { cond, gone } = cleanCond(JSON.parse(text));
+    if (SF.empty(cond)) { toast('この絞り込みの試合・コード・ラベルは、もうありません', 'err'); return renderRecent(); }
+    C.statIds = null;
+    applyCond(cond, gone);
+  }
+  function useFilter(id) {
+    const f = [...savedFilters(), ...sharedFilters()].find((x) => x.id === id); if (!f) return;
+    const { cond, gone } = cleanCond(f.cond);
+    if (SF.empty(cond)) return toast(`「${f.name}」の試合・コード・ラベルは、もうありません`, 'err');
+    if (SF.same(cond, SF.pack(C))) return clearFilter(); // もう一度押すと外す
+    applyCond(cond, gone);
   }
   function dropFilter(id) {
     const before = savedFilters(), f = before.find((x) => x.id === id); if (!f) return;
@@ -137,7 +217,7 @@ S.views.clips = (() => {
         return `${g.date ? g.date.slice(5).replace('-', '/') + ' ' : ''}${g.title}`;
       },
       code: (id) => {
-        if (!id) return { label: '（コードなし）', color: '#6E7891' };
+        if (!id) return { label: '（コードなし）', color: NO_COLOR };
         const cd = code(id); return { label: cd ? cd.name : '不明なコード', color: cd ? cd.color : '' };
       },
       label: (id) => {
@@ -150,14 +230,47 @@ S.views.clips = (() => {
     if (fbtn) { fbtn.textContent = total ? `絞り込み (${total})` : '絞り込み'; fbtn.classList.toggle('on', total > 0); }
     if (!total) { box.innerHTML = ''; return; }
     const statChip = C.statIds ? `<button type="button" class="cl-achip" data-a="clearstat" title="集計の絞り込みを解除"><span>集計: ${esc(C.statIds.name)}</span><i class="rmx" aria-hidden="true">×</i></button>` : '';
+    const n = C.view === 'stats' ? 0 : C.visible.length;
     box.innerHTML = statChip + chips.map((x) => `<button type="button" class="cl-achip" data-rmf="${esc(x.kind)}" data-rmv="${esc(x.value)}" title="${esc(x.group + ': ' + x.label)} を外す">${x.color ? `<i class="dot" style="background:${esc(x.color)}"></i>` : ''}<span>${esc(x.group)}: ${esc(x.label)}</span><i class="rmx" aria-hidden="true">×</i></button>`).join('')
-      + (total >= 2 ? '<button type="button" class="link cl-aclr" data-clear>すべて解除</button>' : '');
+      + (total >= 2 ? '<button type="button" class="link cl-aclr" data-clear>すべて解除</button>' : '')
+      + (n ? `<button type="button" class="link cl-mkpl" data-a="mkpl" title="「${esc(filterName())}」という名前で、今出ている${n}本のプレイリストを作ります">＋ この${n}本をプレイリストに</button>` : '');
+  }
+  /** 条件（今の絞り込み。渡せばその条件）から作った名前 */
+  function filterName(cond = SF.pack(C), stat = C.statIds ? C.statIds.name : '') {
+    return SF.condName(cond, {
+      game: (id) => (id === '__single' ? 'アップロードしたクリップ' : id === '__instagram' ? 'Instagram' : (game(id) || {}).title),
+      code: (id) => (id ? (code(id) || {}).name : 'コードなし'),
+      label: (id) => (label(id) || {}).name,
+      owner: (id) => (id === S.me ? '自分' : userName(id)),
+    }, stat);
+  }
+  const filtering = () => !!C.statIds || !SF.empty(SF.pack(C));
+  /** 新しいプレイリストの名前の最初の値（絞り込んでいなければ空＝今までどおり） */
+  const newListName = () => (filtering() ? SF.uniqueName(filterName(), S.db.playlists.map((p) => p.name)) : '');
+  /** 今の一覧の全部を、並び順のままプレイリストにする（名前は聞かない。後から変えられ、⌘Z で取り消せる） */
+  function makePlaylist() {
+    const ids = [...(C.visible || [])];
+    if (!ids.length || !filtering()) return;
+    rememberFilter();
+    const [p] = put('playlists', { name: newListName(), items: ids, visibility: defaultVisibility(), createdAt: Date.now(), updatedAt: Date.now() });
+    if (!p) return;
+    HISTORY.commit();
+    setLast(null);
+    const priv = isPrivate(p) ? 0 : ids.filter((id) => isPrivate(get('clips', id))).length;
+    toast(`「${p.name}」を作りました（${ids.length}本・${VIS[p.visibility]}）${priv ? `。うち「自分だけ」の${priv}本は、他のメンバーのプレイリストには表示されません` : ''}${undoKeyHere() ? `。${comboLabel('Meta+z')} で取り消せます` : ''}`, 'ok', 10000,
+      ['開く', () => { if (get('playlists', p.id)) { S.views.playlists.open(p.id); setTab('playlists'); } else toast('このプレイリストは、もうありません', 'err'); }]);
   }
   function savedHtml(any) {
-    const now = SF.pack(C), list = savedFilters(), on = list.map((x) => SF.same(x.cond, now));
-    if (!list.length && !any) return '';
-    return `<div class="fsaved">${list.map((x, i) => `<span class="fsv${on[i] ? ' on' : ''}"><button data-fsv="${esc(x.id)}" title="保存した絞り込みを使う（もう一度押すと外す）">${esc(x.name)}</button><button data-fsvx="${esc(x.id)}" title="この絞り込みを消す" aria-label="絞り込み「${esc(x.name)}」を消す">×</button></span>`).join('')}
-      ${any && !on.includes(true) ? '<button class="link" data-fsave>＋ この条件を保存</button>' : ''}</div>`;
+    const now = SF.pack(C), list = savedFilters(), team = sharedFilters(), is = (x) => SF.same(x.cond, now);
+    const mine = list.find(is), used = mine || team.find(is);
+    const one = (x, use, who, x2) => `<span class="fsv${is(x) ? ' on' : ''}"><button data-fsv="${esc(x.id)}" aria-pressed="${is(x)}" title="${esc(use)}">${who ? `<span>${esc(x.name)}</span><small>${esc(who)}</small>` : esc(x.name)}</button>${x2}</span>`;
+    const own = list.map((x) => one(x, `${x.name}\n保存した絞り込みを使う（もう一度押すと外す）`, '', `<button data-fsvx="${esc(x.id)}" title="この絞り込みを消す" aria-label="絞り込み「${esc(x.name)}」を消す">×</button>`)).join('');
+    const all = team.map((x) => {
+      const me = x.createdBy === S.me, who = me ? '自分' : userName(x.createdBy) || '不明', t = me ? '共有をやめる' : '共有した絞り込みを消す';
+      return one(x, `${x.name}\n${who}が共有した絞り込みを使う（もう一度押すと外す）`, who, canDelete('filters', x) ? `<button data-fshx="${esc(x.id)}" title="${t}" aria-label="「${esc(x.name)}」の${t}">×</button>` : '');
+    }).join('');
+    const act = !any ? '' : !used ? '<button class="link" data-fsave>＋ この条件を保存</button>' : mine && !team.some(is) ? `<button class="link" data-fshare="${esc(mine.id)}">チームに共有</button>` : '';
+    return (own || act ? `<div class="fsaved">${own}${act}</div>` : '') + (all ? `<div class="fsaved"><span class="fsh">チームの絞り込み</span>${all}</div>` : '');
   }
 
   function renderFilter() {
@@ -180,7 +293,7 @@ S.views.clips = (() => {
       { on: C.games.has('__single'), attr: 'data-fg="__single"', label: 'アップロードしたクリップ', n: T.single },
       { on: C.games.has('__instagram'), attr: 'data-fg="__instagram"', label: 'Instagram', n: T.instagram }], C.games.size);
     add('code', 'コード', [...sorted('codes').map((x) => ({ on: C.codes.has(x.id), attr: `data-fc="${x.id}"`, label: x.name, color: x.color, n: num(T.code, x.id) })),
-      { on: C.codes.has(''), attr: 'data-fc=""', label: '（コードなし）', color: '#6E7891', n: num(T.code, '') }], C.codes.size);
+      { on: C.codes.has(''), attr: 'data-fc=""', label: '（コードなし）', color: NO_COLOR, n: num(T.code, '') }], C.codes.size);
     add('team', 'チーム', teams.map((t) => ({ on: C.teams.has(t), attr: `data-ft="${esc(t)}"`, label: t, n: num(T.team, t) })), C.teams.size);
     for (const g of groups) {
       const ls = S.db.labels.filter((l) => l.groupId === g.id).sort(byOrder);
@@ -210,6 +323,7 @@ S.views.clips = (() => {
     if (!(await confirmBox(`「自分だけ」の ${ids.length}本を全員に公開しますか？`, '自分が作った「自分だけ」のクリップ（全部の試合）が、チームの全員のクリップタブに出るようになります。', '全員に公開する', ''))) return;
     put('clips', ids.map((id) => ({ id, visibility: 'all' })));
     const step = HISTORY.commit();
+    setLast(null);
     toast(`${ids.length}本を全員に公開しました`, 'ok', 8000, ['元に戻す', () => runHistory(true, step)]);
   }
 
@@ -219,7 +333,7 @@ S.views.clips = (() => {
     const countLabel = L.length < S.db.clips.length ? `全${S.db.clips.length}本中 ${L.length}本` : `${L.length}本`;
     $('#clActs').innerHTML = n ? `
       ${sitePendingHtml()}${privHtml()}<b>${n}本を選択中</b><span class="muted small">（合計 ${fmtTime(selDur)}）</span>
-      <button class="btn sm" data-a="play">▶ 再生</button>
+      <button class="btn sm sec" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
@@ -291,7 +405,9 @@ S.views.clips = (() => {
     C.visible = L.map((c) => c.id);
     renderFilter();
     renderActiveFilters();
+    renderLast();
     if (!canStats()) C.view = 'list';
+    renderRecent();
     const stats = C.view === 'stats';
     $('#clView').classList.toggle('hidden', !canStats());
     $$('#clView button').forEach((b) => pressBtn(b, b.dataset.view === C.view));
@@ -301,8 +417,8 @@ S.views.clips = (() => {
     const grid = $('#clGrid');
     // 条件や並べ替えを変えたら先頭から。ほかの人の変更などで描き直すだけなら、出していた所まで・同じ位置のまま
     const cond = JSON.stringify([C.sort, C.q, C.vis, C.statIds ? [...C.statIds.ids] : [], ...[C.games, C.codes, C.labels, C.teams, C.owners].map((s) => [...s])]);
-    const st = cond === C.cond ? grid.scrollTop : 0;
-    if (cond !== C.cond) C.limit = 0;
+    const recond = cond !== C.cond, st = recond ? 0 : grid.scrollTop;
+    if (recond) C.limit = 0;
     C.cond = cond; C.limit = Math.min(L.length, Math.max(PAGE, C.limit));
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
     shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['owner', 'team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
@@ -315,6 +431,8 @@ S.views.clips = (() => {
     grid.innerHTML = L.length ? (`<div class="lhead"><span></span><span>タイトル・試合</span>${shownCols.map((col) => `<span>${col.head}</span>`).join('')}</div>` + rowsHtml(0, C.limit) + moreHtml()) :
       `<div class="empty"><h3>${S.db.clips.length ? '該当するクリップがありません' : 'まだクリップがありません'}</h3>${emptyBody}</div>`;
     grid.scrollTop = st;
+    // 条件・並べ替えを変えても、選んでいるクリップが残っていれば見える位置へ（画面ごと動く iPad の縦・スマホでは、検索欄が隠れるので動かさない）
+    if (recond && C.sel.size && grid.scrollHeight > grid.clientHeight + 1) revealRow(C.visible.indexOf(C.sel.has(C.lead) ? C.lead : C.visible.find((id) => C.sel.has(id))));
     watchMore();
     $('#clSort').value = C.sort;
   }
@@ -378,7 +496,7 @@ S.views.clips = (() => {
     ].filter(Boolean);
     const emptyStatBtn = S.db.clips.length
       ? '<button class="btn sm sec" data-clear>絞り込みをクリア</button>'
-      : (isCoach() && !window.KFR_PHONE ? '<button class="btn sm" data-goto="analyze">分析タブを開く</button>' : '');
+      : (isCoach() && !window.KFR_PHONE ? '<button class="btn sm sec" data-goto="analyze">分析タブを開く</button>' : '');
     box.innerHTML = `
       <div class="cs-ctl">
         <label>縦 <select class="sel sm" data-ax="row">${opts(row)}</select></label>
@@ -402,7 +520,7 @@ S.views.clips = (() => {
     const countTxt = shown < S.db.clips.length ? `全${S.db.clips.length}本中 ${list.length}本を集計` : `${list.length}本を集計`;
     $('#clActs').innerHTML = ids.length ? `
       ${sitePendingHtml()}${privHtml()}<b class="cs-name">${esc(cellName())}</b><span class="muted">${ids.length}本（合計 ${fmtTime(dur)}）</span>
-      <button class="btn sm" data-a="play">▶ 再生</button>
+      <button class="btn sm sec" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="tolist" title="この${ids.length}本を選んだ形で一覧を開く">一覧で見る</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>`
@@ -719,7 +837,7 @@ S.views.clips = (() => {
       mode: 'instagram', createdAt: now, updatedAt: now,
     });
     const step = HISTORY.commit();
-    undoToast('Instagram クリップを追加しました（⌘Z で元に戻せます）', step);
+    undoToast('Instagram クリップを追加しました', step);
     if (added) {
       C.sel = new Set([added.id]); C.anchor = C.lead = added.id;
       render();
@@ -791,6 +909,7 @@ S.views.clips = (() => {
   }
 
   async function playQueue(ids, i = 0, auto = true) {
+    if (auto) rememberFilter();
     C.queue = ids; C.qi = i;
     await playCurrent(auto);
   }
@@ -878,6 +997,7 @@ S.views.clips = (() => {
     } else {
       C.sel = new Set([id]); C.anchor = id; C.lead = id;
       C.queue = v; C.qi = n;
+      if (!repeat) rememberFilter();
       // 押しっぱなしの間は映像を読み込まず、止まった所だけ再生する
       if (repeat) { C.player.pause(); arrowTimer = setTimeout(playCurrent, 180); } else playCurrent();
     }
@@ -887,6 +1007,32 @@ S.views.clips = (() => {
   }
 
   // ---------------------------------------------------------------- 一括操作
+  /**
+   * 対象外があった一括操作の結果を、× か次の一括操作まで残す（画面を移っても残る。アプリを開き直すと消える）
+   * r: { text, out: [外れたクリップ], outName, step: ⌘Z で戻せる1回分 }。null なら消す
+   */
+  function setLast(r) { C.last = r && r.out.length ? r : null; renderLast(); }
+  function renderLast() {
+    const box = $('#clLast'); if (!box) return;
+    if (C.last && C.last.step && !HISTORY.has(C.last.step)) C.last = null; // 元に戻した
+    const r = C.last, html = !r ? '' : `<span>${esc(r.text)}</span>
+      <button type="button" class="link" data-a="lastout">${esc(r.outName || '対象外')}の${r.out.length}本を選ぶ</button>
+      ${r.step ? '<button type="button" class="link" data-a="lastundo">元に戻す</button>' : ''}
+      <button type="button" class="x" data-a="lastx" title="この行を閉じる" aria-label="結果の行を閉じる">×</button>`;
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; } // 同じ中身で描き直さない（読み上げが繰り返されるため）
+  }
+  /** 結果の行の「対象外の○本を選ぶ」 */
+  function pickOut() {
+    const out = new Set(C.last.out), ids = C.visible.filter((id) => out.has(id)), miss = out.size - ids.length;
+    if (!ids.length) return toast('そのクリップは、今の一覧に出ていません（絞り込みを外すと選べます）', 'err');
+    C.view = 'list'; C.cell = null; C.sel = new Set(ids); C.lead = C.anchor = ids[0];
+    render(); revealRow(C.visible.indexOf(ids[0]));
+    if (miss) toast(`${ids.length}本を選びました。あと${miss}本は、今の一覧に出ていません`, '', 5000);
+  }
+  /** プレイリストに入れた後: もう入っていたものがあれば、結果の行を残す */
+  function added(r) {
+    if (r && r.dup) setLast({ text: `「${r.name}」に追加 ${r.n}本 ・ 追加済み ${r.dup.length}本`, out: r.dup, outName: '追加済み', step: r.n ? r.step : null });
+  }
   const selIds = () => (C.view === 'stats' ? cellIds() : (C.visible || []).filter((id) => C.sel.has(id)));
 
   async function labelMenu(anchor) {
@@ -894,43 +1040,51 @@ S.views.clips = (() => {
   }
   async function act(a, btn) {
     let ids = selIds();
+    if (['add', 'label', 'edit', 'vis', 'export', 'del'].includes(a)) rememberFilter();
     if (a === 'pubmine') return publishMine();
+    if (a === 'mkpl') return makePlaylist();
     if (a === 'all') { C.sel = new Set(C.visible); return render(); }
     if (a === 'none') { C.cell = null; C.sel.clear(); return render(); }
     if (a === 'play') return playQueue(ids, 0);
-    if (a === 'add') return addClipsMenu(btn, ids, C.view === 'stats' ? cellName() : '');
+    if (a === 'add') return addClipsMenu(btn, ids, C.view === 'stats' ? cellName() : '', newListName()).then(added);
+    if (a === 'lastx') return setLast(null);
+    if (a === 'lastout') return pickOut();
+    if (a === 'lastundo') { runHistory(true, C.last.step); return renderLast(); }
     if (a === 'tolist') { C.statIds = { name: cellName(), ids: new Set(ids) }; C.view = 'list'; C.cell = null; C.sel.clear(); render(); if (C.visible.length) playQueue(C.visible, 0); return; }
     if (a === 'clearstat') { C.statIds = null; render(); return; }
-    if (a === 'label') return labelMenu(btn);
-    if (a === 'edit') return clipEditor({ ids });
+    if (a === 'label') { setLast(null); return labelMenu(btn); }
+    if (a === 'edit') { setLast(null); return clipEditor({ ids }); }
     if (a === 'marks1') return openMarkEditor(btn.dataset.cid).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'editinfo') return clipEditor({ ids: [btn.dataset.cid] }).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'editlabels') return labelPicker(btn, [btn.dataset.cid]).then(() => { const c = get('clips', btn.dataset.cid); if (c && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'vis') {
-      const mine = ids.filter((id) => (get('clips', id) || {}).createdBy === S.me);
-      if (!mine.length) return toast('公開範囲を変えられるのは、自分が作ったクリップだけです', 'err');
-      const v = await popMenu(btn, [{ head: `${mine.length}本の公開範囲` }, { label: '全員に公開', value: 'all' }, { label: '🔒 自分だけ（他のメンバーには表示しない）', value: 'private' }]);
+      let p = bulkPlan('vis', ids);
+      if (!p.ok.length) return toast('公開範囲を変えられるのは、自分が作ったクリップだけです', 'err');
+      const v = await popMenu(btn, [{ head: `${p.ok.length}本の公開範囲` }, { label: '全員に公開', value: 'all' }, { label: '🔒 自分だけ（他のメンバーには表示しない）', value: 'private' }]);
       if (!v) return;
-      put('clips', mine.map((id) => ({ id, visibility: v })));
-      visToast(v, `${mine.length}本を`);
-      if (mine.length < ids.length) toast(`他の人が作った${ids.length - mine.length}本はそのままです`);
+      p = bulkPlan('vis', ids); // 選んでいる間に変わっていることがあるので、数え直す
+      if (!p.ok.length) return toast('公開範囲を変えられるクリップが、もうありません', 'err');
+      put('clips', p.ok.map((id) => ({ id, visibility: v })));
+      setLast({ text: `「${VIS[v]}」に変更 ${p.ok.length}本 ・ ${KFRBulkPlan.outText(p)}`, out: p.out.map((x) => x.id), step: HISTORY.commit() });
+      visToast(v, `${p.ok.length}本を`);
       return;
     }
     if (a === 'openreel') { const cid = (btn && btn.dataset.cid) || ids[0]; const r = clipReel(get('clips', cid)); if (r) api.openExternal(r.url); return; }
     if (a === 'more') { // 細かい操作はここにまとめる（上のボタンを少なくする。利用者の指定）
       const oneReel = ids.length === 1 && isReelClip(get('clips', ids[0]));
-      const hasVideo = ids.some((id) => !isReelClip(get('clips', id)));
+      // 選んだ本数と違う操作には、何本に効くかを先に書く。0本なら押せない
+      const bulk = (op, label, more) => { const p = bulkPlan(op, ids); return { label, value: op, sub: KFRBulkPlan.note(p), disabled: !p.ok.length, ...more }; };
       const v = await popMenu(btn, [
         { head: `${ids.length}本` },
         { label: 'ラベルを編集（⌘E）', value: 'label' },
-        { label: '公開範囲を変える', value: 'vis' },
+        bulk('vis', '公開範囲を変える'),
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
         ...(oneReel ? [{ label: 'Instagram で開く ↗', value: 'openreel' }] : []),
         ...(ids.length === 1 && isCoach() && !oneReel ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
-        ...(hasVideo ? [{ label: 'mp4で書き出し', value: 'export' }] : []),
+        bulk('export', 'mp4で書き出し'),
         ...(ids.length === 1 && !window.KFR_PHONE && !oneReel ? [{ label: '分析で開く', value: 'analyze' }] : []),
         { sep: true },
-        { label: '削除', value: 'del' },
+        bulk('del', '削除'),
       ]);
       if (v) return act(v, btn);
       return;
@@ -938,24 +1092,35 @@ S.views.clips = (() => {
     if (a === 'analyze') return S.views.analyze.selectClip(ids[0]);
     if (a === 'marks') return openMarkEditor(ids[0]).then(() => { const c = get('clips', ids[0]); if (c && C.queue && C.queue[C.qi] === c.id) renderInfo(c); });
     if (a === 'export') {
-      const vidIds = ids.filter((id) => !isReelClip(get('clips', id)));
+      let p = bulkPlan('export', ids), vidIds = p.ok;
       if (!vidIds.length) return toast('Instagram のクリップは動画ファイルとして書き出せません', '', 6000);
-      if (vidIds.length < ids.length) toast(`Instagram のクリップ ${ids.length - vidIds.length}本を除き、動画クリップ ${vidIds.length}本を書き出します`, '', 6000);
       if (window.KFR_WEB && !(await api.canConvert()) && !(await confirmBox(`${vidIds.length}本を書き出しますか？`, `このブラウザでは、再生しながら録画して書き出します。合計 ${fmtTime(vidIds.reduce((t, id) => { const c = get('clips', id); return t + (c ? c.end - c.start : 0); }, 0))} かかるので、終わるまでこの画面を開いたままにしてください。1本ずつブラウザのダウンロードに保存されます。`, '書き出す', ''))) return;
       const dir = await api.pickDir('クリップの書き出し先');
       if (!dir) return;
+      p = bulkPlan('export', ids); vidIds = p.ok; // 書き出し先を選んでいる間に変わっていることがあるので、数え直す
+      if (!vidIds.length) return toast('書き出せるクリップが、もうありません', 'err');
+      setLast(null);
+      const result = (text) => setLast({ text: `${text} ・ ${KFRBulkPlan.outText(p)}`, out: p.out.map((x) => x.id) });
       const jobId = startJob('クリップ書き出し', { retry: () => act('export', btn), retryLabel: 'やり直す', hint: 'クリップは消えていません。もう一度書き出せます' });
       try {
         const outs = await api.exportClips({ items: clipItems(vidIds), dir, jobId });
         toast(`${outs.length}本を書き出しました`);
+        result(`書き出し ${outs.length}本`);
         if (outs[0]) api.reveal(outs[0]);
-      } catch (e) { jobError(e, jobId); }
+      } catch (e) { result('書き出しは終わっていません'); jobError(e, jobId); }
     }
     if (a === 'del') {
-      ids = deletable('clips', ids);
-      if (!ids.length) return;
+      const picked = ids, p = bulkPlan('del', picked);
+      ids = p.ok;
+      if (!ids.length) { deletable('clips', picked); return; } // 1本も消せない理由を知らせる
+      const outNote = p.out.length ? `${KFRBulkPlan.outText(p)}は残ります。` : '';
       const inPl = S.db.playlists.filter((p) => (p.items || []).some((id) => ids.includes(id))).length;
-      if (!(await confirmBox(`${ids.length}本のクリップを削除しますか？`, `${inPl ? `${inPl}件のプレイリストからも外れます。` : ''}試合映像そのものは消えません。`))) return;
+      const files = ids.filter((id) => isSingle(game((get('clips', id) || {}).gameId))).length; // アップロードしたクリップは映像ファイルも消える
+      const title = `${ids.length}本のクリップを削除しますか？`, plText = inPl ? `${inPl}件のプレイリストからも外れます。` : '';
+      if (!(files ? await confirmBox(title, `${outNote}${files < ids.length ? `うち${files}本は、` : ''}アップロードしたクリップなので、映像も消えます。${plText}${files < ids.length ? 'まとめて削除すると、どれも' : ''}⌘Z では戻せません。`)
+        : await okToDelete('clips', ids, title, outNote + plText, !btn && p.out.length > 0))) return; // メニューからなら、押す前に本数を見せている
+      ids = bulkPlan('del', ids).ok; // 確かめている間に変わっていることがあるので、数え直す
+      if (!ids.length) return toast('消せるクリップが、もうありません', 'err');
       for (const id of ids) C.sel.delete(id);
       const gids = ids.map((id) => (get('clips', id) || {}).gameId);
       const wasSingle = ids.map((id) => isSingle(game((get('clips', id) || {}).gameId)));
@@ -963,10 +1128,12 @@ S.views.clips = (() => {
       cleanupSingles(gids);
       // 映像ファイルも消したクリップ（アップロードしたもの）は戻せない
       const lost = ids.filter((id, i) => wasSingle[i] && !game(gids[i]));
+      const step = HISTORY.commit();
+      if (lost.length) HISTORY.forget(lost);
+      setLast({ text: `削除 ${ids.length}本 ・ ${KFRBulkPlan.outText(p)}${inPl ? ` ・ ${inPl}件のプレイリストからも外れました` : ''}`, out: p.out.map((x) => x.id), step: lost.length ? null : step });
       if (lost.length) {
-        HISTORY.forget(lost);
         toast(`${ids.length}本を削除しました（アップロードした映像を含むため、⌘Z では戻せません）`, '', 7000);
-      } else undoToast(`${ids.length}本を削除しました（⌘Z で元に戻せます）`);
+      } else if (!C.last) undoToast(`${ids.length}本を削除しました${inPl ? `。${inPl}件のプレイリストからも外れました` : ''}`, step);
     }
   }
 
@@ -1013,6 +1180,9 @@ S.views.clips = (() => {
       const rm = t.closest('[data-rmf]'); if (rm) return removeFilter(rm.dataset.rmf, rm.dataset.rmv);
       if (t.closest('[data-fsave]')) return saveFilter();
       const sx = t.closest('[data-fsvx]'); if (sx) return dropFilter(sx.dataset.fsvx);
+      const sh = t.closest('[data-fshare]'); if (sh) return shareFilter(sh.dataset.fshare);
+      const su = t.closest('[data-fshx]'); if (su) return unshareFilter(su.dataset.fshx);
+      const rc = t.closest('[data-recent]'); if (rc) return useRecent(rc.dataset.recent);
       const sv = t.closest('[data-fsv]'); if (sv) return useFilter(sv.dataset.fsv);
       const r = t.closest('[data-rate]'); if (r) { C.rate = +r.dataset.rate; C.player.rate(C.rate); $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate)); return; }
       const p = t.closest('[data-p]');
@@ -1037,6 +1207,9 @@ S.views.clips = (() => {
     });
   }
 
+  // 検索欄 → 一覧（↓・Return で一番上を選んで再生）。選び方そのものは今までの arrowSelect
+  const keys = KFRListKeys.create({ box: el, search: '#clQ', items: () => [], id: () => '', open() {}, apply: (v) => { C.q = v.trim(); render(); },
+    pick: () => { if (C.view === 'stats' || !(C.visible || []).length) return false; C.lead = ''; arrowSelect(1, false, false); return true; } });
   function onKey(e) {
     const c = comboOf(e);
     if (C.zoom) return zoomKey(e);
@@ -1044,13 +1217,13 @@ S.views.clips = (() => {
       if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); return step(c === 'Tab' ? 1 : -1); }
       if (c === 'Escape') { C.cell = null; return render(); }
       if (c === 'Enter' && C.cell) { e.preventDefault(); return playQueue(cellIds(), 0); }
-      if (c === 'Meta+Alt+v' && C.cell) { e.preventDefault(); return addToPlaylistMenu($('#clActs [data-a=add]'), cellIds(), cellName()); }
+      if (c === 'Meta+Alt+v' && C.cell) { e.preventDefault(); return addToPlaylistMenu($('#clActs [data-a=add]'), cellIds(), cellName()).then(added); }
       if (c === 'x' && C.queue[C.qi]) { e.preventDefault(); return openZoom(C.queue[C.qi]); }
       return handlePlayerKey(e, C.player, { keepRange: true });
     }
     if (c === 'Meta+a') { e.preventDefault(); C.sel = new Set(C.visible); render(); return; }
     if (c === 'Meta+e') { e.preventDefault(); const ids = selIds(); if (ids.length) labelPicker($('[data-a=label]') || $('#clActs'), ids); else toast('先にクリップを選択してください'); return; }
-    if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); if (ids.length) addToPlaylistMenu($('[data-a=add]') || $('#clActs'), ids); else toast('先にクリップを選択してください'); return; }
+    if (c === 'Meta+Alt+v') { e.preventDefault(); const ids = selIds(); if (ids.length) addToPlaylistMenu($('[data-a=add]') || $('#clActs'), ids, newListName()).then(added); else toast('先にクリップを選択してください'); return; }
     if (c === 'Tab' || c === 'Shift+Tab') { // 次 / 前のクリップへ（まだ再生していなければ、選んでいるクリップか一覧の先頭から）
       e.preventDefault();
       if (C.queue.length) { step(c === 'Tab' ? 1 : -1); return; }
@@ -1068,6 +1241,7 @@ S.views.clips = (() => {
   }
 
   onChange((w) => { if (S.tab === 'clips' && ['clips', 'games', 'codes', 'labels', 'labelGroups', 'playlists', 'siteItems', 'playerSite', 'playbooks', 'pbBlocks'].includes(w)) refresh(); });
+  onChange((w) => { if (S.tab === 'clips' && w === 'filters') { renderFilter(); renderRecent(); } }); // 一覧は描き直さない
   /** 一覧と、右の情報・拡大表示の情報も新しくする（⌘Z や他の人の変更のあと） */
   function refresh() {
     render();
@@ -1075,7 +1249,7 @@ S.views.clips = (() => {
     if (C.zoom) zoomInfo();
   }
 
-  return { show, hide: () => { if (C.player) C.player.pause(); clearPrevReel(); }, onKey };
+  return { show, hide: () => { if (C.player) C.player.pause(); clearPrevReel(); }, onKey, find: () => !C.zoom && keys.find() };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

@@ -300,7 +300,7 @@ async function purgeTrim(gid) {
   const live = Math.max(1, (g.duration || 0) - KFRTrim.total(removed));
   const ok = await confirmBox(`「${g.title}」のトリミングした部分を映像から削除しますか？`,
     `${p.ranges.length}か所・計 ${fmtTime(sec)} を、Google ドライブの映像から消します（${fmtSize(size)} のうち 約${fmtSize(size * Math.min(1, sec / live))} 減る見込み）。`
-    + '消した部分は、トリミングを取り消しても見られなくなります。アプリからは元に戻せません。'
+    + '消した部分は、トリミングを取り消しても見られなくなります。⌘Z では戻せません。'
     + (p.kept ? ` トリミングした部分にクリップが ${p.kept}本 あるので、その前後は残します。` : '')
     + ' クリップ・プレイリストの位置は変わりません。元の映像は Google ドライブのゴミ箱に入り、ゴミ箱から消えたとき（最大30日後）に空き容量が増えます。'
     + (window.KFR_WEB ? ' 映像を一度受け取って、小さくしてから送り直すので、長い試合では時間がかかります。終わるまで、この画面を開いたままにしてください。' : ' 終わるまでアプリを開いたままにしてください。'), '映像から削除する');
@@ -340,4 +340,4 @@ async function makeTrimmed(gid, ranges) {
   } catch (e) { jobError(e, jobId); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

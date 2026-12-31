@@ -617,4 +617,4 @@
   else root.KFRLive = KFRLive;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

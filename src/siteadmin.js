@@ -287,7 +287,7 @@ function createSiteAdmin(h) {
   function viewsHtml() {
     const names = SH.cleanRoster(site().roster); const v = h.views();
     if (!h.trackCfg()) return `<div class="sp-note">${isAdmin() ? '先に「⚙ 選手への共有の設定」で、視聴の記録のフォームとスプレッドシートを入れてください。' : '管理者が「⚙ 選手への共有の設定」で、視聴の記録を設定する必要があります。'}</div>`;
-    if (!names.length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm" data-site="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
+    if (!names.length) return '<div class="empty sm">選手の名前の一覧を入れると、だれが見たかが分かります。<br><button class="btn sm sec" data-site="roster" style="margin-top:8px">名前の一覧を入れる</button></div>';
     if (!v) return '<div class="empty sm">読み込み中です…</div>';
     const t = tableNow();
     if (!t.cols.length) return '<div class="empty sm">見せるプレーブック・プレイリストがまだありません。「中身」タブで追加して「選手に反映する」を押すと、ここに視聴状況が出ます。<br><button class="btn sm sec" data-site-tab="items" style="margin-top:8px">中身タブへ</button></div>';
@@ -462,4 +462,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

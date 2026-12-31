@@ -117,8 +117,10 @@
   const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
   const toolBtn = (act, k, l) => `<button class="bo-t" data-bo="${act}:${k}">${icon(k)}<span>${l}</span></button>`;
 
+  let keys = null; // 一覧のキー操作（build で作る）
   function build() {
     el = $('#tab-playboard');
+    keys = KFRListKeys.create({ box: el, search: '#boQ', items: '#boList .bo-tr[data-id]', id: (n) => n.dataset.id, open: (id) => open(id) });
     const s = stored('sort').split(':');
     if (COLS.some(([k]) => k === s[0])) { V.sort = s[0]; V.desc = s[1] === 'desc'; }
     V.lines = stored('lines') !== '0'; V.order = stored('order') !== '0';
@@ -317,16 +319,18 @@
       }
     }, { root: el, rootMargin: '300px' });
     $$('.bo-tr[data-id]', list).forEach((x) => seen.observe(x));
+    if (keys) keys.mark();
   }
 
   // ------------------------------------------------------------------ プレーを開く・作る
   function open(id, focusTitle = false) {
     flush(); stop();
     Object.assign(V, { id, fid: '', sel: null, draft: null, drag: null, tool: 'select' });
+    if (keys) keys.select(id, false);
     render();
     if (focusTitle) $('#boTitle').focus();
   }
-  function close() { flush(); stop(); V.id = ''; V.sel = V.draft = V.drag = null; render(); }
+  function close() { flush(); stop(); V.id = ''; V.sel = V.draft = V.drag = null; render(); if (keys) keys.select(keys.current()); }
   function create() {
     flush();
     const oob = Object.fromEntries(stored('oob').split(',').filter(Boolean).map((k) => [k, true])); // 前に作ったプレーと同じ外の出し方（BOB を続けて描くとき）
@@ -346,7 +350,7 @@
     const r = get('plays', id); if (!r) return;
     if (V.id === id) close();
     del('plays', [id]);
-    undoToast(`「${titleOf(r)}」を消しました（⌘Z で元に戻せます）`);
+    undoToast(`「${titleOf(r)}」を消しました`);
   }
   async function settings(id) {
     flush();
@@ -412,16 +416,12 @@
       return save({ order });
     }
     if (a !== 'del' || n < 2) return;
-    const playId = V.id, gone = V.fid;
-    if (C.stepHasContent(s)) {
-      const ok = await confirmBox(`フレーム${i + 1}を削除しますか？`, `このフレームの図や解説メモも消えます。消したあとでも「元に戻す（${comboLabel('Meta+z')}）」で戻せます。`, '削除する');
-      if (!ok || V.id !== playId || !board || !board.ids.includes(gone)) return;
-    }
+    const gone = V.fid;
     const curIdx = board.ids.indexOf(gone);
     if (board.ids.length < 2 || curIdx < 0) return;
     V.fid = board.ids[curIdx + 1] || board.ids[curIdx - 1]; V.sel = null;
     save({ order: board.ids.filter((x) => x !== gone), [C.frameKey(gone)]: null });
-    undoToast(`フレーム${curIdx + 1}を消しました（${comboLabel('Meta+z')} で元に戻せます）`);
+    undoToast(`フレーム${curIdx + 1}を消しました`);
   }
   async function frameMenu(anchor) {
     const i = idx(), n = board.ids.length;
@@ -743,25 +743,26 @@
   // ------------------------------------------------------------------ コートの外（BOB・SOB）
   /**
    * エンドライン・左右のサイドラインの外を、1つずつ出し入れする（court.oob）。
-   * 消すとき、外に置いてあるものがあれば、確かめてからコートの内側の端へ寄せる（見えなくならないように）
+   * 消すとき、外に置いてあるものがあれば、コートの内側の端へ寄せる（見えなくならないように）
    */
   async function toggleOob(side) {
     flush(); stop(); hidePick();
     const r = rec(); if (!r) return;
     const next = { ...board.settings.oob, [side]: !board.settings.oob[side] };
     const fields = { court: { ...r.court, oob: next } };
+    let name = ''; // 外に置いてあるものを寄せたときだけ知らせる
     if (!next[side]) {
       const b = C.viewBounds({ ...board.settings, oob: next });
       const ids = C.frameIds(r);
       const bad = ids.filter((fid, i) => C.outsideOf(board.data.steps[i], b));
       if (bad.length) {
-        const name = C.OOB_SIDES.find(([k]) => k === side)[1];
-        if (!(await confirmBox(`${name} の外を消しますか？`, `コートの外に置いてある選手・コーン・線などが${bad.length}つのフレームにあります。消すと、コートの内側の端へ寄せます（元に戻す（⌘Z）で戻せます）。`, '消して寄せる', ''))) return;
+        name = C.OOB_SIDES.find(([k]) => k === side)[1];
         ids.forEach((fid, i) => { if (bad.includes(fid)) fields[C.frameKey(fid)] = C.pack(C.pullInside(C.clone(board.data.steps[i]), b)); });
       }
     }
     store('oob', Object.keys(next).filter((k) => next[k]).join(','));
     save(fields);
+    if (name) undoToast(`${name} の外を消し、置いてあったものをコートの内側へ寄せました`);
   }
 
   // ------------------------------------------------------------------ コーチとコーン（2026-12-30 川野辺の指定）
@@ -790,7 +791,6 @@
   /** コーチをこのプレーから消す（どのフレームからも） */
   async function rmcoach() {
     const id = V.sel.id, t = board.data.tokens.find((x) => x.id === id);
-    if (!(await confirmBox('コーチをこのプレーから消しますか？', `${t ? C.tokenLabel(t) + (t.label ? `（${t.label}）` : '') : 'コーチ'}を、すべてのフレームから消します。元に戻す（⌘Z）で戻せます。`, '消す'))) return;
     flush(); stop();
     const data = C.clone(board.data);
     C.removeToken(data, id);
@@ -798,6 +798,7 @@
     board.ids.forEach((fid, i) => { if (!eq(C.pack(data.steps[i]), C.pack(board.data.steps[i]))) fields[C.frameKey(fid)] = C.pack(data.steps[i]); });
     V.sel = null;
     save(fields);
+    undoToast(`${t ? C.tokenLabel(t) + (t.label ? `（${t.label}）` : '') : 'コーチ'}を、すべてのフレームから消しました`);
   }
 
   /** 文字・エリアを置いて、そのまま選ぶ */
@@ -1073,13 +1074,15 @@
       flush(); hidePick(); V.draft = V.drag = null; stop();
     },
     /** 入力欄の外でのキー（src/app.js から） */
+    find: () => !V.id && !!keys && keys.find(),
     onKey(e) {
+      if (!V.id && keys) { keys.onKey(e); return; }
       if (!V.id || !board || $('.pop')) return;
       const c = comboOf(e);
       if (c === ' ') { e.preventDefault(); if (!e.repeat) EDIT_ACT.play(); }
       else if (c === 'ArrowLeft' || c === 'ArrowRight') { e.preventDefault(); goFrame(idx() + (c === 'ArrowLeft' ? -1 : 1)); }
       else if ((c === 'Backspace' || c === 'Delete') && V.sel) { e.preventDefault(); drop(V.sel); }
-      else if (c === 'Escape') { e.preventDefault(); if ($('#boPick')) hidePick(); else if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); }
+      else if (c === 'Escape') { e.preventDefault(); if ($('#boPick')) hidePick(); else if (V.play) stop(); else if (V.sel) select(null); else if (V.tool !== 'select') setTool('select'); else close(); }
     },
   };
   onChange((w) => { if (!w || ['plays', 'members', 'siteItems', 'playerSite', 'pbBlocks', 'playbooks'].includes(w)) render(); });
@@ -1089,4 +1092,4 @@
   window.KFR_KEEP = async () => { flush(); if (keep) await keep(); };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

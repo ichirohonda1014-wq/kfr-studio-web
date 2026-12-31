@@ -50,15 +50,24 @@
       return TYPED.has(f) ? f : '';
     };
 
-    /** ためた変更を1回分にする。できた（か、まとめた先の）1回分を返す */
-    function commit() {
+    /**
+     * ためた変更を1回分にする。できた（か、まとめた先の）1回分を返す
+     * mergeKey を付けると、同じ mergeKey で続けた1つの記録の変更を1回にまとめる（クリップの開始・終了を少しずつ動かしたとき）
+     */
+    function commit(mergeKey = '') {
       if (!pending.length) return null;
-      const step = { changes: pending, at: now(), tag: tag() };
+      const step = { changes: pending, at: now(), tag: tag(), ...(mergeKey ? { mergeKey } : {}) };
       pending = [];
       redo.length = 0;
       const last = undo[undo.length - 1];
       if (last && step.at - last.at < MERGE_MS && onlyTyped(step) && onlyTyped(step) === onlyTyped(last) && last.changes[0].id === step.changes[0].id) {
         last.changes[0].after = step.changes[0].after; last.at = step.at;
+        return last;
+      }
+      if (last && mergeKey && last.mergeKey === mergeKey && step.at - last.at < MERGE_MS && step.changes.length === 1 && last.changes.length === 1 && last.changes[0].id === step.changes[0].id) {
+        const c = last.changes[0];
+        c.after = step.changes[0].after; last.at = step.at;
+        if (!changedFields(c.before, c.after).length) { undo.pop(); return null; } // 元の位置に戻った。何も起きない ⌘Z を残さない
         return last;
       }
       undo.push(step);
@@ -132,7 +141,9 @@
 
     const canUndo = (only = () => true) => pending.length > 0 || undo.some((s) => only(s.tag));
     const canRedo = (only = () => true) => redo.some((s) => only(s.tag));
-    return { record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget, canUndo, canRedo };
+    /** その1回分が、まだ戻せる操作に残っているか */
+    const has = (step) => undo.includes(step);
+    return { has, record, commit, undo: (step, only) => run(true, step, only), redo: (only) => run(false, null, only), forget, canUndo, canRedo };
   }
 
   /** プレーボード。フレームは1枚ずつ別の項目（f_○○）で、消したフレームは null */
@@ -180,4 +191,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

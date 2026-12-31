@@ -21,7 +21,7 @@ S.views.live = (() => {
   const fmtT = (ms) => { if (ms == null) return ''; const t = Math.max(0, Math.round(ms / 100) / 10); const m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`; };
   const parseT = (v) => { const m = /^\s*(?:(\d+):)?(\d+(?:\.\d+)?)\s*$/.exec(v || ''); return m ? Math.round(((+m[1] || 0) * 60 + +m[2]) * 1000) : null; };
   const codeName = (s, id) => (L.codeDef(s, id) || {}).name || '（コードなし）';
-  const codeColor = (s, id) => (L.codeDef(s, id) || {}).color || '#6E7891';
+  const codeColor = (s, id) => (L.codeDef(s, id) || {}).color || NO_COLOR;
   const labelNames = (s, ids) => ids.map((id) => (L.labelDef(s, id) || {}).name).filter(Boolean).join('・');
   const pName = (s, id) => (L.period(s, id) || {}).name || '';
   const sortedRecords = (s) => { const order = new Map(s.periods.map((p, i) => [p.id, i])); return L.live(s).sort((a, b) => order.get(a.periodId) - order.get(b.periodId) || a.startMs - b.startMs); };
@@ -327,7 +327,7 @@ S.views.live = (() => {
     ? sections.map((n) => `<div class="lv-sec">${esc(n || 'その他')}</div><div class="codegrid flat">${shown.filter((c) => (c.section || '') === n).map(codeBtn).join('')}</div>`).join('')
     : `<div class="codegrid">${shown.map(codeBtn).join('')}</div>`}</div>
           <div class="lv-tags"><div class="muted small">ラベルと印：${target}</div>
-            ${groups.filter(([, ls]) => ls.length).map(([g, ls]) => `<div class="lv-tagrow"><span>${esc(g.name)}</span><div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-lvlabel="${l.id}" style="--c:${esc(g.color || '#6E7891')}">${esc(l.name)}${keyCap(l.key)}</button>`).join('')}</div></div>`).join('')}
+            ${groups.filter(([, ls]) => ls.length).map(([g, ls]) => `<div class="lv-tagrow"><span>${esc(g.name)}</span><div class="lbtns">${ls.map((l) => `<button class="lbl${have.has(l.id) ? ' on' : ''}" data-lvlabel="${l.id}" style="--c:${esc(g.color || NO_COLOR)}">${esc(l.name)}${keyCap(l.key)}</button>`).join('')}</div></div>`).join('')}
             ${side ? `<div class="lv-tagrow"><span>打った形</span><div class="lbtns">${L.QUALITIES.map((x) => chip('data-lvqual', x, (poss || {}).quality === x.id, combo(x.key))).join('')}</div></div>
             <div class="lv-tagrow"><span>終わり方</span><div class="lbtns">${L.ENDS.map((x) => chip('data-lvend', x, (poss || {}).end === x.id, combo(x.key))).join('')}</div></div>` : ''}
             <div class="lv-tagrow flags"><span>振り返り</span><div class="lbtns">${L.FLAGS.map((f) => `<button class="lbl${flagged.has(f.id) ? ' on' : ''}" data-lvflag="${f.id}" style="--c:#C9A227">★ ${f.name}${keyCap(f.key)}</button>`).join('')}</div></div>
@@ -802,7 +802,7 @@ S.views.live = (() => {
     if (res.act !== 'ok') return;
     const v = res.vals;
     const delItems = gone.filter((x) => v['r_' + x.recordId]);
-    if (delItems.length && !(await confirmBox(`${delItems.length}本のクリップを削除しますか？`, '取り消した記録から前に作ったクリップです。', '削除して確定する'))) return;
+    if (delItems.length && !(await confirmBox(`${delItems.length}本のクリップを削除しますか？`, '取り消した記録から前に作ったクリップです。⌘Z では戻せません。', '削除して確定する'))) return;
 
     const now = Date.now();
     let made = 0; let changedN = 0;
@@ -1116,4 +1116,4 @@ S.views.live = (() => {
   };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

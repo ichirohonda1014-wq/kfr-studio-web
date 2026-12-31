@@ -94,10 +94,6 @@ function plFilterSummary(total, shown, q, ownerLabel) {
   if (!parts.length) return { active: false, text: '' };
   return { active: true, text: `絞り込み中（${parts.join('・')}）：${shown} / ${total}件` };
 }
-/** 行の削除で確認が必要か（クリップが1本でも入っていれば誤削除を防ぐ） */
-function plRowDeleteNeedsConfirm(row) {
-  return !!(row && Array.isArray(row.items) && row.items.length > 0);
-}
 /** 文字の色（背景が明るければ黒） */
 function textOn(bg) {
   const m = /^#?([0-9a-f]{6})$/i.exec(bg || ''); if (!m) return '';
@@ -113,6 +109,7 @@ S.views.playlists = (() => {
   const scale = () => { try { return +localStorage.getItem('kfr.plBlockScale') || 1.6; } catch (_) { return 1.6; } };
   const blockW = (c) => (isReelClip(c) ? Math.max(48, Math.min(170, 20 * scale())) : Math.max(10, Math.min(170, (c.end - c.start) * scale())));
   const curPl = () => get('playlists', L.cur);
+  const keys = KFRListKeys.create({ box: el, search: '#plQ', items: '#plIdxBody [data-openpl]', id: (n) => n.dataset.openpl, open: (id) => openPl(id), apply: (v) => { clearTimeout(L.qt); L.q = v; renderIndex(); } });
 
   function build() {
     el.innerHTML = `
@@ -225,6 +222,7 @@ S.views.playlists = (() => {
           <span id="plIdxTools"></span>
           <button class="btn" id="plNew">＋ 新しいプレイリスト</button>
         </div>
+        <div class="recent" id="plRecent" role="group" aria-label="最近開いたプレイリスト"></div>
         <div id="plIdxBody"></div>`;
       $('#plQ').value = L.q;
     }
@@ -237,6 +235,7 @@ S.views.playlists = (() => {
     const sortSel = `<select class="sel sm" id="plSort" aria-label="並べ替え" title="並べ替え">${PL_SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     $('#plQ').hidden = !all.length;
     $('#plNew').hidden = !all.length;
+    recentRow($('#plRecent'), L.q.trim() || L.owner ? [] : KFRRecent.pick(recentAll().playlists, (id) => all.some((p) => p.id === id)).map((id) => ({ v: id, label: get('playlists', id).name, title: `「${get('playlists', id).name}」を開く` })));
     $('#plSitePending').innerHTML = sitePendingHtml();
     $('#plIdxTools').innerHTML = all.length ? ownerSel + (all.length > 1 ? sortSel : '') + viewToggle('playlist') : '';
 
@@ -264,7 +263,7 @@ S.views.playlists = (() => {
           <div class="gt"><b title="${esc(p.name)}">${esc(p.name)} ${pubBadge('playlist', p)}</b>${strip(st.rows)}</div>
           <span>${st.rows.length}行</span><span${st.hidden ? ` title="他に表示できないクリップ ${st.hidden}本"` : ''}>${st.n}本${st.hidden ? ` (+🔒${st.hidden})` : ''}</span><span>${fmtTime(st.dur)}</span>
           <span class="small">${who(p)}</span><span class="small muted">${fmtDay(p.updatedAt)}</span>
-          <div class="gacts"><button class="btn sm">開く</button></div>
+          <div class="gacts"><button class="btn sm sec row-go">開く</button></div>
         </div>`; }).join('')}
       </div>`;
     } else {
@@ -278,6 +277,7 @@ S.views.playlists = (() => {
       </div>`; }).join('')}</div>`;
     }
     $('#plIdxBody').innerHTML = body;
+    keys.mark();
     observeThumbs(box);
   }
 
@@ -383,7 +383,7 @@ S.views.playlists = (() => {
       const blocks = r.items.map((id) => {
         const c = get('clips', id); if (!c) return '';
         const rl = clipReel(c);
-        const col = code(c.codeId) || c.side ? clipColor(c) : rl ? '#E1306C' : (bg && bg !== '#000000' ? bg : '#C9CED8');
+        const col = code(c.codeId) || c.side ? clipColor(c) : rl ? IG_COLOR : (bg && bg !== '#000000' ? bg : '#C9CED8');
         const cls = ['blk', rl ? 'blk-ig' : '', L.sel && L.sel.cid === id ? 'sel' : '', L.now && L.now.cid === id ? 'cur' : ''].filter(Boolean).join(' ');
         const tip = `${clipTitle(c)}  ${rl ? reelLabel(rl) : fmtDur(c.end - c.start)}${c.note ? '\nキャプション: ' + c.note.slice(0, 80) : ''}`;
         if (window.KFR_PHONE) return `<div class="${cls}" data-cid="${c.id}"><i class="dot" style="background:${esc(col)}"></i><span><b>${esc(clipTitle(c))}</b>${c.note ? `<small>${esc(c.note)}</small>` : ''}</span><em class="${rl ? 'small muted' : 'mono'}">${rl ? (rl.kind === 'p' ? '投稿' : 'リール') : fmtDur(c.end - c.start)}</em></div>`; // スマホ: 色の帯ではなく、題名の一覧
@@ -603,15 +603,16 @@ S.views.playlists = (() => {
   /** プレイリストの中を開く（2. 編集） */
   function openPl(id) {
     if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.playing = false; L.capState = ''; L.capCid = ''; if (L.player) L.player.pause(); }
+    recentPush('playlists', id);
     L.autoStart = !L.now; // 前に開いて再生したものに戻ったときは、止めたまま
-    L.stage = 'edit'; render();
+    L.stage = 'edit'; keys.select(id, false); render();
   }
   /** 一覧に戻る */
   function backToList() {
     saveCaption(false);
     clearPlReel();
     L.playing = false; if (L.player) L.player.pause();
-    L.stage = 'list'; render();
+    L.stage = 'list'; render(); keys.select(keys.current());
   }
 
   // ---- 行の操作
@@ -679,7 +680,7 @@ S.views.playlists = (() => {
     editRows((rows) => { const r = rows.find((x) => x.id === rowId); r.items = r.items.filter((x) => x !== cid); });
     const step = HISTORY.commit();
     const c = get('clips', cid);
-    toast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, '', 6000, ['元に戻す', () => runHistory(true, step)]);
+    undoToast(`「${c ? clipTitle(c) : 'クリップ'}」をプレイリストから外しました`, step);
   }
 
   async function exportPl(pl = curPl()) {
@@ -734,6 +735,8 @@ S.views.playlists = (() => {
     if (t.closest('#plClear, #plClearBar')) { L.q = ''; L.owner = ''; $('#plQ').value = ''; renderIndex(); return; }
     const plb = t.closest('[data-openpl]');
     if (plb) { openPl(plb.dataset.openpl); return; }
+    const rc = t.closest('[data-recent]');
+    if (rc) { if (get('playlists', rc.dataset.recent)) openPl(rc.dataset.recent); else renderIndex(); return; }
     if (t.closest('[data-a="back"]')) { backToList(); return; }
     const blk = t.closest('.blk');
     if (blk) { playItem(blk.closest('.prow').dataset.row, blk.dataset.cid); return; }
@@ -751,19 +754,9 @@ S.views.playlists = (() => {
     if (act === 'delrow') {
       const rows0 = plRows(pl); const r = rows0.find((x) => x.id === rowId); if (!r) return;
       if (rows0.length === 1 && !r.items.length) return toast('最後の行は消せません');
-      if (plRowDeleteNeedsConfirm(r)) {
-        const shownN = r.items.filter((id) => get('clips', id)).length;
-        const hidN = r.items.length - shownN;
-        const msg = hidN
-          ? `この行のクリップ ${shownN}本（表示できない${hidN}本を含む計${r.items.length}本）がプレイリストから外れます。クリップ自体は消えません（削除後も ⌘Z で元に戻せます）。`
-          : `この行のクリップ ${r.items.length}本がプレイリストから外れます。クリップ自体は消えません（削除後も ⌘Z で元に戻せます）。`;
-        if (!(await confirmBox(`行「${r.name || '（無題）'}」を削除しますか？`, msg))) return;
-      }
       if (L.now && L.now.rowId === rowId) { L.playing = false; L.player.pause(); L.now = null; }
       editRows((rows) => { const i = rows.findIndex((x) => x.id === rowId); if (i < 0) return false; rows.splice(i, 1); if (!rows.length) rows.push({ id: rid(), name: '1', color: '', items: [], showTitle: false }); });
-      const step = HISTORY.commit();
-      const detail = r.items.length ? `（クリップ ${r.items.length}本はプレイリストから外れます。クリップ自体は消えません）` : '';
-      toast(`行「${r.name}」を削除しました${detail}`, '', 7000, ['元に戻す', () => runHistory(true, step)]);
+      undoToast(`行「${r.name || '（無題）'}」を削除しました${r.items.length ? `。クリップ ${r.items.length}本がプレイリストから外れました` : ''}`);
     }
     if (act === 'rowmenu') await rowMenu(rowId, a);
     if (act === 'openreel' && L.now) { const rl = clipReel(get('clips', L.now.cid)); if (rl) api.openExternal(rl.url); }
@@ -808,7 +801,7 @@ S.views.playlists = (() => {
       if (v === 'pb') await S.views.playbook.addFrom([{ k: 'playlist', id: pl.id }]);
       if (v === 'delpl') {
         if (!deletable('playlists', [pl.id]).length) return;
-        if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません（⌘Z で元に戻せます）。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); undoToast(`「${pl.name}」を削除しました（⌘Z で元に戻せます）`); render(); }
+        if (await okToDelete('playlists', [pl.id], `「${pl.name}」を削除しますか？`, 'クリップは消えません。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); undoToast(`「${pl.name}」を削除しました`); render(); }
       }
     }
   }
@@ -843,11 +836,19 @@ S.views.playlists = (() => {
   }
 
   function onKey(e) {
-    if (L.stage !== 'edit' || !L.player) return;
+    if (L.stage !== 'edit') { keys.onKey(e); return; }
+    if (!L.player) return;
     if (e.key === 'Escape' && !$('.pop')) { e.preventDefault(); backToList(); return; }
     const c = comboOf(e);
     if ((c === 'Tab' || c === 'Shift+Tab') && L.now) { e.preventDefault(); step(c === 'Tab' ? 1 : -1); return; } // 再生中でないときは、ふつうの Tab
     if ((c === 'Delete' || c === 'Backspace') && L.sel) { e.preventDefault(); removeClip(L.sel.rowId, L.sel.cid); return; }
+    const mv = { 'Meta+Shift+ArrowLeft': -1, 'Meta+Shift+ArrowRight': 1, 'Meta+Shift+ArrowUp': 'up', 'Meta+Shift+ArrowDown': 'down' }[c];
+    if (mv) { // 選んでいる（なければ再生中の）クリップか、その行を動かす。選んだままにして、続けて動かせる
+      e.preventDefault();
+      const p = L.sel || L.now; if (!p || $('.pop')) return;
+      if (typeof mv === 'number') moveClip(p.rowId, p.cid, mv); else moveRow(p.rowId, mv);
+      return;
+    }
     if ((c === ' ' || c === 'ArrowUp' || c === 'ArrowDown') && !L.now) { e.preventDefault(); if (!e.repeat) playAll(); return; }
     if (L.now && isReelClip(get('clips', L.now.cid))) return;
     handlePlayerKey(e, L.player, { onToggle: toggle, keepRange: true });
@@ -855,7 +856,7 @@ S.views.playlists = (() => {
 
   onChange((w) => { if (S.tab === 'playlists' && ['playlists', 'clips', 'games', 'codes', 'labels', 'siteItems', 'playerSite'].includes(w)) render(); });
 
-  return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
+  return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, find: () => L.stage === 'list' && keys.find(), open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */

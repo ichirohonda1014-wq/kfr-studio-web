@@ -26,11 +26,52 @@ applyAccent();
 
 S.views.settings = (() => {
   const el = $('#tab-settings');
-  const RESERVED = { ' ': 'Space', j: '減速', k: '停止', l: '加速', p: 'クリップ再生' };
+  const RESERVED = KFRKeyboardMap.STANDARD;
 
   const ST = { list: null, lset: null, q: '', hit: '' };   // 表示中のコードリスト・ラベルセット、設定の検索の言葉、検索で飛んだ先
   const curLSet = () => { const ls = labelSets(); if (!ST.lset || !ls.some((l) => l.id === ST.lset)) ST.lset = (ls[0] || {}).id || DEFAULT_LSET; return ST.lset; };
   const curList = () => { const ls = codeLists(); if (!ST.list || !ls.some((l) => l.id === ST.list)) ST.list = (ls[0] || {}).id || DEFAULT_LIST; return ST.list; };
+
+  // ---------------------------------------------------------------- キーボードの図（決まりは src/keyboardmap.js。見るだけで、割り当ては下の表・コード・ラベルの設定で変える）
+  const KB = { shift: false, key: '', list: null, lset: null };
+  const KB_KIND = { player: '映像の操作', code: 'コード', label: 'ラベル', team: 'チームボタン', std: '標準の操作', fixed: '固定の操作' };
+  function kbHtml() {
+    const ls = codeLists(), ss = labelSets();
+    if (!ls.some((l) => l.id === KB.list)) KB.list = curList();
+    if (!ss.some((l) => l.id === KB.lset)) KB.lset = curLSet();
+    const map = KFRKeyboardMap.build({ actions: keymap(), codes: listCodes(KB.list), labels: setLabels(KB.lset) }, KB.shift);
+    const all = map.rows.flat();
+    const up = KB.shift ? '⇧' : '';
+    const cellBtn = (c) => {
+      const tip = c.uses.length ? c.uses.map((u) => u.name).join(' → ') : c.name;
+      return `<button type="button" class="kbk k-${c.kind}${c.key === ' ' ? ' wide' : ''}${KB.key === c.key ? ' on' : ''}" data-kbk="${esc(c.key)}" aria-pressed="${KB.key === c.key}" title="${esc(tip)}"><b>${up}${esc(c.cap)}${c.clash ? '<i>!</i>' : ''}</b><span>${esc(c.name)}</span></button>`;
+    };
+    const sel = (key, list, cur, label) => `<label class="kb-sel"><span class="muted">${label}</span> <select class="sel sm" data-kbsel="${key}">${list.map((l) => `<option value="${esc(l.id)}"${l.id === cur ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>`;
+    const cur = all.find((c) => c.key === KB.key);
+    let info = '<span class="muted">キーを押すと、使い道がここに出ます（図では割り当ては変わりません）</span>';
+    if (cur) {
+      const li = (u, i) => `<li><b>${esc(u.name)}</b> <span class="muted">${KB_KIND[u.kind]}・${esc(u.where)}${i && cur.clash && !u.apart ? '（上のものが優先されます）' : ''}</span></li>`;
+      const lose = cur.kind === 'std' && !cur.uses[0].apart && !KB.shift ? '<p class="muted">コードやラベルに割り当てると、標準の操作は使えなくなります</p>' : '';
+      const none = cur.kind === 'none' ? '使い道はありません' : KB.shift ? '空いています（⇧ と一緒のキーは、映像の操作に使えます）' : '空いています（コード・ラベル・映像の操作に使えます）';
+      info = `<b class="kb-cap">${up}${esc(cur.cap)}</b>${cur.uses.length ? `<ol>${cur.uses.map(li).join('')}</ol>${lose}` : `<span>${none}</span>`}`;
+    }
+    const lg = (k, n) => `<span><i class="kb-dot k-${k}"></i>${n}</span>`;
+    const group = (title, list) => (list.length ? `<h5>${title}（${list.length}個）</h5><div class="kb-lst">${list.map(cellBtn).join('')}</div>` : '');
+    return `<div class="kb" id="kbMap">
+      <div class="kb-h">
+        <div class="seg sm" role="group" aria-label="⇧（Shift）と一緒に押すか"><button type="button" data-kbshift="0" class="${KB.shift ? '' : 'on'}" aria-pressed="${!KB.shift}">そのまま</button><button type="button" data-kbshift="1" class="${KB.shift ? 'on' : ''}" aria-pressed="${KB.shift}">⇧と一緒</button></div>
+        ${sel('list', ls, KB.list, 'コード')}${sel('lset', ss, KB.lset, 'ラベル')}
+        <span class="kb-n"><b>空き ${map.free}個</b>${map.clash ? `<b class="kb-w">! 重なり ${map.clash}個</b>` : ''}</span>
+      </div>
+      <div class="kb-rows">${map.rows.map((r) => `<div class="kb-r">${r.map(cellBtn).join('')}</div>`).join('')}</div>
+      <div class="kb-narrow">${group('! 重なっている', all.filter((c) => c.clash))}${group('空き', all.filter((c) => c.kind === 'free'))}${group('使っている', all.filter((c) => c.uses.length && !c.clash))}</div>
+      <div class="kb-info" aria-live="polite">${info}</div>
+      <div class="kb-lg">${lg('player', '映像の操作')}${lg('code', 'コード・チームボタン')}${lg('label', 'ラベル')}${lg('fixed', '固定・標準の操作')}${lg('free', '空き')}<span><b class="kb-w">!</b> 重なり</span></div>
+      <p class="muted small">試合の分析やクリップなどで使うキーです。ライブコーディングのキーは別に割り当てるので、ここには出ません。</p>
+    </div>`;
+  }
+  /** 図だけを描き直す（設定全体を描き直すと、見ている位置が変わるため） */
+  function kbDraw() { const b = $('#kbMap', el); if (b) b.outerHTML = kbHtml(); }
 
   function keyUse(k, self) {
     k = (k || '').toLowerCase();
@@ -326,7 +367,7 @@ S.views.settings = (() => {
           ${clipBar()}
           <div class="lgrid">
           ${groups.map((g, gi) => groupBox(g, gi, groups.length)).join('')}
-          ${loose.length ? groupBox({ id: '', name: 'グループなし', color: '#6E7891' }, -1, 0) : ''}
+          ${loose.length ? groupBox({ id: '', name: 'グループなし', color: NO_COLOR }, -1, 0) : ''}
           </div>
         </section>
 
@@ -367,6 +408,7 @@ S.views.settings = (() => {
 
         <section class="panel wide" data-sg="keys" data-stfind="keys">
           <div class="ph">キーボード操作 <small>キーの欄を押してから新しいキーを押すと変えられます。速さ・秒数も変えられます。自分だけの設定で、他の人には影響しません（${HERE}に保存）</small><div class="hspacer"></div>${(() => { const ck = customKeyCount(); return `<button class="btn sm sec" data-kact="reset"${ck ? '' : ' disabled title="まだ変更はありません"'}>${ck ? `初期設定に戻す（${ck}件変更中）` : '初期設定のままです'}</button>`; })()}</div>
+          ${kbHtml()}
           <div class="kgrid">
             <div>
               <h4>映像プレイヤー</h4>
@@ -393,11 +435,15 @@ S.views.settings = (() => {
                 <tr><td><span class="kfix">⌘⇧,</span> / <span class="kfix">⌘⇧.</span></td><td>映像とタイムラインの分割比率を調整</td></tr>
                 <tr><td><span class="kfix">⇧クリック</span></td><td>クリップを複数選択</td></tr>
                 <tr><td><span class="kfix">⇧I</span> / <span class="kfix">⇧O</span></td><td>選択中クリップの開始 / 終了を現在位置に</td></tr>
+                <tr><td><span class="kfix">[</span> / <span class="kfix">]</span></td><td>選択中クリップの開始を 0.5秒 前 / 後へ（⇧ を付けると終了。押し続けると続けて動く）</td></tr>
                 <tr><td><span class="kfix">⌘Z</span> / <span class="kfix">⌘⇧Z</span></td><td>元に戻す / やり直す（分析・クリップ・プレイリストで共通）</td></tr>
                 <tr><td><span class="kfix">Esc</span></td><td>選択解除</td></tr>
                 <tr><td><span class="kfix">1</span> / <span class="kfix">2</span></td><td>フィルムスタディのチームA / B</td></tr>
                 <tr><td><span class="kfix">J</span> / <span class="kfix">K</span> / <span class="kfix">L</span></td><td>遅くする / 止める / 速くする（止まっているときの L は再生）</td></tr>
                 <tr><td><span class="kfix">P</span></td><td>選択中のクリップを最初から再生</td></tr>
+                <tr><td><span class="kfix">⇧P</span></td><td>最後に作ったクリップを選んで再生</td></tr>
+                <tr><td><span class="kfix">⌘F</span></td><td>その画面の検索欄へ（↓ か Return で結果を選び、↑↓・Return・Esc で選ぶ・開く・やめる。分析のほかの一覧の画面）</td></tr>
+                <tr><td><span class="kfix">⌘⇧←</span> / <span class="kfix">⌘⇧→</span></td><td>プレイリストの中: クリップを行の中で前 / 後ろへ（⌘⇧↑ / ⌘⇧↓ は行を上 / 下へ）</td></tr>
                 <tr><td>コードのキー</td><td>コードボタンを押すのと同じ（キーはコードリストの表で決める）</td></tr>
                 <tr><td>ラベルのキー</td><td>選択中（記録中）のクリップにラベルを付ける・外す（キーはラベルの欄で決める）</td></tr>
                 <tr><td colspan="2" class="muted small">キーが重なったときは「映像の操作 → コード → ラベル」の順に優先します。J/K/L・P にコードやラベルを割り当てると、そちらが優先されます。重なっているキーには「!」が付きます。</td></tr>
@@ -461,7 +507,7 @@ S.views.settings = (() => {
       if (e.key === 'Escape') return done();
       const c = comboOf(e);
       if (!c) return; // 修飾キーだけ
-      if ([' ', 'ArrowUp', 'ArrowDown', ',', '.', 'Tab', 'Enter'].includes(c)) { toast('このキーは固定の操作に使われています', 'err'); return; }
+      if (c in KFRKeyboardMap.FIXED) { toast('このキーは固定の操作に使われています', 'err'); return; }
       const other = keymap().find((k) => (k.back === c || k.fwd === c || k.key === c) && !(k.id === id && k[side] === c));
       if (other) { toast(`「${other.label}」と重なっていたので、そちらを外しました`, '', 4000); saveKeymap(other.id, other.key === c ? 'key' : other.back === c ? 'back' : 'fwd', ''); }
       saveKeymap(id, side, c);
@@ -501,11 +547,13 @@ S.views.settings = (() => {
     if (a === 'del' && row) {
       const t = get('teams', row.dataset.teamId); if (!t) return;
       const n = teamUse(t.id);
-      if (!(await confirmBox(`「${t.name}」を削除しますか？`, n ? `${n}試合で使われています。その試合ではチーム名「${t.name}」が文字として残ります。` : ''))) return;
+      if (!(await confirmBox(`「${t.name}」を削除しますか？`, n ? `${n}試合で使われています。その試合ではチーム名「${t.name}」が文字として残ります。⌘Z では戻せません。` : '⌘Z では戻せません。'))) return;
       del('teams', [t.id]);
       render();
     }
   }
+
+  const noCode = (n) => `。${n}本のクリップは「コードなし」になりました`;
 
   // ---------------------------------------------------------------- ラベルセット
   async function labelSetAction(a) {
@@ -542,14 +590,13 @@ S.views.settings = (() => {
     }
     if (a === 'del') {
       if (sets.length <= 1) return;
-      const gs = setGroups(sid), ls = setLabels(sid);
+      const gs = setGroups(sid), ls = setLabels(sid), name = `ラベルセット「${labelSetName(sid)}」`;
       const n = S.db.clips.filter((c) => (c.labels || []).some((id) => ls.some((x) => x.id === id))).length;
-      if (!(await confirmBox(`ラベルセット「${labelSetName(sid)}」を削除しますか？`, `中の${gs.length}グループ・${ls.length}個のラベルも削除されます。${n ? `${n}本のクリップからこれらのラベルが外れます。` : ''}`))) return;
       if (ls.length) del('labels', ls.map((x) => x.id));
       if (gs.length) del('labelGroups', gs.map((x) => x.id));
       if (get('labelSets', sid)) del('labelSets', [sid]);
       ST.lset = null;
-      undoToast('ラベルセットを削除しました');
+      undoToast(`${name}を削除しました${n ? `。${n}本のクリップからラベルが外れました` : ''}`);
       return render();
     }
   }
@@ -641,14 +688,14 @@ S.views.settings = (() => {
     });
     const keys = updates.map((u) => u.key).filter(Boolean);
     const dup = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))];
+    let hit = [];
     if (left.length) {
-      const hit = S.db.clips.filter((c) => left.some((x) => x.id === c.codeId));
-      if (!(await confirmBox(`${left.length}個のコードを削除しますか？`, `${left.map((x) => x.name).join('、')}\n${hit.length ? `${hit.length}本のクリップは「コードなし」になります（クリップは消えません）。` : ''}`, '保存して削除'))) return;
+      hit = S.db.clips.filter((c) => left.some((x) => x.id === c.codeId));
       if (hit.length) put('clips', hit.map((c) => ({ id: c.id, codeId: '' })), { silent: true });
       del('codes', left.map((x) => x.id));
     }
     if (updates.length) put('codes', updates);
-    if (left.length && !dup.length) undoToast(`${updates.length}個のコードを保存し、${left.length}個を削除しました`);
+    if (left.length && !dup.length) undoToast(`${updates.length}個のコードを保存し、${left.length}個を削除しました${hit.length ? noCode(hit.length) : ''}`);
     else toast(`${updates.length}個のコードを保存しました${dup.length ? `（キー ${dup.join(', ').toUpperCase()} が重なっています。押すと上の行のコードになります）` : ''}`, dup.length ? 'err' : '', 5000);
     render();
   }
@@ -689,15 +736,13 @@ S.views.settings = (() => {
     }
     if (a === 'del') {
       if (lists.length <= 1) return;
-      const cs = listCodes(lid);
+      const cs = listCodes(lid), name = listName(lid);
       const hit = S.db.clips.filter((c) => cs.some((x) => x.id === c.codeId));
-      const g = S.db.games.filter((x) => gameList(x) === lid).length;
-      if (!(await confirmBox(`コードリスト「${listName(lid)}」を削除しますか？`, `中の${cs.length}個のコードも削除されます。${hit.length ? `${hit.length}本のクリップは「コードなし」になります（クリップは消えません）。` : ''}${g ? `このリストを使っていた${g}試合は、別のリストを使うようになります。` : ''}`))) return;
       if (hit.length) put('clips', hit.map((c) => ({ id: c.id, codeId: '' })), { silent: true });
       if (cs.length) del('codes', cs.map((x) => x.id));
       if (get('codeLists', lid)) del('codeLists', [lid]);
       ST.list = null;
-      undoToast('コードリストを削除しました');
+      undoToast(`コードリスト「${name}」を削除しました${hit.length ? noCode(hit.length) : ''}`);
       return render();
     }
   }
@@ -799,29 +844,31 @@ S.views.settings = (() => {
     render();
   }
 
-  async function remove(coll, id) {
+  /** コード・ラベル・グループを消す。⌘Z で戻せるので確認は出さず、影響した数を知らせる */
+  function remove(coll, id) {
     const it = get(coll, id);
+    let note = '';
     if (coll === 'codes') {
-      const n = S.db.clips.filter((c) => c.codeId === id).length;
-      if (!(await confirmBox(`コード「${it.name}」を削除しますか？`, n ? `${n}本のクリップは「コードなし」になります（クリップは消えません）。` : '使っているクリップはありません。'))) return;
-      put('clips', S.db.clips.filter((c) => c.codeId === id).map((c) => ({ id: c.id, codeId: '' })), { silent: true });
+      const hit = S.db.clips.filter((c) => c.codeId === id);
+      if (hit.length) { put('clips', hit.map((c) => ({ id: c.id, codeId: '' })), { silent: true }); note = noCode(hit.length); }
     }
     if (coll === 'labels') {
       const n = S.db.clips.filter((c) => (c.labels || []).includes(id)).length;
-      if (!(await confirmBox(`ラベル「${it.name}」を削除しますか？`, n ? `${n}本のクリップからこのラベルが外れます。` : '使っているクリップはありません。'))) return;
+      if (n) note = `。${n}本のクリップから外れました`;
     }
     if (coll === 'labelGroups') {
       const n = S.db.labels.filter((l) => l.groupId === id).length;
-      if (!(await confirmBox(`グループ「${it.name}」を削除しますか？`, n ? `中の${n}個のラベルは「グループなし」に移ります。` : ''))) return;
+      if (n) note = `。中の${n}個のラベルは「グループなし」に移りました`;
     }
     del(coll, [id]);
-    undoToast(`${{ codes: 'コード', labels: 'ラベル', labelGroups: 'グループ' }[coll] || ''}「${it.name}」を削除しました`);
+    undoToast(`${{ codes: 'コード', labels: 'ラベル', labelGroups: 'グループ' }[coll] || ''}「${it.name}」を削除しました${note}`);
     render();
   }
 
   el.addEventListener('change', (e) => {
     const t = e.target;
     if (t.dataset.kval) return saveKeyValue(t);
+    if (t.dataset.kbsel) { KB[t.dataset.kbsel] = t.value; return kbDraw(); }
     if (t.dataset.lsdef) {
       const m = t.dataset.lsdef;
       if (!t.checked) { t.checked = true; return toast('別のラベルセットで「既定」にすると切り替わります'); }
@@ -902,6 +949,8 @@ S.views.settings = (() => {
   el.addEventListener('mousedown', (e) => { if ((e.shiftKey || cmdKey(e)) && e.target.closest('.lrow[data-coll="labels"], .lbox-h[data-coll="labelGroups"]')) e.preventDefault(); });
   el.addEventListener('click', (e) => {
     if (pickClick(e)) return;
+    const kbs = e.target.closest('[data-kbshift]'); if (kbs) { KB.shift = kbs.dataset.kbshift === '1'; return kbDraw(); }
+    const kbk = e.target.closest('[data-kbk]'); if (kbk) { KB.key = KB.key === kbk.dataset.kbk ? '' : kbk.dataset.kbk; return kbDraw(); }
     const lcb = e.target.closest('[data-lclip]'); if (lcb) return clipAction(lcb.dataset.lclip, lcb);
     if (e.target.closest('[data-stback]')) { setTab(S.prevTab || 'library'); return; }
     if (e.target.closest('[data-stfind-clr]')) { ST.q = ''; render(); const inp = $('#stFind', el); if (inp) inp.focus(); return; }
@@ -970,4 +1019,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.35.0-web-20261231-164329 */
+/* kfr-build:2.36.0-web-20261231-215659 */
