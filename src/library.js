@@ -243,6 +243,7 @@ S.views.library = (() => {
   }
 
   api.on('gameadd', ({ gameId, phase, ratio }) => {
+    if (!live[gameId]) return; // 終わった後に遅れて届いた知らせ。入れると「コピー中」に戻ったままになる
     live[gameId] = { phase, ratio };
     const bar = el.querySelector(`[data-gid="${gameId}"] .upbar i`);
     if (bar) bar.style.width = Math.round(ratio * 100) + '%';
@@ -880,4 +881,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); refreshLocal(); refreshPresent(); }, importFiles, resumeUploads, refreshPresent, finishTrims };
 })();
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

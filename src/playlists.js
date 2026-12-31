@@ -867,4 +867,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

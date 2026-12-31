@@ -845,7 +845,6 @@
     });
   }
   const sanitize = (s) => String(s || '').replace(/[\/\\:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 90) || 'clip';
-  const ymd = (ms) => { const d = new Date(ms || Date.now()), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
   /** ブラウザで再生できるか確かめ、長さ・大きさを読み、サムネイルを作る */
   async function probeLocal(k) {
     const L = LOCAL[k]; if (!L) throw new Error('ファイルが見つかりません');
@@ -888,7 +887,7 @@
       if (blob) { thumb = `webthumb:${++localSeq}`; THUMBS[thumb] = blob; }
     } catch (_) {}
     v.removeAttribute('src'); v.load();
-    return { file: k, info, thumb, cloudOnly: false, duplicateOf: null, inTeam: '', title: L.file.name.replace(/\.[^.]+$/, ''), date: ymd(L.file.lastModified), asIsPossible: info.asIs };
+    return { file: k, info, thumb, cloudOnly: false, duplicateOf: null, inTeam: '', title: L.file.name.replace(/\.[^.]+$/, ''), date: KFRGameSearch.fileDate(L.file.name, L.file.lastModified), asIsPossible: info.asIs };
   }
   // ---------------------------------------------------------------- 選手への共有（サインインなしの選手ページ）
   // ウェブ版は、公開用のファイルと、そこで使う映像だけを1つずつ「リンクを知っている全員（閲覧者）」にする（フォルダごとは公開しない）
@@ -1409,4 +1408,4 @@
   };
 })();
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

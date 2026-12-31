@@ -140,7 +140,7 @@ const KFRRecords = (() => {
       if (!R.mine) throw new Error('チームのフォルダが開かれていません');
       const rec = {};
       for (const p of patches) {
-        if (!p || !/^[\w-]+\/[\w@.+-]+$/.test(p.k || '')) continue;
+        if (!p || !/^[\w-]+\/[\w@.+:-]+$/.test(p.k || '')) continue;
         for (const [field, value] of Object.entries(p.f || {})) {
           if (value === undefined) continue;
           const v = JSON.parse(JSON.stringify(value)); // 画面が後で中身を直しても、記録は変わらないように
@@ -471,4 +471,4 @@ const KFRRecords = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFRRecords; else window.KFRRecords = KFRRecords;
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

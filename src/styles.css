@@ -1791,4 +1791,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 #anCodesH { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
 #tab-live .lv-head + p { max-width: 760px; line-height: 1.8; }
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

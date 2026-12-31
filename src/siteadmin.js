@@ -115,6 +115,7 @@ function createSiteAdmin(h) {
       const und = ST.shown(S.db, 'book').map((x) => ({ name: nameIn('book', x.obj), n: ST.bookInfo(S.db, x.obj.id).undecided })).filter((x) => x.n);
       if (und.length && !await confirmBox('「（未定）」が残っています', `プレーブックに「（未定）」が ${und.reduce((a, x) => a + x.n, 0)}か所あります（${und.map((x) => `「${x.name}」${x.n}か所`).join('、')}）。このまま更新すると、選手の画面にもそのまま出ます。`, 'このまま更新', '')) return;
       const { payload, media } = build();
+      if (site().fileId && !payload.bundles.length && !await confirmBox('選手サイトが空になります', '選手に見せるものが1つもありません。このまま反映すると、いま選手に見えているものがすべて消えます。残したいときはキャンセルして、見せるものを選び直してください。', '空にして反映', 'danger')) return;
       if (W.run) clearTimeout(W.run.timer);
       const run = W.run = { payload, media, hash: h.hashOf(payload), rel: ST.fileRel(site()), gen: site().gen || 0, t0: Date.now(), at: 0, tried: new Set(), failed: new Set(), fixed: new Set(), left: [], chain: Promise.resolve() };
       await push(run, true);
@@ -463,4 +464,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */

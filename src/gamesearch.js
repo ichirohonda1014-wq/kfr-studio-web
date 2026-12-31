@@ -1,6 +1,6 @@
 'use strict';
 /*
- * 試合映像の一覧の、キーワード検索と並べ替え（画面に関係しない部分。src/library.js とテストで共有）
+ * 試合映像の一覧の、キーワード検索と並べ替えと、追加する映像の日付（画面に関係しない部分。src/library.js・main.js・webapp/host.js とテストで共有）
  */
 (function (root) {
   /** 全角・半角、大文字・小文字、ひらがな・カタカナの違いをなくす */
@@ -17,6 +17,17 @@
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
     if (!m) return [String(date || '')];
     return [date, `${m[1]}/${m[2]}/${m[3]}`, `${+m[1]}/${+m[2]}/${+m[3]}`, `${+m[1]}年${+m[2]}月${+m[3]}日`, `${m[1]}年${m[2]}月${m[3]}日`];
+  }
+  const ymd = (ms) => { const d = new Date(ms), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+  /** 追加する映像の日付。ファイル名に日付（2026-12-20・20261220・2026年12月20日 など）があればそれ、なければファイルの日時（この端末の時刻の日付）。ない日・先の日付は使わない */
+  function fileDate(name, ms, now = Date.now()) {
+    const re = /(?:^|\D)(?:(20\d\d)([-_.])(\d{1,2})\2(\d{1,2})(?!\d)|(20\d\d)年(\d{1,2})月(\d{1,2})日|(20\d\d)(\d\d)(\d\d)(?:\d{6})?(?!\d))/g;
+    for (const m of String(name || '').normalize('NFKC').matchAll(re)) {
+      const y = +(m[1] || m[5] || m[8]), mo = +(m[3] || m[6] || m[9]), d = +(m[4] || m[7] || m[10]);
+      const t = new Date(y, mo - 1, d);
+      if (t.getMonth() === mo - 1 && t.getDate() === d && t.getTime() <= now) return ymd(t);
+    }
+    return ymd(ms || now);
   }
   /** この試合に、入れた言葉がすべて入っているか。extra は画面側で足す言葉（モード・チーム・追加した人の名前など） */
   function matches(g, q, extra = []) {
@@ -106,9 +117,9 @@
     return [...pls].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, finder, dateWords, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch, LIB_COLS, LIB_COLS_DEFAULT, parseCols, toggleCol, colTracks };
+  const KFRGameSearch = { norm, finder, dateWords, fileDate, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch, LIB_COLS, LIB_COLS_DEFAULT, parseCols, toggleCol, colTracks };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.0-web-20261231-013348 */
+/* kfr-build:2.34.1-web-20261231-162034 */
