@@ -1,3 +1,3 @@
-# KEIO FILM ROOM Studio（Web 版）
+# Keio Film Studio（Web 版）
 
-iPad の Safari で使う KEIO FILM ROOM Studio の公開用の置き場所です。チームのデータはここには置きません（データは各自の Google ドライブにあります）。
+パソコン・iPad・スマホのブラウザで使う Keio Film Studio の公開用の置き場所です（リポジトリ名・URL は互換性のため以前のままにしています）。チームのデータはここには置きません（データは各自の Google ドライブにあります）。
