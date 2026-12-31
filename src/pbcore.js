@@ -19,6 +19,8 @@
   const MAX_LV = 4, MAX_INDENT = 2;
   const UL_STYLES = ['', 'disc', 'circle', 'square', 'dash'];
   const OL_STYLES = ['', 'dec', 'alpha', 'roman', 'paren', 'circle'];
+  const STYLE_COLORS = ['red', 'orange', 'gold', 'green', 'blue', 'purple', 'muted'];
+  const STYLE_BGS = ['yellow', 'green', 'blue', 'pink', 'orange', 'purple'];
   const STEP = 1024;    // 端に足すときの間。広くとって、間に何度入れても詰まりにくくする
   const MIN_GAP = 1e-6; // これより詰まったら、その冊だけ番号を振り直す
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
@@ -125,9 +127,9 @@
       if (heads.some((b) => lvOf(b) + d > MAX_LV)) return { error: heads.length > 1 ? TOO_DEEP : '見出しは4段までです' };
       return { patches: heads.map((b) => ({ id: b.id, lv: lvOf(b) + d })) };
     }
-    const ps = list.filter((b) => set.has(b.id) && isBody(b));
+    const ps = list.filter((b) => set.has(b.id) && (isBody(b) || isMedia(b)));
     const patches = ps.filter((b) => indentOf(b) + d >= 0 && indentOf(b) + d <= MAX_INDENT).map((b) => ({ id: b.id, indent: indentOf(b) + d }));
-    if (ps.length && !patches.length) return { error: d > 0 ? '本文の字下げは2段までです' : 'これより左には動かせません' };
+    if (ps.length && !patches.length) return { error: d > 0 ? '本文・映像の字下げは2段までです' : 'これより左には動かせません' };
     return { patches };
   }
 
@@ -337,6 +339,7 @@
     let j = i + 1, last = i + 1;
     while (j < list.length && !isHead(list[j])) {
       if (isBody(list[j])) { if (indentOf(list[j]) <= ind) break; last = j + 1; }
+      else if (isMedia(list[j])) { if (indentOf(list[j]) > ind || last > i + 1) last = j + 1; else break; }
       else if (last > i + 1) last = j + 1;
       else break;
       j++;
@@ -632,10 +635,141 @@
     return { matched: inName || inBody, inName, inBody, hitCount };
   }
 
-  const KFRPlaybook = { parseReelUrl, clipReel, isReelClip, reelLabel, detectShortcut, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces, bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
+  /** 文字の書式（pbBlocks.styles）: [{ s, e, b?: 1, u?: 1, c?: color, bg?: bg }] */
+  function cleanFmt(r) {
+    const o = {};
+    if (r && r.b) o.b = 1;
+    if (r && r.u) o.u = 1;
+    if (r && STYLE_COLORS.includes(r.c)) o.c = r.c;
+    if (r && STYLE_BGS.includes(r.bg)) o.bg = r.bg;
+    return o;
+  }
+  const hasFmt = (o) => !!(o && (o.b || o.u || o.c || o.bg));
+  const sameFmt = (a, b) => !a.b === !b.b && !a.u === !b.u && (a.c || '') === (b.c || '') && (a.bg || '') === (b.bg || '');
+  function normalizeStyles(list, maxLen = Infinity) {
+    const clean = [];
+    for (const r of Array.isArray(list) ? list : []) {
+      if (!r || typeof r !== 'object') continue;
+      const s = Math.max(0, Math.floor(num(r.s, -1)));
+      const e = Math.min(maxLen, Math.floor(num(r.e, -1)));
+      const f = cleanFmt(r);
+      if (s >= 0 && e > s && hasFmt(f)) clean.push({ s, e, ...f });
+    }
+    if (!clean.length) return [];
+    const pts = [...new Set(clean.flatMap((r) => [r.s, r.e]))].sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      let cur = {};
+      for (const r of clean) if (r.s <= a && r.e >= b) cur = { ...cur, ...cleanFmt(r) };
+      if (!hasFmt(cur)) continue;
+      const prev = out[out.length - 1];
+      if (prev && prev.e === a && sameFmt(prev, cur)) prev.e = b;
+      else out.push({ s: a, e: b, ...cur });
+    }
+    return out;
+  }
+  const stylesOf = (b) => normalizeStyles(b && b.styles);
+  /** 範囲 [s, e) での現在の書式（カーソル位置なら直前文字を優先、選択範囲なら全域共通のもの） */
+  function styleAt(styles, s, e) {
+    const list = normalizeStyles(styles);
+    s = Math.max(0, Math.floor(num(s))); e = Math.max(s, Math.floor(num(e)));
+    if (s === e) {
+      const hit = (s > 0 && list.find((r) => r.s < s && s <= r.e)) || list.find((r) => r.s <= s && s < r.e);
+      return { b: !!(hit && hit.b), u: !!(hit && hit.u), c: (hit && hit.c) || '', bg: (hit && hit.bg) || '' };
+    }
+    const pts = [...new Set([s, e, ...list.flatMap((r) => [r.s, r.e]).filter((x) => x > s && x < e)])].sort((a, b) => a - b);
+    const segs = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const hit = list.find((r) => r.s <= a && r.e >= b);
+      segs.push({ b: !!(hit && hit.b), u: !!(hit && hit.u), c: (hit && hit.c) || '', bg: (hit && hit.bg) || '' });
+    }
+    if (!segs.length) return { b: false, u: false, c: '', bg: '' };
+    const f = segs[0];
+    return {
+      b: segs.every((x) => x.b),
+      u: segs.every((x) => x.u),
+      c: f.c && segs.every((x) => x.c === f.c) ? f.c : '',
+      bg: f.bg && segs.every((x) => x.bg === f.bg) ? f.bg : '',
+    };
+  }
+  /** 範囲 [s, e) に書式 patch（{ toggle: 'b'|'u' } / { c } / { bg } / null=クリア）を適用する */
+  function applyStyle(styles, len, s, e, patch) {
+    const maxLen = Math.max(0, Math.floor(num(len)));
+    const list = normalizeStyles(styles, maxLen);
+    s = clamp(Math.floor(num(s)), 0, maxLen);
+    e = clamp(Math.floor(num(e)), 0, maxLen);
+    if (e <= s) return list;
+    let delta = null;
+    if (patch !== null) {
+      if (patch && (patch.toggle === 'b' || patch.toggle === 'u')) {
+        const k = patch.toggle;
+        delta = { [k]: styleAt(list, s, e)[k] ? 0 : 1 };
+      } else if (patch && typeof patch === 'object') {
+        delta = {};
+        if ('b' in patch) delta.b = patch.b ? 1 : 0;
+        if ('u' in patch) delta.u = patch.u ? 1 : 0;
+        if ('c' in patch) delta.c = STYLE_COLORS.includes(patch.c) ? patch.c : '';
+        if ('bg' in patch) delta.bg = STYLE_BGS.includes(patch.bg) ? patch.bg : '';
+      } else return list;
+    }
+    const pts = [...new Set([s, e, ...list.flatMap((r) => [r.s, r.e])])].sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      let cur = {};
+      for (const r of list) if (r.s <= a && r.e >= b) cur = { ...cur, ...cleanFmt(r) };
+      if (a >= s && b <= e) {
+        if (delta === null) cur = {};
+        else {
+          for (const [k, v] of Object.entries(delta)) {
+            if (v) cur[k] = v; else delete cur[k];
+          }
+        }
+      }
+      if (hasFmt(cur)) out.push({ s: a, e: b, ...cur });
+    }
+    return normalizeStyles(out, maxLen);
+  }
+  /** 文字を直したときの書式追従。activeFmt が指定されれば挿入部分にそれを適用、なければ直前文字を引き継ぐ */
+  function moveStyles(styles, was, text, activeFmt = null) {
+    const list = normalizeStyles(styles, String(was || '').length);
+    if (was === text) return list;
+    let p = 0; while (p < was.length && p < text.length && was[p] === text[p]) p++;
+    let q = 0; while (q < was.length - p && q < text.length - p && was[was.length - 1 - q] === text[text.length - 1 - q]) q++;
+    const oe = was.length - q, ne = text.length - q, d = ne - oe;
+    const out = [];
+    for (const r of list) {
+      const f = cleanFmt(r);
+      if (r.s < p) out.push({ s: r.s, e: Math.min(r.e, p), ...f });
+      if (r.e > oe) out.push({ s: Math.max(r.s, oe) + d, e: r.e + d, ...f });
+    }
+    if (ne > p) {
+      const ins = activeFmt !== null ? cleanFmt(activeFmt) : cleanFmt(styleAt(list, p, p));
+      if (hasFmt(ins)) out.push({ s: p, e: ne, ...ins });
+    }
+    return normalizeStyles(out, String(text || '').length);
+  }
+  /** at 文字目で行を分けたときの書式 → [前の行, 後の行] */
+  function splitStyles(styles, at) {
+    const list = normalizeStyles(styles), a = [], b = [];
+    for (const r of list) {
+      const f = cleanFmt(r);
+      if (r.s < at) a.push({ s: r.s, e: Math.min(r.e, at), ...f });
+      if (r.e > at) b.push({ s: Math.max(0, r.s - at), e: r.e - at, ...f });
+    }
+    return [normalizeStyles(a), normalizeStyles(b)];
+  }
+  /** 文字（長さ len）の後ろに、次の行（styles next）をつなげたときの書式 */
+  const joinStyles = (styles, len, next) => normalizeStyles([...normalizeStyles(styles, len), ...normalizeStyles(next).map((r) => ({ ...r, s: r.s + len, e: r.e + len }))]);
+
+  const KFRPlaybook = { parseReelUrl, clipReel, isReelClip, reelLabel, detectShortcut, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces,
+    STYLE_COLORS, STYLE_BGS, stylesOf, applyStyle, styleAt, moveStyles, splitStyles, joinStyles,
+    bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

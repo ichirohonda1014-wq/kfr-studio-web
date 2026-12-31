@@ -118,8 +118,7 @@ function localFileNotice(L, playable, here = 'このMac') {
  */
 function sitePendingHtml() {
   try { if (!isCoach() || !S.views.share || !S.views.share.siteChanged()) return ''; } catch (_) { return ''; }
-  return '<span class="site-pending"><span class="bdg warn" title="選手サイトの内容を変えましたが、まだ選手の画面には出ていません">選手には未反映</span>'
-    + '<button type="button" class="btn xs sec" data-site-pending title="「選手に送る」の選手サイトを開きます。そこで「選手に反映する」を押すと選手の画面に出ます">選手に反映する…</button></span>';
+  return '<span class="site-pending"><button type="button" class="bdg warn site-pending-btn" data-site-pending title="選手サイトの内容を変えましたが、まだ選手の画面には出ていません。押すと「選手に送る」の選手サイトを開きます">選手に未反映 ↗</button></span>';
 }
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-site-pending]') && S.views.share && S.views.share.openSite) S.views.share.openSite();
@@ -313,7 +312,7 @@ function applyMerge(first) {
     for (const c of changedColls) changed(c);
     if (roleChanged) changed('role');
     if (ownerWas !== S.owner) { changed('members'); ownerChanged(ownerWas); }
-    showOverlaps(OVERLAP.check(TEAM.files, get, S.me));
+    showOverlaps(OVERLAP.check(TEAM.files, get, S.me, TEAM.mine));
   }
 }
 
@@ -545,20 +544,29 @@ const OVERLAP = KFROverlap.createOverlap({
   gone: (id) => !get('clips', id) && wasDeleted('clips', id),
   rebase: (e, cur) => (e.coll === 'panels' && e.f === 'items' ? KFRPadCore.withoutMine(e.old || [], e.v || [], cur || []) : null), // ボタンの配置は、自分の変更が残っていれば知らせない
 });
-const overlapName = (h) => auditItemName(`${h.coll}/${h.id}`);
+const overlapName = (h) => {
+  if (h.coll === 'pbBlocks') {
+    const b = get('pbBlocks', h.id);
+    if (b && b.text) return String(b.text).slice(0, 24);
+    const bk = b && get('playbooks', b.bookId);
+    if (bk && bk.name) return bk.name;
+  }
+  return auditItemName(`${h.coll}/${h.id}`);
+};
 function showOverlaps(hits) {
   if (!hits.length) return;
   const h = hits[0];
-  toast(hits.length > 1 ? `ほかの人も同じ所を直したので、${hits.length}件がその人の内容になりました`
-    : `${userName(h.by)}さんも${COLL_NAME[h.coll]}「${overlapName(h)}」の${KFROverlap.fieldNames(h)}を直したので、${userName(h.by)}さんの内容になりました`, '', 20000, ['見くらべる', () => openOverlaps(hits)]);
+  const actor = h.sameUser ? '別の端末' : `${userName(h.by)}さん`;
+  toast(hits.length > 1 ? `ほかの人や別の端末でも同じ所を直したので、${hits.length}件がそちらの内容になりました`
+    : `${actor}でも${COLL_NAME[h.coll]}「${overlapName(h)}」の${KFROverlap.fieldNames(h)}を直したので、${actor}の内容になりました`, '', 20000, ['見くらべる', () => openOverlaps(hits)]);
 }
 async function openOverlaps(hits) {
   for (const h of hits) {
     const cur = get(h.coll, h.id); if (!cur) continue;
-    const who = `${esc(userName(h.by))}さん`, pads = h.coll === 'panels' && h.fields.includes('items'), order = h.coll === 'playlists' && h.mine.items;
+    const who = h.sameUser ? '別の端末' : `${esc(userName(h.by))}さん`, pads = h.coll === 'panels' && h.fields.includes('items'), order = h.coll === 'playlists' && h.mine.items;
     const texts = h.fields.filter((f) => typeof h.mine[f] === 'string');
     const box = (title, v) => `<div class="fld"><span>${title}</span><div class="ovl">${esc(v || '（空）').replace(/\n/g, '<br>')}</div></div>`;
-    const r = await modal(`${COLL_NAME[h.coll]}「${overlapName(h)}」`, `<p>${who}も、ほぼ同時に${KFROverlap.fieldNames(h)}を直しました。今は${who}の内容です。</p>
+    const r = await modal(`${COLL_NAME[h.coll]}「${overlapName(h)}」`, `<p>${who}${h.sameUser ? 'で' : 'も'}、ほぼ同時に${KFROverlap.fieldNames(h)}を直しました。今は${who}の内容です。</p>
       ${texts.map((f) => box('自分の内容', h.mine[f]) + box(`${who}の内容（今）`, cur[f])).join('')}
       ${pads ? '<p class="muted small">「両方の変更を入れる」を押すと、自分が動かしたボタンだけを今の配置に入れます。同じボタンは自分の方になります。</p>' : ''}
       ${order ? `<p class="muted small">並びを自分のものに戻しても、${who}が足したクリップは残します。</p>` : ''}`,
@@ -590,6 +598,13 @@ function startSync(data, onFirstLoad) {
   });
   if (onFirstLoad) onFirstLoad();
 }
+// 別の端末やウィンドウから戻った直後に、最新の内容をすぐ取り込む（4秒以内は繰り返さない）
+let lastFocusRefresh = 0;
+window.addEventListener('focus', () => {
+  if (!TEAM.team || !api.teamRefresh || Date.now() - lastFocusRefresh < 4000) return;
+  lastFocusRefresh = Date.now();
+  api.teamRefresh().catch(() => {});
+});
 
 function setSetting(patch) {
   Object.assign(S.db.settings, patch);
@@ -986,7 +1001,7 @@ const menuStep = (n, i, d) => (!n ? -1 : i < 0 ? (d > 0 ? 0 : n - 1) : (i + d + 
  * Space・Tab とほかのキーは、今までどおり画面の操作（再生・停止など）に回す。やめる関数を返す
  */
 function menuKeys(root, { isOpen, close }) {
-  const items = () => $$('button', root);
+  const items = () => $$('button:not(:disabled)', root);
   const mark = (b) => items().forEach((x) => x.classList.toggle('cur', x === b));
   const modals = $$('.ov').length;
   const key = (e) => {
@@ -1019,7 +1034,7 @@ function popMenu(anchor, items) {
     m.className = 'pop'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map((it, i) => it.sep ? '<div class="pop-sep"></div>' :
       it.head ? `<div class="pop-head">${esc(it.head)}</div>` :
-      `<button data-i="${i}" role="menuitem"${it.checked ? ' aria-current="true"' : ''}>${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
+      `<button data-i="${i}" role="menuitem"${it.danger ? ' class="pop-danger"' : ''}${it.checked ? ' aria-current="true"' : ''}${it.disabled ? ' disabled' : ''}${it.title ? ` title="${esc(it.title)}"` : ''}>${it.color ? `<i class="dot" style="background:${esc(it.color)}"></i>` : ''}${esc(it.label)}${it.checked ? '<b class="pck">✓</b>' : ''}</button>`).join('');
     document.body.appendChild(m);
     const r = anchor.getBoundingClientRect();
     const mh = m.offsetHeight, mw = m.offsetWidth;
@@ -1028,7 +1043,7 @@ function popMenu(anchor, items) {
     const close = (v) => { off(); m.remove(); document.removeEventListener('mousedown', out, true); resolve(v); };
     const off = menuKeys(m, { isOpen: () => m.isConnected, close: () => close(null) });
     const out = (e) => { if (!m.contains(e.target)) close(null); };
-    m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b) close(items[+b.dataset.i].value); });
+    m.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (b && !b.disabled) close(items[+b.dataset.i].value); });
     setTimeout(() => document.addEventListener('mousedown', out, true), 0);
   });
 }
@@ -1523,7 +1538,7 @@ const COLL_NAME = { games: '試合', clips: 'クリップ', playlists: 'プレ�
   labelGroups: 'ラベルのグループ', labels: 'ラベル', members: 'メンバーの権限', fr_teams: 'FILM ROOM', fr_series: 'FILM ROOM', fr_groups: 'FILM ROOM', fr_categories: 'FILM ROOM', fr_clips: 'FILM ROOM', fr_config: 'FILM ROOM',
   sharePages: '選手ページ', shares: '選手に送ったまとめ', shareConfig: '選手への共有の設定', panels: 'ボタンの配置', playerSite: '選手サイト', siteItems: '選手サイトに見せるもの', playbooks: 'プレーブック', pbBlocks: 'プレーブックの行', plays: 'プレーボードのプレー' };
 const FIELD_NAME = { title: '名前', name: '名前', note: 'メモ', labels: 'ラベル', start: '開始', end: '終了', visibility: '公開範囲', opened: 'プレーブックに入れて公開', coachOnly: 'コーチだけ', role: '権限', out: '外した印', handover: '引き継ぎ', handoverOk: '引き継ぎ', cuts: 'トリミング', items: '中身',
-  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: '分析のモード', video: '映像', caption: 'キャプション' };
+  codeId: 'コード', period: '期', date: '日付', opponent: '対戦相手', color: '色', key: 'キー', mode: '分析のモード', video: '映像', caption: 'キャプション', text: '本文', styles: '書式', links: '映像リンク' };
 const REJECT_WHY = { name: 'ファイル名とメールアドレスが食い違うファイル（なりすましの疑い）', coach: 'コーチ・管理者だけが変えられるもの', members: '管理者だけが決められる権限',
   admin: '管理者だけが決められる項目', creator: '自分以外を「作った人」にする書き換え', delete: '作った人・コーチ・管理者だけが消せるもの' };
 const fmtWhen = (t) => (t ? new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
@@ -1619,4 +1634,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

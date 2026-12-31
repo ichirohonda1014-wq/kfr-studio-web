@@ -132,14 +132,6 @@ S.views.playlists = (() => {
       }
       if (e.target.id === 'plOwner') { L.owner = e.target.value; render(); }
       if (e.target.id === 'plSort') { try { localStorage.setItem('kfr.plSort', e.target.value); } catch (_) {} render(); }
-      if (e.target.id === 'plVis') {
-        const pl = curPl(); const v = e.target.value;
-        put('playlists', { id: L.cur, visibility: v, updatedAt: Date.now() });
-        const priv = v === 'all' && pl ? (pl.items || []).filter((id) => isPrivate(get('clips', id))).length : 0;
-        visToast(v, 'プレイリストを');
-        if (priv) toast(`中の「自分だけ」のクリップ ${priv}本は、他のメンバーには表示されません`, '', 7000);
-        e.target.title = visHelp(v);
-      }
       if (e.target.id === 'plLoop' && L.player) L.player.loop = e.target.checked;
       if (e.target.id === 'plCap') saveCaption(true);
     });
@@ -228,7 +220,6 @@ S.views.playlists = (() => {
         <div class="pagebar">
           <h2>プレイリスト</h2>
           <span id="plSitePending"></span>
-          <span class="muted">押すと中を開いて、並べ替え・再生・書き出しができます</span>
           <div class="hspacer"></div>
           <input type="search" class="inp" id="plQ" placeholder="名前・行の名前・作った人で検索" aria-label="プレイリストを検索" autocomplete="off">
           <span id="plIdxTools"></span>
@@ -243,7 +234,7 @@ S.views.playlists = (() => {
     const ownerSel = `<select class="sel sm" id="plOwner" title="絞り込み"><option value="">すべてのプレイリスト（${all.length}）</option><option value="__private"${L.owner === '__private' ? ' selected' : ''}>🔒 自分だけのもの</option>` +
       owners.sort((a, b) => (a === S.me ? -1 : b === S.me ? 1 : 0)).map((o) => `<option value="${esc(o)}"${o === L.owner ? ' selected' : ''}>作成者: ${esc(o === S.me ? '自分' : userName(o) || '不明')}（${all.filter((p) => (p.createdBy || '') === o).length}）</option>`).join('') + '</select>';
     const sk = sortKey();
-    const sortSel = `<label class="sortsel" title="並べ替え"><span>並べ替え</span><select class="sel sm" id="plSort">${PL_SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    const sortSel = `<select class="sel sm" id="plSort" aria-label="並べ替え" title="並べ替え">${PL_SORTS.map(([v, n]) => `<option value="${v}"${v === sk ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     $('#plQ').hidden = !all.length;
     $('#plNew').hidden = !all.length;
     $('#plSitePending').innerHTML = sitePendingHtml();
@@ -307,16 +298,10 @@ S.views.playlists = (() => {
       main.innerHTML = `
         <div class="plhead">
           <button class="btn sm sec" data-a="back" title="プレイリストの一覧に戻る">← 一覧</button>
-          <input class="inp title" id="plName">
-          <span id="plPub"></span>
-          <select class="sel sm" id="plVis" title="公開範囲">${Object.entries(VIS).map(([k, n]) => `<option value="${k}">${k === 'private' ? '🔒 ' : ''}${n}</option>`).join('')}</select>
-          <button class="btn sm sec" data-a="plmenu" id="plMenu">編集 ▾</button>
-          <span class="muted" id="plStat"></span>
-          <span id="plSitePendingEdit"></span>
-          <div class="hspacer"></div>
-          <button class="btn sm sec" data-a="export">1本の動画に書き出し</button>
-          <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
-          <button class="btn sm danger" data-a="delpl">削除</button>
+          <input class="inp title" id="plName" aria-label="プレイリストの名前">
+          <button class="btn sm sec" data-a="plmenu" id="plMenu" aria-haspopup="menu">編集 ▾</button>
+          <span id="plSite"></span>
+          <span class="muted small" id="plStat"></span>
         </div>
         <div class="plbody cs">
           <div class="plplayer">
@@ -343,7 +328,6 @@ S.views.playlists = (() => {
             <div class="plnotes">
               <div class="ph">キャプション <small class="muted" id="plNoteWhere"></small><span class="plcap-st" id="plCapSt" aria-live="polite"></span></div>
               <textarea class="inp plcap" id="plCap" rows="3" placeholder="クリップを再生すると書けます" disabled></textarea>
-              <p class="muted small">ここに書いた文字は、再生中の映像の左下にテロップ（クリップのタイトルより小さい文字）で出ます。分析タブ・クリップタブの「キャプション」と同じものです。</p>
             </div>
           </div>
           <div class="vsplit" id="plVSplit" title="ドラッグで幅を変える（ダブルクリックで元に戻す）"></div>
@@ -380,17 +364,8 @@ S.views.playlists = (() => {
       attachSplitter($('#plHSplit'), $('.plbody.cs .vwrap'), { key: 'kfr.split.plVideo', axis: 'y', min: 160, max: () => innerHeight - 260, onResize: (v) => { $('.plbody.cs .vwrap').style.aspectRatio = v ? 'auto' : ''; } });
     }
     const nm = $('#plName'); if (document.activeElement !== nm) nm.value = pl.name;
-    const mine = pl.createdBy === S.me;
-    $('#plMenu').classList.toggle('hidden', !isCoach());
-    const pv = $('#plVis'); pv.value = pl.visibility || 'all'; pv.disabled = !mine; pv.title = mine ? visHelp(pl.visibility || 'all') : '公開範囲は作った人だけが変えられます';
-    const delBtn = $('#plMain [data-a="delpl"]');
-    if (delBtn) {
-      const okDel = canDelete('playlists', pl);
-      delBtn.disabled = !okDel;
-      delBtn.title = okDel ? 'このプレイリストを削除（クリップは消えません）' : '作った人とコーチ・管理者だけが削除できます';
-    }
-    $('#plPub').innerHTML = pubBadge('playlist', pl);
-    $('#plSitePendingEdit').innerHTML = sitePendingHtml();
+    const pendingHtml = sitePendingHtml();
+    $('#plSite').innerHTML = isPrivate(pl) ? pubBadge('playlist', pl) : (pendingHtml || pubBadge('playlist', pl));
     renderRows();
   }
 
@@ -403,11 +378,6 @@ S.views.playlists = (() => {
     const hidden = (pl.items || []).length - shown; // 「自分だけ」のクリップ（他の人のもの）や削除されたクリップ
     $('#plStat').textContent = `${rows.length}行・${shown}本 ・ ${fmtTime(dur)}${hidden ? ` ・ 🔒 表示できないクリップ ${hidden}本` : ''}`;
     $('#plStat').title = hidden ? '作った人の「自分だけ」のクリップか、削除されたクリップです' : '';
-    const expBtn = $('#plMain [data-a="export"]');
-    if (expBtn) {
-      expBtn.disabled = !shown;
-      expBtn.title = shown ? '表示中のクリップを1本の動画にまとめて書き出します' : 'クリップを入れると書き出せます';
-    }
     box.innerHTML = rows.map((r, i) => {
       const bg = r.color || '';
       const blocks = r.items.map((id) => {
@@ -523,7 +493,7 @@ S.views.playlists = (() => {
     const cap = $('#plCap');
     if (document.activeElement !== cap || cap.dataset.cid !== (c ? c.id : '')) { cap.value = c ? c.note || '' : ''; cap.dataset.cid = c ? c.id : ''; }
     cap.disabled = !c;
-    cap.placeholder = c ? 'キャプションを書く（なくてもよい）' : 'クリップを再生すると書けます';
+    cap.placeholder = c ? 'キャプションを書く（映像の左下にテロップで出ます）' : 'クリップを再生すると書けます';
     $('#plNoteWhere').textContent = c ? ct : '';
     renderCapState();
     updTime(); updPlay(); showPick();
@@ -811,14 +781,35 @@ S.views.playlists = (() => {
     if (act === 'b5' && L.player) L.player.scrubBy(-5, { clampToRange: true });
     if (act === 'f5' && L.player) L.player.scrubBy(5, { clampToRange: true });
     if (act === 'plmenu') {
-      const v = await popMenu($('#plMenu'), [S.views.share.site.menuItem('playlist', pl.id), ...(S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : [])]);
+      const shown = plRows(pl).reduce((n, r) => n + r.items.filter((id) => get('clips', id)).length, 0);
+      const mine = pl.createdBy === S.me, curVis = pl.visibility || 'all', okDel = canDelete('playlists', pl);
+      const v = await popMenu($('#plMenu'), [
+        { head: mine ? '公開範囲' : '公開範囲（作った人だけ変更可）' },
+        { label: '全員に公開', value: 'vis:all', checked: curVis === 'all', disabled: !mine },
+        { label: '🔒 自分だけ', value: 'vis:private', checked: curVis === 'private', disabled: !mine },
+        { sep: true },
+        { label: '1本の動画に書き出し…', value: 'export', disabled: !shown, title: shown ? '表示中のクリップを1本の動画にまとめて書き出します' : 'クリップを入れると書き出せます' },
+        ...(isCoach() ? [S.views.share.site.menuItem('playlist', pl.id)] : []),
+        ...(isCoach() && S.views.playbook.canAdd() ? [{ label: 'プレーブックへ…', value: 'pb' }] : []),
+        { sep: true },
+        { label: 'このプレイリストを削除…', value: 'delpl', danger: true, disabled: !okDel, title: okDel ? 'このプレイリストを削除（クリップは消えません）' : '作った人とコーチ・管理者だけが削除できます' },
+      ]);
+      if (v === 'vis:all' || v === 'vis:private') {
+        const nv = v.slice(4);
+        if (nv !== curVis) {
+          put('playlists', { id: pl.id, visibility: nv, updatedAt: Date.now() });
+          const priv = nv === 'all' ? (pl.items || []).filter((id) => isPrivate(get('clips', id))).length : 0;
+          visToast(nv, 'プレイリストを');
+          if (priv) toast(`中の「自分だけ」のクリップ ${priv}本は、他のメンバーには表示されません`, '', 7000);
+        }
+      }
+      if (v === 'export') return exportPl(pl);
       if (v === 'site') await S.views.share.site.toggle('playlist', pl.id);
       if (v === 'pb') await S.views.playbook.addFrom([{ k: 'playlist', id: pl.id }]);
-    }
-    if (act === 'export') exportPl(pl);
-    if (act === 'delpl') {
-      if (!deletable('playlists', [pl.id]).length) return;
-      if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません（⌘Z で元に戻せます）。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); undoToast(`「${pl.name}」を削除しました（⌘Z で元に戻せます）`); render(); }
+      if (v === 'delpl') {
+        if (!deletable('playlists', [pl.id]).length) return;
+        if (await confirmBox(`「${pl.name}」を削除しますか？`, 'プレイリストだけを削除します。クリップは消えません（⌘Z で元に戻せます）。')) { L.now = null; L.stage = 'list'; del('playlists', [pl.id]); undoToast(`「${pl.name}」を削除しました（⌘Z で元に戻せます）`); render(); }
+      }
     }
   }
   function onDbl(e) { const n = e.target.closest('.prow[data-row] .c-name'); if (n && !n.querySelector('input')) renameRow(n.closest('.prow')); }
@@ -867,4 +858,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

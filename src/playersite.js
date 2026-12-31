@@ -25,7 +25,7 @@
    * 公開のたびに記録（playerSite.pubFmt）と公開用ファイル（fmt）に残し、自分より新しい形式で公開されていたら
    * 古い版では「選手に反映する」を止める（中身が消える事故を防ぐ。src/siteadmin.js）。項目を足すだけの記録の変更とは別
    */
-  const FORMAT = 3;
+  const FORMAT = 4;
   const KINDS = ['book', 'playlist', 'game'];
   const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
   const isPrivate = (x) => !!x && x.visibility === 'private';
@@ -113,11 +113,11 @@
     const doc = [], rows = PB.forPlayers(bookRows(db, id)), markers = PB.listMarkers(rows);
     for (const b of rows) {
       if (PB.isHead(b)) head = b.id;
-      if (PB.isMedia(b)) { const r = ref(PB.mediaOf(b)); if (r) doc.push({ t: 'v', ...r }); continue; }
+      if (PB.isMedia(b)) { const r = ref(PB.mediaOf(b)); if (r) doc.push({ t: 'v', ...r, ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }); continue; }
       const text = b.text || '', at = PB.locate(text, PB.linksOf(b));
       const links = at.on.map(({ l, s, e }) => { const r = ref(l); return r && { s, e, ...r }; }).filter(Boolean), more = at.lost.map(ref).filter(Boolean);
-      const lk = PB.listOf(b), lm = markers.get(b.id) || '';
-      doc.push({ ...(PB.isHead(b) ? { t: 'h', id: b.id, lv: PB.lvOf(b), ...(lm ? { lm } : {}) } : { t: 'p', ...(lk ? { li: lk === 'ol' ? 2 : 1 } : {}), ...(lm ? { lm } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
+      const lk = PB.listOf(b), lm = markers.get(b.id) || '', st = PB.stylesOf(b);
+      doc.push({ ...(PB.isHead(b) ? { t: 'h', id: b.id, lv: PB.lvOf(b), ...(lm ? { lm } : {}) } : { t: 'p', ...(lk ? { li: lk === 'ol' ? 2 : 1 } : {}), ...(lm ? { lm } : {}), ...(PB.indentOf(b) ? { i: PB.indentOf(b) } : {}) }), text, ...(st.length ? { st } : {}), ...(links.length ? { links } : {}), ...(more.length ? { more } : {}) });
     }
     return { doc, items: [...items.values()], out };
   }
@@ -296,4 +296,4 @@
   if (node) module.exports = KFRSite; else root.KFRSite = KFRSite;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

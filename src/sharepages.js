@@ -213,13 +213,13 @@ S.views.share = (() => {
         <div class="sp-linkrow"><input class="inp" readonly value="${esc(shown ? url : SH.maskLink(url))}" placeholder="公開すると、ここにリンクが出ます" aria-label="選手へのリンク${shown ? '' : '（伏せ字）'}">
           <button class="btn sec sm" data-${act}="showlink" aria-pressed="${shown}"${off}>${shown ? '隠す' : '表示'}</button>
           <button class="btn sec sm" data-${act}="copy"${off}>コピー</button><button class="btn sm" data-${act}="line"${off}>LINEで送る</button>
-          <button class="btn sec sm" data-${act}="openurl" title="選手の画面を開いて確かめます"${off}>開いて確かめる ↗</button></div></div>`;
+          <button class="btn sec sm" data-${act}="openurl" title="選手の画面を開いて確かめます"${off}>開く ↗</button></div></div>`;
     },
     tabs: (act, cur) => `<div class="sp-bar"><div class="seg">${[['items', '中身'], ['views', '視聴状況'], ['names', '名前の一覧']].map(([k, l]) => `<button data-${act}-tab="${k}" class="${cur === k ? 'on' : ''}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div></div>`,
     names: (act, roster) => {
       const names = SH.cleanRoster(roster);
       return `<div class="sp-card"><div class="sp-card-h"><b>選手の名前</b><span class="small muted">${names.length}人</span><div class="hspacer"></div><button class="btn sec sm" data-${act}="roster">${names.length ? '直す' : '＋ 名前を追加'}</button></div>
-        <p class="muted small">選手は初めて開いたときに、この中から自分の名前を選びます。名前があると、だれが見たかが分かります。</p>
+        ${names.length ? '' : '<p class="muted small">選手は初めて開いたときに、この中から自分の名前を選びます。名前があると、だれが見たかが分かります。</p>'}
         <div class="sp-card-i">${names.map((n) => `<span class="bdg sub">${esc(n)}</span>`).join('')}</div></div>`;
     },
   };
@@ -269,16 +269,15 @@ S.views.share = (() => {
     const body = () => {
       if (Z.tab === 'names') return UI.names('pa', page.roster);
       if (Z.tab === 'views') return pageViewsHtml(page, shares);
-      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ まとめを追加</button> <span class="muted small">まとめを作って、このページに入れます</span>
+      return `<div class="sp-bar"><button class="btn sec sm" data-pa="new">＋ まとめを追加</button>
         <div class="hspacer"></div>${shares.length > 1 || Z.shareQ ? `<input type="search" class="inp sm sp-shq" id="spShareQ" value="${esc(Z.shareQ)}" placeholder="まとめの題名・ひとこと・中身で検索" aria-label="まとめを検索" autocomplete="off">` : ''}</div>
         ${!shares.length ? '<div class="empty sm">まだまとめがありません。上の「＋ まとめを追加」から、選手に送るクリップやプレイリストを束ねて作れます。</div>'
           : shownShares.length ? shownShares.map((sh) => shareCard(page, sh)).join('')
           : '<div class="empty sm">条件に合うまとめがありません。検索の言葉を変えてください。<br><button class="btn sm sec" data-pa="clearq" style="margin-top:8px">検索を消す</button></div>'}`;
     };
     return `${UI.head({ act: 'pa', name: page.name || '（名前なし）', status: st.t, warn: st.k, main: 'publish', label: page.fileId ? '選手に反映する' : '公開する', strong: !page.fileId || st.changed })}
-      <p class="muted small" style="margin:0 0 10px">今回だけ送る使い方です。「まとめ」を入れて LINE で送ります。いつも同じリンクで全員に見せたいときは、左の「選手サイト」を使います。</p>
       ${UI.keyNote()}
-      ${UI.link({ act: 'pa', url: linkOf(page), note: 'このページのリンク（届いたまとめが新しい順に並びます）' })}
+      ${UI.link({ act: 'pa', url: linkOf(page), note: '選手ページのリンク' })}
       ${UI.tabs('pa', Z.tab)}
       ${body()}`;
   }
@@ -763,4 +762,4 @@ S.views.share = (() => {
   return { show: render, hide() {}, republishGame, sendClips, site: SITE, siteChanged, openSite };
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

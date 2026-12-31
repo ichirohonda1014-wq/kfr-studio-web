@@ -77,4 +77,4 @@
   else root.KFRSetupCheck = KFRSetupCheck;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

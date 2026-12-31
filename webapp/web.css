@@ -218,7 +218,7 @@ html.phone .pltr > :nth-child(4), html.phone .pltr > :nth-child(5) { display: bl
 html.phone .pl-main { padding: 8px 0 0; gap: var(--sp-2); }
 html.phone .plhead { padding: 0 12px; flex-wrap: nowrap; }
 html.phone .plhead .inp.title { flex: 1; width: auto; min-width: 0; }
-html.phone .plhead #plVis, html.phone .plhead #plMenu, html.phone .plhead #plStat, html.phone .plhead [data-a="export"], html.phone .plhead [data-a="delpl"] { display: none; }
+html.phone .plhead #plMenu, html.phone .plhead #plStat, html.phone .plhead #plSite { display: none; }
 html.phone .plbody.cs { flex-direction: column; }
 html.phone .plbody.cs .plplayer { flex: none !important; width: 100% !important; padding: 0; overflow: visible; }
 html.phone .plbody.cs .vwrap { width: 100%; height: auto !important; aspect-ratio: 16/9 !important; max-height: 38vh; min-height: 0; border-radius: 0; }
@@ -439,4 +439,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

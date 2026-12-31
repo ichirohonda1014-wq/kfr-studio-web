@@ -11,7 +11,7 @@
  */
 function createSiteAdmin(h) {
   const SH = window.KFRShare; const ST = window.KFRSite;
-  const W = { run: null, tab: 'items', todo: false, sort: 'roster', col: '', q: '', hidden: null };
+  const W = { run: null, tab: 'items', todo: false, sort: 'roster', col: '', q: '', hidden: null, helpOpen: false };
   window.addEventListener('beforeunload', (e) => { if (W.starting || W.run) { e.preventDefault(); e.returnValue = ''; } });
   const KIND = { book: 'プレーブック', playlist: 'プレイリスト', game: '試合映像' };
   const nameIn = (kind, x) => (kind === 'game' ? x.title : x.name) || '（名前なし）';
@@ -232,28 +232,24 @@ function createSiteAdmin(h) {
   function readyHtml() {
     if (blockedText() || W.run) return '';
     const ck = ST.publishChecklist(S.db, { clipTitle, track: h.trackCfg() });
-    const need = !site().fileId || changedSince() || ck.issues.length > 0;
-    if (!need || (!ck.selected.total && !changedSince())) return '';
+    if (!ck.issues.length) return '';
     const parts = [
       ck.counts.book ? `プレーブック ${ck.counts.book}冊` : '',
       ck.counts.playlist ? `プレイリスト ${ck.counts.playlist}件` : '',
       ck.counts.game ? `試合映像 ${ck.counts.game}本` : '',
     ].filter(Boolean);
     const summary = parts.length ? parts.join(' ・ ') : '選手に出るもの 0件';
-    return `<div class="site-ready${ck.issues.length ? ' warn' : ''}">
+    return `<div class="site-ready warn">
       <div class="site-ready-h"><b>反映前の確認</b><span class="small muted">選手に出る中身：${esc(summary)}</span></div>
-      ${ck.issues.length
-        ? `<ul class="site-ready-list">${ck.issues.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>`
-        : `<div class="small site-ready-ok">✓ 準備ができています。「${upLabel()}」を押すと、今の内容が選手の画面に反映されます。</div>`}
+      <ul class="site-ready-list">${ck.issues.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>
     </div>`;
   }
   function html() {
     const st = state();
     const body = () => (W.tab === 'views' ? viewsHtml() : W.tab === 'names' ? h.ui.names('site', site().roster) : readyHtml() + ST.KINDS.map(listHtml).join(''));
     return `${h.ui.head({ act: 'site', name: nameOf(), status: st.t, warn: st.k, main: 'update', label: W.starting ? '更新中…' : W.run ? '準備中…' : upLabel(), strong: st.changed || !site().fileId, disabled: W.starting || W.run })}
-      <p class="muted small" style="margin:0 0 10px">いつも同じリンクを選手全員に渡しておく使い方です。見せるものを決めて「選手に反映する」を押すと、選手の画面が変わります。</p>
       ${h.ui.keyNote()}
-      ${h.ui.link({ act: 'site', url: link(), note: '選手サイトのリンク（中身を反映しても、リンクは変わりません）' })}
+      ${h.ui.link({ act: 'site', url: link(), note: '選手サイトのリンク' })}
       ${h.ui.tabs('site', W.tab)}
       ${body()}`;
   }
@@ -309,7 +305,6 @@ function createSiteAdmin(h) {
     const okPct = sum.total ? Math.round((sum.done / sum.total) * 100) : 0;
     const midPct = sum.total ? Math.min(100 - okPct, Math.round((sum.mid / sum.total) * 100)) : 0;
     return `${v.err ? `<div class="sp-note">${esc(v.err)}</div>` : ''}
-      ${changedSince() ? '<p class="small sp-warn" style="margin:0 0 8px">※ まだ選手に出していない変更があります（「選手に反映する」を押すまで、選手の画面には出ません）。</p>' : ''}
       ${v.recs ? `<div class="site-vsum">
         <div class="site-vsum-row">
           <span><b>${sum.done}</b> / ${sum.total}人 が確認済み（${sum.pct}%）</span>
@@ -331,11 +326,13 @@ function createSiteAdmin(h) {
         ${anyLeft ? `<button class="btn sec sm" data-site="copytodo">まだ見ていない人の名前をコピー（${leftCount}人）</button>` : ''}
         <button class="btn sec sm" data-site="reload"${loading ? ' disabled' : ''}>${loading ? '読み込み中…' : '読み直す'}</button><button class="btn sec sm" data-site="roster">名前の一覧を直す</button>
         ${v.at ? `<span class="muted small">取得 ${esc(fmtClock(v.at))}</span>` : ''}
+        <div class="hspacer"></div>
+        <button type="button" class="fhelp-btn" data-site="help" aria-expanded="${W.helpOpen}" title="視聴状況の数え方と注意点">? 見方</button>
       </div>
+      <div class="fhow site-vhelp${W.helpOpen ? '' : ' hidden'}"><p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p></div>
       ${!v.recs ? '' : rows.length ? `<div class="site-tblw site-tblw-main"><table class="site-tbl"><thead><tr><th>名前</th>${shownCols.map(({ c, i }) => `<th title="${esc(c.title)}">${c.secs ? `<button data-site-book="${i}" title="見出しごとに見る">${esc(c.title || '（名前なし）')} ▸</button>` : `<span>${esc(c.title || '（名前なし）')}</span>`}<small>${t.names.filter((n) => n.cells[i].done).length}/${t.names.length}人</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map((n) => `<tr><th>${esc(n.name)}</th>${shownCols.map(({ i }) => `<td><button data-site-cell="${i}" data-n="${esc(n.name)}">${cell(n.cells[i])}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-    : W.q ? '<div class="empty sm">条件に合う選手が見つかりません。検索の言葉を変えてください。<br><button class="btn sm sec" data-site="clearq" style="margin-top:8px">検索を消す</button></div>' : '<div class="empty sm">全員が見ました。</div>'}
-      <p class="muted small">「見た」＝クリップの8割以上を実際に再生したとき（同じ所の繰り返しは1回分）。クリップを足すと「途中」に戻ります。試合映像は記録しません。プレーブックは見出しで数えます。映像のある見出しは、すぐ下の映像を全部見たとき、文章だけの見出しは、続けて3秒画面に出たときです（読んだ証拠にはなりません）。冊の名前を押すと、見出しごとの表が出ます。<br>記録は届くまで1分ほどかかることがあります。選手の通信の状態によっては届かないこともあります。選手が名前を選び間違えると、ほかの人の記録になります。</p>`;
+    : W.q ? '<div class="empty sm">条件に合う選手が見つかりません。検索の言葉を変えてください。<br><button class="btn sm sec" data-site="clearq" style="margin-top:8px">検索を消す</button></div>' : '<div class="empty sm">全員が見ました。</div>'}`;
   }
   /** まだ見ていない人（選んだ対象で未開封・途中の人）の名前を、1行に1人ずつコピーする */
   async function copyTodo() {
@@ -443,6 +440,7 @@ function createSiteAdmin(h) {
     else if (d.site === 'roster') editRoster();
     else if (d.site === 'copytodo') copyTodo();
     else if (d.site === 'clearq') { W.q = ''; h.render(); }
+    else if (d.site === 'help') { W.helpOpen = !W.helpOpen; h.render(); }
     else if (d.site === 'reload') h.loadViews(true);
     return true;
   }
@@ -464,4 +462,4 @@ function createSiteAdmin(h) {
   return { navHtml, html, click, change, input, wantsViews, menuItem, toggle, page: () => ({ id: ST.PAGE, fileId: site().fileId || '' }) };
 }
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

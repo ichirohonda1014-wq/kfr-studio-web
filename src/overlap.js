@@ -9,7 +9,9 @@
   const NAME = { name: '名前' };
   const WATCH = { clips: { title: '名前', note: 'キャプション' }, playlists: { name: '名前', rows: '並び', items: '並び' }, games: { title: '名前' },
     panels: { name: '名前', items: '位置や見た目' }, teams: NAME, codeLists: NAME, codes: NAME, labelSets: NAME, labelGroups: NAME, labels: NAME,
-    plays: { title: '名前', note: 'メモ', order: 'フレームの並び' } };
+    plays: { title: '名前', note: 'メモ', order: 'フレームの並び' },
+    playbooks: { name: '名前' },
+    pbBlocks: { text: '本文', styles: '書式', links: '映像リンク' } };
   /** プレーボードのフレームは1枚ずつ別の項目（f_○○）なので、名前の決まった項目のほかに見る */
   const isFrame = (coll, f) => coll === 'plays' && f.startsWith('f_');
   const WINDOW = 5 * 60 * 1000; // 自分の変更が相手に届くまでの間とみなす長さ
@@ -38,10 +40,11 @@
     function online(t) { for (const e of mine.values()) if (e.sent === Infinity) e.sent = t; }
 
     /**
-     * ほかの人の内容に変わったものを返す（1度だけ）。files: 全員の記録、get(coll, id): 今の記録、me: 自分のメール
-     * [{ coll, id, by, fields: [項目], mine: {項目: 値}, old: {項目: 値} }]
+     * ほかの人（または同じアカウントの別端末）の内容に変わったものを返す（1度だけ）。
+     * files: 全員の記録、get(coll, id): 今の記録、me: 自分のメール、mineFile: 自分の記録ファイル名（渡せば同一メールの別端末も検出）
+     * [{ coll, id, by, sameUser?, fields: [項目], mine: {項目: 値}, old: {項目: 値} }]
      */
-    function check(files, get, me) {
+    function check(files, get, me, mineFile = '') {
       const hits = new Map();
       const live = (e, v) => (e.coll === 'playlists' && e.f === 'items' ? (v || []).filter((id) => !gone(id)) : v);
       for (const [k, e] of mine) {
@@ -50,15 +53,16 @@
         if (same(cur[e.f], e.v)) continue;
         const under = rebase(e, cur[e.f]);
         if (under) { e.v = clone(cur[e.f]); e.old = clone(under); continue; } // 相手の変更が足されただけ。知らせず、覚えておく形を今の値に合わせる
-        let by = '', t = 0;
-        for (const d of Object.values(files)) {
+        let by = '', t = 0, sameUser = false;
+        for (const [file, d] of Object.entries(files)) {
+          if (mineFile ? file === mineFile : lc(d && d.email) === lc(me)) continue;
           const r = d && d.rec && d.rec[`${e.coll}/${e.id}`], x = r && r[e.f];
-          if (Array.isArray(x) && lc(d.email) !== lc(me) && x[1] >= e.t && x[1] > t && same(x[0], cur[e.f])) { by = lc(d.email); t = x[1]; }
+          if (Array.isArray(x) && x[1] >= e.t && x[1] > t && same(x[0], cur[e.f])) { by = lc(d.email); t = x[1]; sameUser = lc(d.email) === lc(me); }
         }
         mine.delete(k);
         if (!by || t - e.sent > WINDOW || same(live(e, cur[e.f]), live(e, e.v))) continue;
         const hk = `${e.coll}/${e.id}`;
-        const h = hits.get(hk) || { coll: e.coll, id: e.id, by, fields: [], mine: {}, old: {} };
+        const h = hits.get(hk) || { coll: e.coll, id: e.id, by, sameUser, fields: [], mine: {}, old: {} };
         h.fields.push(e.f); h.mine[e.f] = e.v; h.old[e.f] = e.old;
         hits.set(hk, h);
       }
@@ -91,4 +95,4 @@
   else root.KFROverlap = KFROverlap;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

@@ -18,6 +18,10 @@
   /* 選手ページだけの色（本体に対応するトークンがないもの） */
   --p-accent: #E5322D; --p-ok: #3DD68C; --p-warn: #F5B84A;
   --p-hdr: #0A0E19; --p-ok-bg: #132520; --p-warn-bg: rgba(245, 184, 74, .18);
+  --pb-tc-red: hsl(356, 90%, 72%); --pb-tc-orange: hsl(28, 95%, 68%); --pb-tc-gold: hsl(47, 94%, 64%);
+  --pb-tc-green: hsl(142, 62%, 62%); --pb-tc-blue: hsl(214, 96%, 74%); --pb-tc-purple: hsl(268, 86%, 76%);
+  --pb-bg-yellow: hsla(48, 95%, 58%, .32); --pb-bg-green: hsla(142, 65%, 48%, .28); --pb-bg-blue: hsla(212, 92%, 60%, .30);
+  --pb-bg-pink: hsla(338, 86%, 64%, .28); --pb-bg-orange: hsla(28, 95%, 58%, .30); --pb-bg-purple: hsla(268, 80%, 66%, .30);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -30,6 +34,10 @@
     --soft2: rgba(20,40,80,.08); --soft3: rgba(20,40,80,.13);
     --p-ok: #1E7A41; --p-warn: #8A6800;
     --p-hdr: #FFFFFF; --p-ok-bg: #E3F2E8; --p-warn-bg: rgba(138, 104, 0, .14);
+    --pb-tc-red: hsl(356, 76%, 44%); --pb-tc-orange: hsl(26, 86%, 38%); --pb-tc-gold: hsl(44, 92%, 30%);
+    --pb-tc-green: hsl(144, 64%, 30%); --pb-tc-blue: hsl(214, 78%, 42%); --pb-tc-purple: hsl(268, 58%, 46%);
+    --pb-bg-yellow: hsla(48, 96%, 62%, .46); --pb-bg-green: hsla(142, 62%, 58%, .32); --pb-bg-blue: hsla(212, 88%, 68%, .30);
+    --pb-bg-pink: hsla(338, 86%, 72%, .34); --pb-bg-orange: hsla(28, 95%, 64%, .34); --pb-bg-purple: hsla(268, 82%, 72%, .30);
     color-scheme: light;
   }
 }
@@ -213,6 +221,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .p-dv.u2 { width: calc(100% - 36px); margin-left: 36px; }
 .p-dv.u3 { width: calc(100% - 48px); margin-left: 48px; }
 .p-dv.u4 { width: calc(100% - 60px); margin-left: 60px; }
+.p-dv.i1 { width: calc(100% - 40px); margin-left: 40px; }
+.p-dv.i2 { width: calc(100% - 54px); margin-left: 54px; }
+.p-dv.u2.i1 { width: calc(100% - 50px); margin-left: 50px; }
+.p-dv.u2.i2 { width: calc(100% - 64px); margin-left: 64px; }
+.p-dv.u3.i1 { width: calc(100% - 62px); margin-left: 62px; }
+.p-dv.u3.i2 { width: calc(100% - 76px); margin-left: 76px; }
+.p-dv.u4.i1 { width: calc(100% - 74px); margin-left: 74px; }
+.p-dv.u4.i2 { width: calc(100% - 88px); margin-left: 88px; }
+.p-b { font-weight: 700; }
+.p-u { text-decoration: underline; text-underline-offset: 2px; }
+.p-tc-red { color: var(--pb-tc-red); } .p-tc-orange { color: var(--pb-tc-orange); } .p-tc-gold { color: var(--pb-tc-gold); }
+.p-tc-green { color: var(--pb-tc-green); } .p-tc-blue { color: var(--pb-tc-blue); } .p-tc-purple { color: var(--pb-tc-purple); } .p-tc-muted { color: var(--muted); }
+.p-bg-yellow { background: var(--pb-bg-yellow); border-radius: var(--r-sm); }
+.p-bg-green { background: var(--pb-bg-green); border-radius: var(--r-sm); }
+.p-bg-blue { background: var(--pb-bg-blue); border-radius: var(--r-sm); }
+.p-bg-pink { background: var(--pb-bg-pink); border-radius: var(--r-sm); }
+.p-bg-orange { background: var(--pb-bg-orange); border-radius: var(--r-sm); }
+.p-bg-purple { background: var(--pb-bg-purple); border-radius: var(--r-sm); }
 .p-dv:disabled { color: var(--muted); background: var(--soft2); border-color: var(--line); opacity: .75; cursor: not-allowed; }
 .p-dv i { flex: none; width: 20px; font-style: normal; color: var(--p-accent); }
 .p-dv span { flex: 1; min-width: 0; }
@@ -307,4 +333,4 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .pv-memo { margin: 8px 0 0; white-space: pre-wrap; }
 .pv-memo:empty { display: none; }
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

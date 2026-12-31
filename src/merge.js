@@ -159,7 +159,7 @@
             continue;
           }
           const cur = r[fld];
-          if (!cur || e[1] > cur[1] || (e[1] === cur[1] && a > cur[2])) r[fld] = [e[0], e[1], a];
+          if (!cur || e[1] > cur[1] || (e[1] === cur[1] && (a > cur[2] || (a === cur[2] && file > cur[3])))) r[fld] = [e[0], e[1], a, file];
         }
       }
     }
@@ -319,4 +319,4 @@
   else root.KFRMerge = KFRMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

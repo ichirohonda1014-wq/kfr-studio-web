@@ -3,15 +3,18 @@
  * プレーブック（書く画面）。コーチ・管理者の Mac 版と iPad・パソコンのウェブ版だけに出す（src/app.js）。
  * 階層・並び順・貼り付けの決まりは src/pbcore.js、記録の形は docs/データ仕様書.md 5.13
  *
- * 文書は1行ずつの箱（.pb-row）。書いている行だけに、文字の上へ透明な入力欄（textarea）を重ねる:
- *   - 行の高さと「（未定）」の黄色は、下の文字（.pb-t）が作る。入力欄を開いても行の大きさは変わらない
- *   - 書いている行の入力欄は、ほかの人の変更が届いても作り直さない（日本語の変換とカーソルを守る）
+ * 文書は1行ずつの箱（.pb-row）。書いている行の .pb-t を contenteditable にして直接編集する:
+ *   - 太字・下線・文字色・ハイライト・映像リンクをそのまま描くので、カーソル位置がずれない
+ *   - 書いている行に別端末の変更が届いたとき、未保存の変更がなければ中身を最新に合わせ、入力中なら壊さず残す
  *
  * 映像（クリップ・プレイリスト）は、1行として置くか、行の中の文字に付ける。押すとその行の下に開く（.pb-vid。1つだけ）
  */
 (() => {
   const PB = window.KFRPlaybook;
   const SAVE_MS = 1000; // 打つのを止めてから保存するまで
+  const sameJson = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+  const TEXT_COLORS = [['', '既定'], ['red', '赤'], ['orange', 'オレンジ'], ['gold', '黄'], ['green', '緑'], ['blue', '青'], ['purple', '紫'], ['muted', 'グレー']];
+  const BG_COLORS = [['', 'なし'], ['yellow', '黄'], ['green', '緑'], ['blue', '青'], ['pink', 'ピンク'], ['orange', 'オレンジ'], ['purple', '紫']];
   const BOOK_KINDS = [
     ['base', '基本のプレーブック', 'シーズンを通して使う基本・網羅的なプレーブック'],
     ['stock', 'スペシャル・ストック', 'スペシャルプレーやストックしたい案をまとめるプレーブック'],
@@ -28,8 +31,12 @@
     sel: new Set(),    // まとめて選んだ行
     anchor: '',        // まとめて選ぶときの始まり
     picking: false,    // 「選ぶ」を押している間（指では ⇧ を押せないため）
-    ta: null, base: '', keep: null, composing: false, timer: 0, // 書いている入力欄・最後に保存した文字・その行の写し
+    ed: null, base: '', baseLinks: [], baseStyles: [], keep: null, composing: false, timer: 0, // 編集中の contenteditable・最後に保存した状態・その行の写し
     links: [], linkText: '', // 書いている行の文字に付けた映像と、それが合っている文字
+    styles: [], styleText: '', // 書いている行の文字書式と、それが合っている文字
+    nextFmt: null,     // カーソル位置（未選択）で次に打つ文字の書式
+    lastSel: { id: '', s: 0, e: 0 }, // ツールバー操作時でも失わない選択範囲
+    localUndo: [], localRedo: [], // 未保存の入力・書式を戻すための行内スタック
     vid: null,         // 開いている映像 { row, m, q: クリップの並び, i }
     drag: null, justDragged: false, rows: new Map(),
     find: { q: '', id: '', s: -1 }, // 冊の中を探す文字と、今見ている所
@@ -89,33 +96,121 @@
     });
     return HISTORY.commit();
   }
-  /** 打った文字を保存する */
+  /** contenteditable のプレーン文字と選択位置（UTF-16 オフセット） */
+  function plainOf(ed) {
+    if (!ed) return '';
+    let out = '';
+    const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let n;
+    while ((n = w.nextNode())) {
+      if (n.nodeType === 3) out += n.nodeValue || '';
+      else if (n.tagName === 'BR' && n !== ed.lastChild) out += '\n';
+      else if ((n.tagName === 'DIV' || n.tagName === 'P') && out && !out.endsWith('\n')) out += '\n';
+    }
+    return out;
+  }
+  function getSelOffsets(ed) {
+    const sel = getSelection();
+    if (!ed || !sel || !sel.rangeCount) return null;
+    const rg = sel.getRangeAt(0);
+    if (!ed.contains(rg.startContainer) || !ed.contains(rg.endContainer)) return null;
+    const lenOf = (node, off) => {
+      const r = document.createRange();
+      r.setStart(ed, 0);
+      try { r.setEnd(node, off); } catch (_) { return 0; }
+      return r.toString().length;
+    };
+    const a = lenOf(rg.startContainer, rg.startOffset);
+    const b = rg.collapsed ? a : lenOf(rg.endContainer, rg.endOffset);
+    return a <= b ? [a, b] : [b, a];
+  }
+  function setSelOffsets(ed, s, e = s) {
+    if (!ed) return;
+    const total = plainOf(ed).length;
+    s = clamp(s, 0, total); e = clamp(e, s, total);
+    const point = (at) => {
+      const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+      let n, left = at, last = null;
+      while ((n = w.nextNode())) {
+        last = n;
+        if (left <= n.nodeValue.length) return [n, left];
+        left -= n.nodeValue.length;
+      }
+      return last ? [last, last.nodeValue.length] : [ed, 0];
+    };
+    const [sn, so] = point(s), [en, eo] = s === e ? [sn, so] : point(e);
+    const sel = getSelection();
+    if (!sel) return;
+    const rg = document.createRange();
+    try { rg.setStart(sn, so); rg.setEnd(en, eo); sel.removeAllRanges(); sel.addRange(rg); } catch (_) {}
+  }
+  const isDirty = () => !!(V.ed && (plainOf(V.ed) !== V.base || !sameJson(liveLinks(), V.baseLinks) || !sameJson(liveStyles(), V.baseStyles)));
+  function pushLocalUndo() {
+    if (!V.ed) return;
+    const text = plainOf(V.ed), sel = getSelOffsets(V.ed) || [text.length, text.length];
+    const snap = { text, links: JSON.parse(JSON.stringify(liveLinks())), styles: JSON.parse(JSON.stringify(liveStyles())), s: sel[0], e: sel[1] };
+    const top = V.localUndo[V.localUndo.length - 1];
+    if (top && top.text === snap.text && sameJson(top.links, snap.links) && sameJson(top.styles, snap.styles)) return;
+    V.localUndo.push(snap);
+    if (V.localUndo.length > 80) V.localUndo.shift();
+    V.localRedo = [];
+  }
+  function applyLocalSnap(snap) {
+    if (!V.ed || !snap) return;
+    V.links = JSON.parse(JSON.stringify(snap.links)); V.linkText = snap.text;
+    V.styles = JSON.parse(JSON.stringify(snap.styles)); V.styleText = snap.text;
+    V.nextFmt = null;
+    paint(V.now, snap.text);
+    setSelOffsets(V.ed, snap.s, snap.e);
+    V.lastSel = { id: V.now, s: snap.s, e: snap.e };
+    clearTimeout(V.timer); V.timer = setTimeout(flush, SAVE_MS);
+    renderTools();
+  }
+  /** 打った文字・書式・リンクを保存する（変わった項目だけ書くので、別端末で同じ行の別項目を直しても両方残る） */
   function flush() {
     clearTimeout(V.timer); V.timer = 0;
-    if (!V.ta || V.composing || V.ta.value === V.base) return;
-    const id = V.now, text = V.ta.value, links = liveLinks();
-    V.base = V.linkText = text; V.links = links;
-    const more = links.length || PB.linksOf(block(id) || V.keep).length ? { links } : {};
-    if (block(id)) put('pbBlocks', { id, text, ...more });
-    else put('pbBlocks', { ...V.keep, text, ...more }); // 書いている間にほかの人が行を消した: 書いた文字を残す
+    if (!V.ed || V.composing || !isDirty()) return;
+    const id = V.now, text = plainOf(V.ed), links = liveLinks(), styles = liveStyles();
+    const cur = block(id);
+    const patch = { id };
+    let changed = false;
+    if (!cur || text !== V.base) { patch.text = text; changed = true; }
+    if (!sameJson(links, V.baseLinks) || (!cur && links.length)) { patch.links = links; changed = true; }
+    if (!sameJson(styles, V.baseStyles) || (!cur && styles.length)) { patch.styles = styles; changed = true; }
+    V.base = V.linkText = V.styleText = text;
+    V.links = V.baseLinks = JSON.parse(JSON.stringify(links));
+    V.styles = V.baseStyles = JSON.parse(JSON.stringify(styles));
+    V.localUndo = []; V.localRedo = [];
+    if (!changed) return;
+    if (cur) put('pbBlocks', patch);
+    else put('pbBlocks', { ...V.keep, ...patch }); // 書いている間にほかの人が行を消した: 書いた文字を残す
     V.keep = { ...block(id) };
     HISTORY.commit();
   }
   const undoToast = (msg, step) => toast(msg, '', 6000, step ? ['元に戻す', () => undo(true, step)] : null);
   function undo(back, step) {
-    const i = blocks().findIndex((b) => b.id === V.now), was = V.ta;
+    if (V.ed && !step && (back ? V.localUndo.length : V.localRedo.length)) {
+      const from = back ? V.localUndo : V.localRedo, to = back ? V.localRedo : V.localUndo;
+      const text = plainOf(V.ed), sel = getSelOffsets(V.ed) || [text.length, text.length];
+      to.push({ text, links: JSON.parse(JSON.stringify(liveLinks())), styles: JSON.parse(JSON.stringify(liveStyles())), s: sel[0], e: sel[1] });
+      return applyLocalSnap(from.pop());
+    }
+    const i = blocks().findIndex((b) => b.id === V.now), was = V.ed;
     runHistory(back, step);
     if (!was) return;
     const b = block(V.now);
-    if (b && V.ta) { // 戻した文字を入力欄にも出す
-      const at = V.ta.selectionStart;
-      if (V.ta.value !== (b.text || '')) {
-        V.ta.value = V.base = b.text || ''; syncLinks(b); paint(V.now, V.base);
-        V.ta.setSelectionRange(Math.min(at, V.base.length), Math.min(at, V.base.length));
-      }
+    if (b && V.ed) { // 戻した文字・書式を入力欄にも出す
+      const pos = getSelOffsets(V.ed) || [(b.text || '').length, (b.text || '').length];
+      V.base = V.linkText = V.styleText = b.text || '';
+      syncLinks(b); syncStyles(b);
+      V.baseLinks = JSON.parse(JSON.stringify(V.links));
+      V.baseStyles = JSON.parse(JSON.stringify(V.styles));
+      V.localUndo = []; V.localRedo = []; V.nextFmt = null;
+      paint(V.now, V.base);
+      setSelOffsets(V.ed, Math.min(pos[0], V.base.length), Math.min(pos[1], V.base.length));
     } else if (!b) { // 足した行が消えた: その前の行で続ける
       const p = blocks()[Math.max(0, i - 1)];
-      if (p && PB.isText(p) && shown().some((x) => x.id === p.id)) edit(p.id, (p.text || '').length); else V.now = '';
+      if (p && PB.isText(p) && shown().some((x) => x.id === p.id)) edit(p.id, (p.text || '').length); else { close(true); V.now = ''; }
     }
   }
 
@@ -130,13 +225,18 @@
     return h + inner(i, e);
   };
   /** 探した文字に印を付ける描き方。id: その行 */
+  const styleCls = (r, pre = 'pb') => [`${pre}-s`, r.b && `${pre}-b`, r.u && `${pre}-u`, r.c && `${pre}-tc-${r.c}`, r.bg && `${pre}-bg-${r.bg}`].filter(Boolean).join(' ');
   const hitInk = (text, id) => layer(V.find.q ? PB.findIn(text, V.find.q) : [], (h, r) => `<span class="pb-hit${id === V.find.id && r.s === V.find.s ? ' on' : ''}">${h}</span>`, (s, e) => esc(text.slice(s, e)));
-  const inkOf = (text, links, id) => layer(PB.locate(text, links).on, (h, r) => `<span class="pb-link" data-u="${esc(r.l.u)}">${h}</span>`,
-    layer(PB.undecidedIn(text), (h) => `<mark>${h}</mark>`, hitInk(text, id)))(0, text.length) || '<br>';
-  /** 書いている行の links を、打った文字に合わせたもの */
-  const liveLinks = () => PB.moveLinks(V.links, V.linkText, V.ta.value);
+  const inkOf = (text, links, styles, id) => layer(PB.locate(text, links).on, (h, r) => `<span class="pb-link" data-u="${esc(r.l.u)}">${h}</span>`,
+    layer(styles || [], (h, r) => `<span class="${styleCls(r)}">${h}</span>`,
+      layer(PB.undecidedIn(text), (h) => `<mark>${h}</mark>`, hitInk(text, id))))(0, text.length) || '<br>';
+  /** 書いている行の links・styles を、打った文字に合わせたもの */
+  const liveLinks = () => (V.ed ? PB.moveLinks(V.links, V.linkText, plainOf(V.ed)) : V.links);
+  const liveStyles = () => (V.ed ? PB.moveStyles(V.styles, V.styleText, plainOf(V.ed), null) : V.styles);
   const syncLinks = (b) => { V.links = PB.linksOf(b); V.linkText = b.text || ''; };
-  const linksNow = (b) => (V.ta && V.now === b.id ? liveLinks() : PB.linksOf(b));
+  const syncStyles = (b) => { V.styles = PB.stylesOf(b); V.styleText = b.text || ''; };
+  const linksNow = (b) => (V.ed && V.now === b.id ? liveLinks() : PB.linksOf(b));
+  const stylesNow = (b) => (V.ed && V.now === b.id ? liveStyles() : PB.stylesOf(b));
 
   function build() {
     el = $('#tab-playbook');
@@ -148,6 +248,8 @@
       ol: ic('<path d="M10 6h10M10 12h10M10 18h10"/><text x="3" y="8" font-size="7" font-weight="700" fill="currentColor" stroke="none">1</text><text x="3" y="14" font-size="7" font-weight="700" fill="currentColor" stroke="none">2</text><text x="3" y="20" font-size="7" font-weight="700" fill="currentColor" stroke="none">3</text>'),
       outdent: ic('<path d="M21 6H11M21 12H11M21 18H11"/><path d="M7 8l-4 4 4 4"/>'),
       indent: ic('<path d="M21 6H11M21 12H11M21 18H11"/><path d="M3 8l4 4-4 4"/>'),
+      bg: ic('<path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>'),
+      clear: ic('<path d="M4 7V4h16v3M9 20h6M12 4L8 20"/><path d="M17 15l4 4m0-4l-4 4"/>'),
     };
     el.innerHTML = `
       <div class="pb-page">
@@ -155,15 +257,12 @@
         <div class="pb-bar">
           <button class="btn sm sec" data-pb="list" title="プレーブックの一覧に戻る">← 一覧</button>
           <button class="btn sm sec" data-pb="toc" id="pbTocBtn" title="見出しの一覧を出す・隠す">目次</button>
-          <select class="sel" id="pbBook" aria-label="冊を選ぶ"></select>
+          <button type="button" class="pb-title-btn" id="pbBookBtn" data-pb="book-pick" aria-haspopup="menu" aria-expanded="false" title="クリックして別の冊に切り替え"><span id="pbTitleText"></span><i class="pb-caret" aria-hidden="true">▾</i></button>
           <button class="btn sm sec" data-pb="edit">編集 ▾</button>
-          <button class="btn sm sec" data-pb="preview" title="選手の画面での見え方を確かめる">プレビュー</button>
-          <button class="btn sm sec" data-pb="pdf" title="この冊を印刷・PDFで書き出す">PDF出力</button>
           <span class="muted small" id="pbSite"></span>
           <div class="hspacer"></div>
-          <button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>
           <button class="btn sm sec hidden" data-pb="und" id="pbUnd" title="押すたびに、次の「（未定）」の行へ移ります（「コーチだけ」の行も数えます）"></button>
-          <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span><button class="btn sm sec" data-pb="f-prev">前へ</button><button class="btn sm sec" data-pb="f-next">次へ</button></span>
+          <span class="pb-find" id="pbFind"><input type="search" class="inp" id="pbQ" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="冊の中を探す" aria-label="冊の中を探す" title="${esc(comboLabel('Enter'))} で次へ、${esc(comboLabel('Shift+Enter'))} で前へ"><span class="muted small" id="pbHits" aria-live="polite"></span></span>
         </div>
         <div class="pb-tools" id="pbTools" role="toolbar" aria-label="書式ツールバー">
           <button class="btn sm sec pb-tbtn" data-pb="undo" title="元に戻す (${esc(comboLabel('Meta+z'))})" aria-label="元に戻す">${IC.undo}</button>
@@ -171,12 +270,18 @@
           <span class="pb-tsep" aria-hidden="true"></span>
           <button class="btn sm sec pb-style-btn" data-pb="style-menu" id="pbStyleBtn" aria-haspopup="menu" aria-expanded="false" title="テキストスタイルを選ぶ（${esc(comboLabel('Meta+Alt+0'))}〜4）"><span id="pbStyleLbl">標準テキスト</span><i class="pb-caret" aria-hidden="true">▾</i></button>
           <span class="pb-tsep" aria-hidden="true"></span>
+          <button class="btn sm sec pb-tbtn" data-pb="fmt:b" title="太字 (${esc(comboLabel('Meta+b'))})" aria-label="太字" aria-pressed="false"><b>B</b></button>
+          <button class="btn sm sec pb-tbtn" data-pb="fmt:u" title="下線 (${esc(comboLabel('Meta+u'))})" aria-label="下線" aria-pressed="false"><u>U</u></button>
+          <button class="btn sm sec pb-tbtn pb-ic-color" data-pb="fmt-color" id="pbColorBtn" title="文字の色 (${esc(comboLabel('Meta+Shift+c'))})" aria-label="文字の色" aria-haspopup="menu"><span class="pb-ic-tc">A<i id="pbTcBar"></i></span></button>
+          <button class="btn sm sec pb-tbtn pb-ic-color" data-pb="fmt-bg" id="pbBgBtn" title="ハイライト (${esc(comboLabel('Meta+Shift+h'))})" aria-label="ハイライト" aria-haspopup="menu"><span class="pb-ic-bg">${IC.bg}<i id="pbBgBar"></i></span></button>
+          <button class="btn sm sec pb-tbtn" data-pb="fmt:clear" title="書式をクリア (${esc(comboLabel('Meta+\\'))})" aria-label="書式をクリア">${IC.clear}</button>
+          <span class="pb-tsep" aria-hidden="true"></span>
           <span class="pb-lgrp"><button class="btn sm sec pb-tbtn" data-pb="list:ul" title="箇条書き (${esc(comboLabel('Meta+Shift+8'))})" aria-label="箇条書き" aria-pressed="false">${IC.ul}</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ul" aria-label="箇条書きの記号を選ぶ" title="箇条書きの記号を選ぶ">▾</button></span>
           <span class="pb-lgrp"><button class="btn sm sec pb-tbtn" data-pb="list:ol" title="番号付きリスト (${esc(comboLabel('Meta+Shift+7'))})" aria-label="番号付きリスト" aria-pressed="false">${IC.ol}</button><button class="btn sm sec pb-ldd" data-pb="lstyle:ol" aria-label="番号の形式を選ぶ" title="番号の形式を選ぶ">▾</button></span>
           <button class="btn sm sec pb-tbtn" data-pb="up" title="インデントを減らす・見出しを上げる (${esc(comboLabel('Shift+Tab'))})" aria-label="インデントを減らす・見出しを上げる">${IC.outdent}</button>
           <button class="btn sm sec pb-tbtn" data-pb="down" title="インデントを増やす・見出しを下げる (Tab)" aria-label="インデントを増やす・見出しを下げる">${IC.indent}</button>
           <span class="pb-tsep" aria-hidden="true"></span>
-          <button class="btn sm sec" data-pb="video" title="クリップ・プレイリスト・Instagram・プレーの図を入れる（文字を選んで押すと、その文字に付きます）">＋ 映像・図</button>
+          <button class="btn sm sec" data-pb="video" title="クリップ・プレイリスト・Instagram・プレーの図を入れる">＋ 映像・図</button>
           <button class="btn sm sec" data-pb="coach" aria-pressed="false" title="選手サイトに出さない行にする（見出しに付けると、中身も全部出ません）">🔒 コーチだけ</button>
           <span class="pb-tsep" aria-hidden="true"></span>
           <button class="btn sm sec" data-pb="pick"></button>
@@ -189,7 +294,7 @@
     attachSplitter($('#pbSplit'), toc, { key: 'kfr.split.pbToc', min: 150, max: () => Math.min(480, innerWidth * 0.45) });
     applyTocVis();
     // ボタンを押しても、書いている入力欄から離れない
-    for (const t of ['mousedown', 'pointerdown']) for (const q of ['#pbTools', '#pbFind', '#pbUnd']) $(q).addEventListener(t, (e) => { if (e.target.closest('button')) e.preventDefault(); });
+    for (const t of ['mousedown', 'pointerdown']) for (const q of ['#pbTools', '#pbFind', '#pbUnd', '.pb-bar']) $(q).addEventListener(t, (e) => { if (e.target.closest('button')) e.preventDefault(); });
     const box = $('#pbQ');
     box.addEventListener('input', (e) => { if (!e.isComposing) setFind(box.value); });
     box.addEventListener('compositionend', () => setFind(box.value));
@@ -200,9 +305,9 @@
       if (c === 'Escape') { e.preventDefault(); e.stopPropagation(); box.value = ''; setFind(''); box.blur(); }
     });
     el.addEventListener('click', onClick);
-    $('#pbBook').addEventListener('change', (e) => openBook(e.target.value));
     toc.addEventListener('pointerdown', dragStart);
     doc.addEventListener('scroll', scheduleActiveToc, { passive: true });
+    document.addEventListener('selectionchange', onSelChange);
   }
   function applyTocVis() {
     if (!toc) return;
@@ -344,20 +449,18 @@
     $('#pbIndex', el).classList.toggle('hidden', editing);
     for (const q of ['.pb-bar', '#pbTools', '.pb-body']) $(q, el).classList.toggle('hidden', !editing);
     if (!editing) { closeVideo(); doc.innerHTML = ''; V.rows.clear(); renderList(); return; }
-    const groups = BOOK_KINDS.map(([k, label]) => {
-      const list = bs.filter((b) => bookKind(b) === k);
-      return list.length ? `<optgroup label="${esc(label)}">${list.map((b) => `<option value="${esc(b.id)}"${b.id === V.book ? ' selected' : ''}>${esc(b.name || '名前のない冊')}</option>`).join('')}</optgroup>` : '';
-    }).join('');
-    $('#pbBook').innerHTML = groups;
     const curBook = get('playbooks', V.book);
-    const pub = S.views.share.site.menuItem('book', V.book).checked;
-    $('#pbSite').innerHTML = `<span class="bdg${bookKind(curBook) === 'stock' ? ' warn' : ''}">${bookKind(curBook) === 'stock' ? 'スペシャル・ストック' : '基本'}</span> ${pubBadge('book', curBook)} ${sitePendingHtml()}`;
+    const titleText = $('#pbTitleText');
+    if (titleText) titleText.textContent = (curBook && curBook.name) || '名前のない冊';
+    const pendingHtml = sitePendingHtml();
+    const siteOn = S.views.share.site.menuItem('book', V.book).checked;
+    $('#pbSite').innerHTML = pendingHtml || (siteOn ? pubBadge('book', curBook) : '');
     renderDoc(); renderToc(); renderTools(); renderFind();
   }
 
   function rowClass({ b, under }, hid) {
     const lk = PB.listOf(b);
-    const kind = PB.isHead(b) ? `pb-h pb-h${PB.lvOf(b)}` : `pb-p pb-u${under}${PB.isBody(b) ? ` pb-i${PB.indentOf(b)}` : PB.isMedia(b) ? ' pb-media' : ' pb-other'}`;
+    const kind = PB.isHead(b) ? `pb-h pb-h${PB.lvOf(b)}` : `pb-p pb-u${under}${PB.isBody(b) ? ` pb-i${PB.indentOf(b)}` : PB.isMedia(b) ? ` pb-media pb-i${PB.indentOf(b)}` : ' pb-other'}`;
     return `pb-row ${kind}${lk ? ` pb-list pb-list-${lk}` : ''}${hid.has(b.id) ? ' pb-co' : ''}${b.coachOnly ? ' pb-co1' : ''}${V.sel.has(b.id) ? ' pb-sel' : b.id === V.now ? ' pb-now' : ''}`;
   }
   function newRow(id) {
@@ -368,33 +471,47 @@
     return r;
   }
   function renderDoc() {
-    // 書いている行をほかの人が消した: 書きかけがあれば残し、なければ閉じる
-    if (V.ta && !block(V.now)) {
+    // 書いている行をほかの人（または別端末）が消した: 書きかけがあれば残し、なければ閉じる
+    if (V.ed && !block(V.now)) {
       if (V.composing) return; // 変換が終わって保存するときに描き直す
-      if (V.ta.value !== V.base) return flush();
+      if (isDirty()) return flush();
       close();
     }
-    const now = V.ta && block(V.now);
-    if (now && V.ta.value === V.base && (now.text || '') === V.base) syncLinks(now); // 文字に付けた映像だけが変わった
+    const now = V.ed && block(V.now);
+    if (now && !V.composing && !isDirty()) {
+      // 未保存の編集がない間に別端末から更新が届いたら、カーソル位置を保って即時反映する
+      const rLinks = PB.linksOf(now), rStyles = PB.stylesOf(now), rText = now.text || '';
+      if (rText !== V.base || !sameJson(rLinks, V.baseLinks) || !sameJson(rStyles, V.baseStyles)) {
+        const pos = getSelOffsets(V.ed);
+        V.base = V.linkText = V.styleText = rText;
+        V.links = V.baseLinks = JSON.parse(JSON.stringify(rLinks));
+        V.styles = V.baseStyles = JSON.parse(JSON.stringify(rStyles));
+        V.keep = { ...now };
+        V.nextFmt = null;
+        paint(V.now, rText);
+        if (pos) setSelOffsets(V.ed, Math.min(pos[0], rText.length), Math.min(pos[1], rText.length));
+      }
+    }
     const all = blocks(), list = vis(), hold = holdPlace(), ids = new Set(list.map((v) => v.b.id)), hid = PB.hiddenIds(all), markers = PB.listMarkers(all);
-    for (const [id, r] of V.rows) if (!ids.has(id)) { if (V.now === id && V.ta) close(true); r.el.remove(); V.rows.delete(id); }
+    for (const [id, r] of V.rows) if (!ids.has(id)) { if (V.now === id && V.ed) close(true); r.el.remove(); V.rows.delete(id); }
     for (const v of list) {
       let r = V.rows.get(v.b.id);
       if (!r) V.rows.set(v.b.id, r = newRow(v.b.id));
       const cls = rowClass(v, hid); if (cls !== r.cls) r.el.className = r.cls = cls;
       const mk = markers.get(v.b.id) || ''; if (mk !== r.mk) r.m.textContent = r.mk = mk;
       const links = PB.isText(v.b) ? linksNow(v.b) : [];
-      if (!(V.ta && V.now === v.b.id)) {
-        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links, v.b.id) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b), v.b.id) : 'この版では表示できない行です';
+      const styles = PB.isText(v.b) ? stylesNow(v.b) : [];
+      if (!(V.ed && V.now === v.b.id)) {
+        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links, styles, v.b.id) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b), v.b.id) : 'この版では表示できない行です';
         if (html !== r.html) r.t.innerHTML = r.html = html;
-      } else paint(v.b.id, V.ta.value);
-      renderLost(r, PB.locate(V.ta && V.now === v.b.id ? V.ta.value : v.b.text || '', links).lost);
+      }
+      renderLost(r, PB.locate(V.ed && V.now === v.b.id ? plainOf(V.ed) : v.b.text || '', links).lost);
       const fold = !v.inside ? '' : v.folded ? '▸' : '▾';
       if (fold !== r.fold) { r.f.textContent = r.fold = fold; r.f.setAttribute('aria-label', v.folded ? '開く' : '畳む'); r.f.classList.toggle('pb-none', !fold); }
     }
     // 並べる。書いている行は動かさず（動かすとカーソルが外れる）、そこから上下へ順に合わせる
     const els = list.map((v) => V.rows.get(v.b.id).el);
-    const keep = V.ta ? V.now : V.vid ? V.vid.row : ''; // 映像を開いている行も動かさない（動かすと再生が止まる）
+    const keep = V.ed ? V.now : V.vid ? V.vid.row : ''; // 映像を開いている行も動かさない（動かすと再生が止まる）
     const k = Math.max(0, list.findIndex((v) => v.b.id === keep));
     let tail = $('.pb-start', doc);
     if (!tail) { tail = document.createElement('button'); tail.className = 'pb-start'; tail.dataset.pb = 'start'; tail.setAttribute('aria-label', '最後に行を足す'); doc.append(tail); }
@@ -411,7 +528,7 @@
   }
   /** 見ている位置を保つ（ほかの人が上に行を足しても飛ばない）。書いている行があればその行、なければ一番上に見えている行で合わせる */
   function holdPlace() {
-    if (!doc.scrollTop && !V.ta) return null;
+    if (!doc.scrollTop && !V.ed) return null;
     const kids = [...doc.children].filter((x) => x.dataset.id), top = doc.getBoundingClientRect().top;
     let from = V.ta ? kids.findIndex((x) => x.dataset.id === V.now) : -1;
     if (from < 0) from = kids.findIndex((x) => x.getBoundingClientRect().bottom > top);
@@ -490,13 +607,24 @@
         styleLbl.textContent = names.size === 1 ? [...names][0] : '複数スタイル';
       }
     }
-    const canUndoNow = (typeof HISTORY !== 'undefined' && HISTORY.canUndo && HISTORY.canUndo(historyHere)) || !!(V.ta && V.ta.value !== V.base);
-    const canRedoNow = typeof HISTORY !== 'undefined' && HISTORY.canRedo && HISTORY.canRedo(historyHere);
+    const canUndoNow = (typeof HISTORY !== 'undefined' && HISTORY.canUndo && HISTORY.canUndo(historyHere)) || isDirty() || V.localUndo.length > 0;
+    const canRedoNow = (typeof HISTORY !== 'undefined' && HISTORY.canRedo && HISTORY.canRedo(historyHere)) || V.localRedo.length > 0;
+    const curFmt = currentFmt();
+    const tcBar = $('#pbTcBar'), bgBar = $('#pbBgBar');
+    if (tcBar) tcBar.className = curFmt.c ? `pb-bar-tc-${curFmt.c}` : '';
+    if (bgBar) bgBar.className = curFmt.bg ? `pb-bar-bg-${curFmt.bg}` : '';
     $$('#pbTools [data-pb]').forEach((b) => {
       const a = b.dataset.pb;
       if (a === 'undo') { b.disabled = !canUndoNow; return; }
       if (a === 'redo') { b.disabled = !canRedoNow; return; }
-      if (a !== 'pick' && a !== 'video') b.disabled = !ids.length || (a === 'style-menu' && !textIds.length) || ((a === 'list:ul' || a === 'list:ol' || a === 'lstyle:ul' || a === 'lstyle:ol') && !textIds.length);
+      if (a !== 'pick' && a !== 'video') {
+        const isFmt = a.startsWith('fmt');
+        b.disabled = !ids.length || (a === 'style-menu' && !textIds.length) || (isFmt && !textIds.length) || ((a === 'list:ul' || a === 'list:ol' || a === 'lstyle:ul' || a === 'lstyle:ol') && !textIds.length);
+      }
+      if (a === 'fmt:b') { b.classList.toggle('on', !!curFmt.b); b.setAttribute('aria-pressed', String(!!curFmt.b)); }
+      if (a === 'fmt:u') { b.classList.toggle('on', !!curFmt.u); b.setAttribute('aria-pressed', String(!!curFmt.u)); }
+      if (a === 'fmt-color') b.classList.toggle('on', !!curFmt.c);
+      if (a === 'fmt-bg') b.classList.toggle('on', !!curFmt.bg);
       if (a === 'list:ul' || a === 'list:ol') {
         const on = textIds.length > 0 && textIds.every((id) => PB.listOf(block(id)) === a.slice(5));
         b.classList.toggle('on', on);
@@ -519,12 +647,30 @@
     } else if (one) {
       if (cs.state === 'inherited' && cs.parent) { msg = `🔒 上の見出し「${cs.parent.text}」が「コーチだけ」のため選手に出ません`; warn = true; }
       else if (cs.state === 'direct') { msg = '🔒 この行は「コーチだけ」（選手に出ません）'; warn = true; }
-      else if (PB.isText(one)) msg = '文字を選んで「＋ 映像・図」で文中に付けられます';
-    } else {
-      msg = '行を押すと、道具が使えます';
     }
     selEl.textContent = msg;
     selEl.classList.toggle('pb-sel-co', warn);
+  }
+  function currentFmt() {
+    if (V.ed) {
+      const sel = getSelOffsets(V.ed) || (V.lastSel.id === V.now ? [V.lastSel.s, V.lastSel.e] : [0, 0]);
+      if (sel[0] === sel[1] && V.nextFmt) return V.nextFmt;
+      return PB.styleAt(liveStyles(), sel[0], sel[1]);
+    }
+    const ids = targets().filter((id) => PB.isText(block(id)));
+    if (ids.length === 1) {
+      const b = block(ids[0]), len = (b.text || '').length;
+      return len ? PB.styleAt(PB.stylesOf(b), 0, len) : { b: false, u: false, c: '', bg: '' };
+    }
+    return { b: false, u: false, c: '', bg: '' };
+  }
+  function onSelChange() {
+    if (S.tab !== 'playbook' || !V.ed || V.composing) return;
+    const sel = getSelOffsets(V.ed);
+    if (!sel) return;
+    if (V.lastSel.id !== V.now || V.lastSel.s !== sel[0] || V.lastSel.e !== sel[1]) V.nextFmt = null;
+    V.lastSel = { id: V.now, s: sel[0], e: sel[1] };
+    renderTools();
   }
   /** 選んだ行・今の行の印だけを描き直す */
   function renderMarks() {
@@ -541,7 +687,7 @@
   /** 探す文字: 書いている行は入力欄の文字、映像の行は画面に出ている題名 */
   const readRow = (b) => {
     if (PB.isMedia(b)) { const m = PB.mediaOf(b); return (infoOf(m) || m).title; }
-    return !PB.isText(b) ? '' : V.ta && V.now === b.id ? V.ta.value : b.text || '';
+    return !PB.isText(b) ? '' : V.ed && V.now === b.id ? plainOf(V.ed) : b.text || '';
   };
   const readText = (b) => (PB.isText(b) ? readRow(b) : '');
   const findHits = () => (V.find.q ? PB.findAll(blocks(), V.find.q, readRow) : []);
@@ -583,7 +729,9 @@
   // ------------------------------------------------------------------ 書いている行
   function paint(id, text) {
     const r = V.rows.get(id), b = block(id); if (!r) return;
-    const html = inkOf(text, V.ta && V.now === id ? liveLinks() : PB.linksOf(b), id);
+    const links = V.ed && V.now === id ? V.links : PB.linksOf(b);
+    const styles = V.ed && V.now === id ? V.styles : PB.stylesOf(b);
+    const html = inkOf(text, links, styles, id);
     if (html !== r.html) r.t.innerHTML = r.html = html;
   }
   /** この行が隠れていたら、出るように開く */
@@ -592,72 +740,116 @@
     for (const p of PB.parentsOf(blocks(), id)) look.folded.delete(p);
     saveLook(); render();
   }
+  function onEdBlur() {
+    const ed = V.ed; if (!ed) return;
+    V.composing = false; flush();
+    // ほかのアプリへ移っただけ・ツールバーのメニューを開いた間は、入力欄を開いたままにする
+    setTimeout(() => { if (V.ed === ed && document.activeElement !== ed && document.hasFocus() && !$('.ov, .pb-gmenu, .pb-lgrid, .pb-cpal')) close(); }, 0);
+  }
   function edit(id, at = 0) {
-    if (V.ta && V.now === id) { V.ta.focus({ preventScroll: true }); V.ta.setSelectionRange(at, at); return; }
+    if (V.ed && V.now === id) { V.ed.focus({ preventScroll: true }); setSelOffsets(V.ed, at, at); V.lastSel = { id, s: at, e: at }; return; }
     close(true);
     const b = block(id); if (!b) return;
     reveal(id);
-    V.now = id; V.sel = new Set(); V.anchor = id;
+    V.now = id; V.sel = new Set(); V.anchor = id; V.nextFmt = null; V.localUndo = []; V.localRedo = [];
     const r = V.rows.get(id);
     if (!r || !PB.isText(b)) return renderMarks();
-    const ta = document.createElement('textarea');
-    ta.className = 'pb-in'; ta.rows = 1; ta.spellcheck = false; ta.setAttribute('aria-label', PB.isHead(b) ? '見出し' : '本文');
-    ta.value = V.base = b.text || ''; V.keep = { ...b }; V.ta = ta; V.composing = false; syncLinks(b);
-    paint(id, ta.value);
-    r.t.parentNode.append(ta);
-    ta.addEventListener('compositionstart', () => { V.composing = true; clearTimeout(V.timer); });
-    ta.addEventListener('compositionend', () => { V.composing = false; if (V.ta === ta) typed(); });
-    ta.addEventListener('input', () => { if (V.ta === ta) typed(); });
-    ta.addEventListener('keydown', onType);
-    ta.addEventListener('paste', onPaste);
-    ta.addEventListener('blur', () => {
-      if (V.ta !== ta) return;
-      V.composing = false; flush();
-      // ほかのアプリへ移っただけ・ツールバーのメニューを開いた間は、入力欄を開いたままにする
-      setTimeout(() => { if (V.ta === ta && document.activeElement !== ta && document.hasFocus() && !$('.ov, .pb-gmenu, .pb-lgrid')) close(); }, 0);
-    });
-    ta.focus({ preventScroll: true }); ta.setSelectionRange(at, at);
+    const ed = r.t;
+    ed.contentEditable = 'true';
+    ed.spellcheck = false;
+    ed.setAttribute('role', 'textbox');
+    ed.setAttribute('aria-label', PB.isHead(b) ? '見出し' : '本文');
+    ed.classList.add('pb-ed');
+    V.base = b.text || ''; V.keep = { ...b }; V.ed = ed; V.composing = false;
+    syncLinks(b); syncStyles(b);
+    V.baseLinks = JSON.parse(JSON.stringify(V.links));
+    V.baseStyles = JSON.parse(JSON.stringify(V.styles));
+    paint(id, V.base);
+    ed.addEventListener('compositionstart', onCompStart);
+    ed.addEventListener('compositionend', onCompEnd);
+    ed.addEventListener('beforeinput', onBeforeIn);
+    ed.addEventListener('input', onEdInput);
+    ed.addEventListener('keydown', onType);
+    ed.addEventListener('paste', onPaste);
+    ed.addEventListener('blur', onEdBlur);
+    ed.focus({ preventScroll: true });
+    setSelOffsets(ed, at, at);
+    V.lastSel = { id, s: at, e: at };
     renderMarks();
     keepInView(r.el);
   }
+  function onCompStart() { V.composing = true; clearTimeout(V.timer); }
+  function onCompEnd() { V.composing = false; if (V.ed) typed(); }
+  function onBeforeIn(e) {
+    if (V.composing || e.isComposing) return;
+    if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') { e.preventDefault(); newLine(e.inputType === 'insertLineBreak'); return; }
+    if (e.inputType === 'historyUndo') { e.preventDefault(); undo(true); return; }
+    if (e.inputType === 'historyRedo') { e.preventDefault(); undo(false); return; }
+    pushLocalUndo();
+  }
+  function onEdInput() { if (V.ed) typed(); }
   function typed() {
-    const ta = V.ta;
-    paint(V.now, ta.value);
-    if (V.composing) return; // 変換の途中では保存しない・行を分けない
-    V.links = liveLinks(); V.linkText = ta.value;
-    if (/[\r\n]/.test(ta.value)) { // Return が改行として入ったとき（音声入力など）は、そこで行を分ける
-      const at = ta.value.search(/[\r\n]/), rest = ta.value.slice(at).replace(/^(?:\r\n|\r|\n)/, '').replace(/[\r\n]+/g, ' ');
-      ta.value = ta.value.slice(0, at) + rest; ta.setSelectionRange(at, at);
+    const ed = V.ed; if (!ed) return;
+    if (V.composing) return; // 変換の途中では DOM を書き換えない・保存しない
+    const text = plainOf(ed);
+    const sel = getSelOffsets(ed) || [text.length, text.length];
+    if (/[\r\n]/.test(text)) { // 改行が入ったときは、そこで行を分ける
+      const at = text.search(/[\r\n]/), clean = text.replace(/[\r\n]+/g, ' ');
+      V.links = PB.moveLinks(V.links, V.linkText, clean); V.linkText = clean;
+      V.styles = PB.moveStyles(V.styles, V.styleText, clean, V.nextFmt); V.styleText = clean; V.nextFmt = null;
+      paint(V.now, clean);
+      setSelOffsets(ed, at, at);
       return newLine();
     }
-    if (!V.pasted && ta.selectionStart === ta.selectionEnd) {
-      const sc = PB.detectShortcut(ta.value, ta.selectionStart);
+    V.links = PB.moveLinks(V.links, V.linkText, text); V.linkText = text;
+    V.styles = PB.moveStyles(V.styles, V.styleText, text, V.nextFmt); V.styleText = text;
+    if (text !== V.base) V.nextFmt = null;
+    if (!V.pasted && sel[0] === sel[1]) {
+      const sc = PB.detectShortcut(text, sel[0]);
       if (sc) {
         const b = block(V.now);
         if (b && PB.isText(b)) {
           clearTimeout(V.timer); V.timer = 0;
           const patch = sc.kind === 'heading' ? { id: b.id, t: 'h', lv: sc.lv, indent: 0, text: sc.rest } : { id: b.id, list: sc.list, listStyle: '', text: sc.rest };
-          ta.value = V.base = V.linkText = sc.rest;
-          V.links = PB.moveLinks(V.links, b.text || '', sc.rest);
+          V.links = PB.moveLinks(V.links, text, sc.rest); V.linkText = sc.rest;
+          V.styles = PB.moveStyles(V.styles, text, sc.rest, null); V.styleText = sc.rest;
           if (V.links.length || PB.linksOf(b).length) patch.links = V.links;
+          if (V.styles.length || PB.stylesOf(b).length) patch.styles = V.styles;
+          V.base = sc.rest; V.baseLinks = JSON.parse(JSON.stringify(V.links)); V.baseStyles = JSON.parse(JSON.stringify(V.styles));
+          V.localUndo = []; V.localRedo = [];
           save([patch]);
           V.keep = { ...block(b.id) };
           paint(b.id, sc.rest);
-          ta.setSelectionRange(0, 0);
+          setSelOffsets(ed, 0, 0);
+          V.lastSel = { id: b.id, s: 0, e: 0 };
           return renderMarks();
         }
       }
     }
     V.pasted = false;
+    paint(V.now, text);
+    setSelOffsets(ed, sel[0], sel[1]);
+    V.lastSel = { id: V.now, s: sel[0], e: sel[1] };
     clearTimeout(V.timer); V.timer = setTimeout(flush, SAVE_MS);
     renderTools();
   }
   /** 書くのをやめる（書きかけは保存）。quiet: 印を描き直さない（すぐ別の行を開くとき） */
   function close(quiet) {
-    const ta = V.ta; if (!ta) return;
+    const ed = V.ed; if (!ed) return;
     V.composing = false; flush();
-    if (V.ta !== ta) return;
-    V.ta = null; ta.remove();
+    if (V.ed !== ed) return;
+    V.ed = null; V.nextFmt = null; V.localUndo = []; V.localRedo = [];
+    ed.removeEventListener('compositionstart', onCompStart);
+    ed.removeEventListener('compositionend', onCompEnd);
+    ed.removeEventListener('beforeinput', onBeforeIn);
+    ed.removeEventListener('input', onEdInput);
+    ed.removeEventListener('keydown', onType);
+    ed.removeEventListener('paste', onPaste);
+    ed.removeEventListener('blur', onEdBlur);
+    ed.contentEditable = 'false';
+    ed.classList.remove('pb-ed');
+    ed.removeAttribute('role');
+    ed.removeAttribute('aria-label');
     const b = block(V.now); if (b) paint(V.now, b.text || '');
     if (!quiet) renderMarks();
   }
@@ -667,7 +859,7 @@
     if (r.top < a.top + 8) doc.scrollTop -= a.top + 8 - r.top;
     else if (r.bottom > bottom - 40) doc.scrollTop += Math.min(r.bottom - bottom + 40, r.top - a.top - 8);
   }
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { const r = V.ta && V.rows.get(V.now); if (r) keepInView(r.el); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { const r = V.ed && V.rows.get(V.now); if (r) keepInView(r.el); });
 
   /** 行 id の、画面の (x, y) に一番近い文字の位置 */
   function offsetAt(id, x, y) {
@@ -701,6 +893,11 @@
   function command(e) {
     const c = comboOf(e), m = /^Meta\+Alt\+([0-4])$/.exec(c);
     if (m) { e.preventDefault(); act('lv:' + m[1]); return true; }
+    if (c === 'Meta+b') { e.preventDefault(); applyFormat({ toggle: 'b' }); return true; }
+    if (c === 'Meta+u') { e.preventDefault(); applyFormat({ toggle: 'u' }); return true; }
+    if (c === 'Meta+Shift+c') { e.preventDefault(); const btn = $('#pbColorBtn'); if (btn) colorMenu('c', btn); return true; }
+    if (c === 'Meta+Shift+h') { e.preventDefault(); const btn = $('#pbBgBtn'); if (btn) colorMenu('bg', btn); return true; }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.code === 'Backslash' || e.code === 'IntlYen' || e.key === '\\' || e.key === '¥')) { e.preventDefault(); applyFormat(null); return true; }
     if (c === 'Meta+Shift+7') { e.preventDefault(); act('list:ol'); return true; }
     if (c === 'Meta+Shift+8') { e.preventDefault(); act('list:ul'); return true; }
     if (c === 'Tab' || c === 'Shift+Tab') { e.preventDefault(); act(c === 'Tab' ? 'down' : 'up'); return true; }
@@ -709,10 +906,9 @@
   function onType(e) {
     if (inIME(e)) return;
     if (command(e)) return e.stopPropagation();
-    const ta = V.ta, c = comboOf(e), s = ta.selectionStart, t = ta.selectionEnd;
+    const ed = V.ed, c = comboOf(e), text = plainOf(ed), [s, t] = getSelOffsets(ed) || [0, 0];
     const done = () => { e.preventDefault(); e.stopPropagation(); }; // 画面のほかのキー操作には渡さない
     if (c === 'Meta+z' || c === 'Meta+Shift+z') {
-      if (ta.value !== V.base) return e.stopPropagation(); // まだ保存していない文字は、入力欄の中の取り消し
       done(); return undo(c === 'Meta+z');
     }
     if (c === 'Enter' || c === 'Shift+Enter') { done(); return newLine(c === 'Shift+Enter'); }
@@ -729,7 +925,7 @@
       return edit(n, offsetAt(n, r.left, up ? nb.bottom - 3 : nb.top + 3));
     }
     if (c === 'ArrowLeft' && !s) { const n = beside(-1); if (n) { done(); edit(n, (block(n).text || '').length); } }
-    if (c === 'ArrowRight' && s === ta.value.length) { const n = beside(1); if (n) { done(); edit(n, 0); } }
+    if (c === 'ArrowRight' && s === text.length) { const n = beside(1); if (n) { done(); edit(n, 0); } }
   }
   /** 今の行の前（-1）・次（1）の、書ける行 */
   function beside(d) {
@@ -739,27 +935,26 @@
     return l[i] ? l[i].id : '';
   }
 
-  /**
-   * Return: 次の行を作る
-   *   - 見出し1〜4の終わりで押すと、同じ段の見出しの空行を作る（リスト設定も引き継ぐ）
-   *   - 空の見出しで続けて押すと、見出し1→2→3→4→本文と1つずつ階層が下がる
-   *   - 空の本文で字下げ・リストが付いていれば、1段戻す／リストを外す（Word・Google ドキュメントと同じ）
-   *   - 行の途中ならそこで分け、行の頭なら上に空の行を足す
-   */
   /** toBody: 見出しの行で ⇧Return。次を本文にする */
   function newLine(toBody = false) {
-    const ta = V.ta, from = ta.selectionStart, to = ta.selectionEnd;
-    if (from !== to) { ta.setRangeText('', from, to, 'start'); V.links = liveLinks(); V.linkText = ta.value; paint(V.now, ta.value); }
+    const ed = V.ed; if (!ed) return;
+    let text = plainOf(ed), [from, to] = getSelOffsets(ed) || [text.length, text.length];
+    if (from !== to) {
+      const nextText = text.slice(0, from) + text.slice(to);
+      V.links = PB.moveLinks(V.links, V.linkText, nextText); V.linkText = nextText;
+      V.styles = PB.moveStyles(V.styles, V.styleText, nextText, null); V.styleText = nextText;
+      text = nextText; paint(V.now, text); setSelOffsets(ed, from, from);
+    }
     flush();
     const list = blocks(), i = list.findIndex((b) => b.id === V.now), b = list[i];
     if (!b) return;
-    const text = ta.value, head = PB.isHead(b), lk = PB.listOf(b), ls = PB.listStyleOf(b);
+    const head = PB.isHead(b), lk = PB.listOf(b), ls = PB.listStyleOf(b);
     if (!text && !toBody) {
       if (head) {
         const lv = PB.lvOf(b);
         save([lv < PB.MAX_LV ? { id: b.id, lv: lv + 1 } : { id: b.id, t: 'p', indent: 0, list: false, listStyle: '' }]);
         V.keep = { ...block(b.id) };
-        ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0);
+        ed.focus({ preventScroll: true }); setSelOffsets(ed, 0, 0);
         const r = V.rows.get(b.id); if (r) keepInView(r.el);
         return renderMarks();
       }
@@ -767,7 +962,7 @@
       if (ind > 0 || lk) {
         save([ind > 0 ? { id: b.id, indent: ind - 1 } : { id: b.id, list: false, listStyle: '' }]);
         V.keep = { ...block(b.id) };
-        ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0);
+        ed.focus({ preventScroll: true }); setSelOffsets(ed, 0, 0);
         const r = V.rows.get(b.id); if (r) keepInView(r.el);
         return renderMarks();
       }
@@ -779,13 +974,16 @@
     const row = { id, bookId: V.book, order, text: '', ...(body ? { t: 'p', indent: 0 } : head ? { t: 'h', lv: PB.lvOf(b) } : { t: 'p', indent: PB.indentOf(b) }), ...listProps };
     if (!top && from < text.length) {
       const [mine, next] = PB.splitLinks(PB.linksOf(b), text, from);
-      Object.assign(row, { text: text.slice(from) }, next.length ? { links: next } : {});
-      patches.push({ id: b.id, text: text.slice(0, from), ...(next.length ? { links: mine } : {}) });
-      V.base = ta.value = V.linkText = text.slice(0, from); V.links = mine; // 今の行は、分けた後の文字になる
+      const [sMine, sNext] = PB.splitStyles(PB.stylesOf(b), from);
+      Object.assign(row, { text: text.slice(from) }, next.length ? { links: next } : {}, sNext.length ? { styles: sNext } : {});
+      patches.push({ id: b.id, text: text.slice(0, from), ...(next.length ? { links: mine } : {}), ...(sNext.length ? { styles: sMine } : {}) });
+      V.base = V.linkText = V.styleText = text.slice(0, from);
+      V.links = V.baseLinks = JSON.parse(JSON.stringify(mine));
+      V.styles = V.baseStyles = JSON.parse(JSON.stringify(sMine));
       paint(b.id, V.base);
     }
     save([...patches, row]);
-    if (top) { ta.setSelectionRange(0, 0); return keepInView(V.rows.get(b.id).el); }
+    if (top) { setSelOffsets(ed, 0, 0); return keepInView(V.rows.get(b.id).el); }
     edit(id, 0);
   }
   /** 行の頭で ⌫: リストを外す → 見出しは本文に・字下げを1段戻す → 前の行とつなげる */
@@ -804,11 +1002,11 @@
       close(true); save([], [b.id]); if (n) edit(n, (block(n).text || '').length);
       return;
     }
-    const at = (p.text || '').length;
+    const pText = p.text || '', at = pText.length;
     reveal(p.id);
     close(true);
-    const more = PB.linksOf(b);
-    save(text ? [{ id: p.id, text: (p.text || '') + text, ...(more.length ? { links: PB.joinLinks(PB.linksOf(p), p.text || '', more) } : {}) }] : [], [b.id]);
+    const more = PB.linksOf(b), sMore = PB.stylesOf(b);
+    save(text ? [{ id: p.id, text: pText + text, ...(more.length ? { links: PB.joinLinks(PB.linksOf(p), pText, more) } : {}), ...(sMore.length ? { styles: PB.joinStyles(PB.stylesOf(p), at, sMore) } : {}) }] : [], [b.id]);
     edit(p.id, at);
   }
 
@@ -829,9 +1027,9 @@
     { lv: 4, label: '見出し 4', cls: 'h4', key: 'Meta+Alt+4' },
   ];
   function openPbPopover(anchor, cls, html, onPick) {
-    const had = V.ta;
+    const had = V.ed;
     const layer = $('#layer') || document.body;
-    $$('.pb-gmenu, .pb-lgrid').forEach((x) => x.remove());
+    $$('.pb-gmenu, .pb-lgrid, .pb-cpal').forEach((x) => x.remove());
     const pop = document.createElement('div');
     pop.className = cls;
     pop.setAttribute('role', 'menu');
@@ -843,13 +1041,15 @@
     const top = ar.bottom + 4 + pr.height > innerHeight - 8 ? Math.max(8, ar.top - pr.height - 4) : ar.bottom + 4;
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
-    const styleBtn = $('#pbStyleBtn');
+    const styleBtn = $('#pbStyleBtn'), bookBtn = $('#pbBookBtn');
     if (anchor === styleBtn) styleBtn.setAttribute('aria-expanded', 'true');
+    if (anchor === bookBtn) bookBtn.setAttribute('aria-expanded', 'true');
     let closed = false;
     const closePop = () => {
       if (closed) return; closed = true;
       pop.remove();
       if (anchor === styleBtn) styleBtn.setAttribute('aria-expanded', 'false');
+      if (anchor === bookBtn) bookBtn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onOut, true);
       document.removeEventListener('keydown', onKey, true);
       if (had && had.isConnected) had.focus({ preventScroll: true });
@@ -873,6 +1073,63 @@
     });
     document.addEventListener('mousedown', onOut, true);
     document.addEventListener('keydown', onKey, true);
+  }
+  function bookPickMenu(anchor) {
+    const bs = books();
+    const html = BOOK_KINDS.map(([k, lbl]) => {
+      const list = bs.filter((b) => bookKind(b) === k);
+      if (!list.length) return '';
+      return `<div class="pb-lgrid-h">${esc(lbl)}</div>` + list.map((b) => `<button type="button" class="pb-gm-item${b.id === V.book ? ' on' : ''}" data-v="${esc(b.id)}" role="menuitem"><i class="pb-gm-ck">${b.id === V.book ? '✓' : ''}</i><span>${esc(b.name || '名前のない冊')}</span></button>`).join('');
+    }).join('');
+    if (!html) return;
+    openPbPopover(anchor, 'pb-gmenu', html, (id) => { if (id && id !== V.book) openBook(id); });
+  }
+  function colorMenu(prop, anchor) {
+    const isBg = prop === 'bg';
+    const list = isBg ? BG_COLORS : TEXT_COLORS;
+    const cur = currentFmt()[prop] || '';
+    const html = `<div class="pb-lgrid-h">${isBg ? 'ハイライトの色' : '文字の色'}</div><div class="pb-cpal-grid">`
+      + list.map(([v, label]) => `<button type="button" class="pb-csw${!v ? ' is-none' : ''}${cur === v ? ' on' : ''}" data-v="${esc(v)}" role="menuitem" title="${esc(label)}"><i class="${v ? (isBg ? `pb-sw-bg-${v}` : `pb-sw-tc-${v}`) : 'pb-sw-none'}">${v ? '' : '×'}</i><span>${esc(label)}</span></button>`).join('') + '</div>';
+    openPbPopover(anchor, 'pb-cpal', html, (v) => { applyFormat({ [prop]: v }); });
+  }
+  function applyFormat(patch) {
+    if (V.composing) return;
+    if (V.ed) {
+      const text = plainOf(V.ed);
+      const sel = getSelOffsets(V.ed) || (V.lastSel.id === V.now ? [V.lastSel.s, V.lastSel.e] : [0, 0]);
+      if (sel[0] === sel[1]) {
+        if (patch === null) V.nextFmt = { b: false, u: false, c: '', bg: '' };
+        else {
+          const cur = V.nextFmt ? { ...V.nextFmt } : PB.styleAt(liveStyles(), sel[0], sel[1]);
+          if (patch.toggle === 'b') cur.b = !cur.b;
+          else if (patch.toggle === 'u') cur.u = !cur.u;
+          else Object.assign(cur, patch);
+          V.nextFmt = cur;
+        }
+        renderTools();
+        if (V.ed) V.ed.focus({ preventScroll: true });
+        return;
+      }
+      pushLocalUndo();
+      V.styles = PB.applyStyle(liveStyles(), text.length, sel[0], sel[1], patch);
+      V.styleText = text;
+      V.nextFmt = null;
+      paint(V.now, text);
+      setSelOffsets(V.ed, sel[0], sel[1]);
+      V.lastSel = { id: V.now, s: sel[0], e: sel[1] };
+      flush();
+      renderTools();
+      if (V.ed) V.ed.focus({ preventScroll: true });
+      return;
+    }
+    const ids = targets().filter((id) => PB.isText(block(id)));
+    if (!ids.length) return;
+    const patches = ids.map((id) => {
+      const b = block(id), len = (b.text || '').length;
+      return { id, styles: PB.applyStyle(PB.stylesOf(b), len, 0, len, patch) };
+    });
+    save(patches);
+    renderMarks();
   }
   function styleMenu(anchor) {
     flush();
@@ -900,7 +1157,7 @@
     });
   }
   async function moreMenu(anchor) {
-    const had = V.ta;
+    const had = V.ed;
     const v = await popMenu(anchor, [{ value: 'back', label: '↑ 上へ動かす' }, { value: 'fwd', label: '↓ 下へ動かす' }, { sep: true }, { value: 'del', label: '行を消す' }]);
     if (had) had.focus({ preventScroll: true });
     if (v) act(v);
@@ -909,6 +1166,9 @@
     if (a === 'video') return addVideo();
     if (a === 'undo') return undo(true);
     if (a === 'redo') return undo(false);
+    if (a === 'fmt:b') return applyFormat({ toggle: 'b' });
+    if (a === 'fmt:u') return applyFormat({ toggle: 'u' });
+    if (a === 'fmt:clear') return applyFormat(null);
     flush();
     const list = blocks(), ids = targets();
     if (a === 'pick') { V.picking = !V.picking; if (V.picking) { close(); V.anchor = ''; } else V.sel = new Set(); return renderMarks(); }
@@ -923,7 +1183,7 @@
       if (!p) return toast(a === 'back' ? 'これより上には動かせません' : 'これより下には動かせません');
       save(p);
     }
-    const had = V.ta;
+    const had = V.ed;
     if (!V.sel.size) reveal(ids[0]);
     if (had) had.focus({ preventScroll: true });
     const r = V.rows.get(ids[0]); if (r) keepInView(r.el);
@@ -948,9 +1208,9 @@
     if (on.length) undoToast(`${on.length}行の「コーチだけ」を外しました`, step);
   }
   /** 選手サイトでの見え方（見せる設定でない冊も）。公開用のファイルと同じ中身から作る */
-  function preview() {
+  function preview(bookId) {
     close(); closeVideo();
-    const b = get('playbooks', V.book); if (!b) return;
+    const b = get('playbooks', bookId || V.book); if (!b) return;
     const { bundle, out } = KFRSite.build(S.db, { clipTitle, only: b }), info = KFRSite.bookInfo(S.db, b.id);
     const rows = bundle ? bundle.doc : [];
     const foldEnd = (i) => {
@@ -969,7 +1229,11 @@
     };
     const foldable = rows.map((_, i) => i).filter((i) => foldEnd(i) > i + 1);
     const vid = (r) => { const rl = r.k === 'reel' ? reelLabel(PB.parseReelUrl(r.url)) : ''; return `<div class="pbv-v">▶ ${esc(r.title || rl || KIND[r.k])}${r.k === 'playlist' ? `<small>プレイリスト ・ ${r.m.length}本</small>` : r.k === 'reel' ? `<small>${esc(rl)}</small>` : r.k === 'play' ? '<small>プレーの図</small>' : ''}</div>`; };
-    const body = (r) => { let i = 0, h = ''; for (const l of r.links || []) { h += mark(r.text.slice(i, l.s)) + `<u>${mark(r.text.slice(l.s, l.e))}</u>`; i = l.e; } return h + mark(r.text.slice(i)); };
+    const body = (r) => {
+      const text = r.text || '';
+      const lnks = (r.links || []).map((l) => ({ s: l.s, e: l.e, l }));
+      return layer(lnks, (h) => `<u>${h}</u>`, layer(r.st || [], (h, st) => `<span class="${styleCls(st, 'pbv')}">${h}</span>`, (s, e) => mark(text.slice(s, e))))(0, text.length);
+    };
     const mk = (r) => { const m = r.lm || (r.li ? '•' : ''); return m ? `<span class="pbv-lm">${esc(m)}</span>` : ''; };
     let curLv = 0;
     const row = (r, i) => {
@@ -977,7 +1241,7 @@
       const u = r.t === 'h' ? 0 : curLv;
       const has = foldEnd(i) > i + 1;
       const btn = has ? `<button class="pbv-f" type="button" data-f="${i}" aria-label="開く・畳む">▾</button>` : '<span class="pbv-f pbv-fn"></span>';
-      const inner = r.t === 'v' ? `<div class="${u >= 2 ? `pbv-u${u}` : ''}">${vid(r)}</div>` : r.t === 'h'
+      const inner = r.t === 'v' ? `<div class="${[u >= 2 && `pbv-u${u}`, r.i && `pbv-i${r.i}`].filter(Boolean).join(' ')}">${vid(r)}</div>` : r.t === 'h'
         ? `<div class="pbv-h pbv-h${r.lv}"${has ? ` data-fh="${i}"` : ''}>${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`
         : `<div class="pbv-p${u >= 2 ? ` pbv-u${u}` : ''} pbv-i${r.i || 0}">${btn}${mk(r)}<span class="pbv-tx">${body(r) || '<br>'}</span></div>`;
       return `<div class="pbv-r" data-ri="${i}">${inner}${(r.more || []).map(vid).join('')}</div>`;
@@ -1045,17 +1309,32 @@
     undoToast(`${gone.length}行を消しました`, step);
   }
 
+  function removeMedia(id) {
+    const b = block(id); if (!b || !PB.isMedia(b)) return;
+    const list = blocks(), i = list.findIndex((x) => x.id === id);
+    if (V.vid && V.vid.row === id) closeVideo();
+    if (V.now === id) V.now = '';
+    V.sel.delete(id);
+    const step = save([], [id]);
+    const next = blocks()[Math.max(0, i - 1)];
+    if (!V.now && next) V.now = next.id;
+    renderMarks();
+    undoToast('映像・図を消しました', step);
+  }
   async function bookMenu(anchor, bookId) {
     const b = get('playbooks', bookId || V.book); if (!b) return;
     const k = bookKind(b), otherKind = k === 'stock' ? 'base' : 'stock';
     const v = await popMenu(anchor, [
+      { label: 'プレビュー', value: 'preview' },
+      { label: 'PDF出力…', value: 'pdf' },
+      { sep: true },
       S.views.share.site.menuItem('book', b.id),
-      { label: 'PDF で書き出し…', value: 'pdf' },
       { label: '名前を変える…', value: 'name' },
       { label: `「${kindLabel(otherKind)}」へ移す`, value: 'kind' },
       { sep: true },
       { label: 'この冊を消す…', value: 'del' },
     ]);
+    if (v === 'preview') return preview(b.id);
     if (v === 'site') { await S.views.share.site.toggle('book', b.id); return render(); }
     if (v === 'pdf') return exportPdf(b.id);
     if (v === 'name') {
@@ -1106,13 +1385,11 @@
     const fmtText = (x) => {
       const text = x.text || '';
       const links = PB.locate(text, PB.linksOf(x)).on;
+      const styles = PB.stylesOf(x);
       const renderPlain = (s) => esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
-      let i = 0, h = '';
-      for (const l of links) {
-        h += renderPlain(text.slice(i, l.s)) + `<span class="lnk">${renderPlain(text.slice(l.s, l.e))}<i>[映像]</i></span>`;
-        i = l.e;
-      }
-      return h + renderPlain(text.slice(i));
+      return layer(links, (h) => `<span class="lnk">${h}<i>[映像]</i></span>`,
+        layer(styles, (h, st) => `<span class="${styleCls(st, 's')}">${h}</span>`,
+          (s, e) => renderPlain(text.slice(s, e))))(0, text.length);
     };
     const mediaCard = (x) => {
       const m = PB.mediaOf(x), info = infoOf(m) || m;
@@ -1136,7 +1413,7 @@
       }
       const u = curLv;
       if (PB.isMedia(x)) {
-        return `<div class="row media u${u}${co ? ' co' : ''}">${mediaCard(x)}${coTag}</div>`;
+        return `<div class="row media u${u} i${PB.indentOf(x)}${co ? ' co' : ''}">${mediaCard(x)}${coTag}</div>`;
       }
       const ind = PB.indentOf(x);
       return `<div class="row p u${u} i${ind}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
@@ -1186,6 +1463,9 @@ body { margin: 0; color: #161C2C; background: #fff; font: ${fs}/1.62 -apple-syst
 .tx { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lnk { text-decoration: underline; text-decoration-color: #2A5FA8; text-underline-offset: 2px; }
 .lnk i { font-style: normal; font-size: 0.78em; color: #1D5BBF; margin-left: 2px; text-decoration: none; }
+.s-b { font-weight: 700; } .s-u { text-decoration: underline; text-underline-offset: 2px; }
+.s-tc-red { color: #c0282f; } .s-tc-orange { color: #b85814; } .s-tc-gold { color: #8c6b00; } .s-tc-green { color: #1d7a42; } .s-tc-blue { color: #1a5bb8; } .s-tc-purple { color: #6e3fb3; } .s-tc-muted { color: #5f6b83; }
+.s-bg-yellow { background: #fff0a8; } .s-bg-green { background: #ccf2da; } .s-bg-blue { background: #cce2ff; } .s-bg-pink { background: #ffd6e6; } .s-bg-orange { background: #ffe0c2; } .s-bg-purple { background: #e6d6ff; }
 mark { background: #FFF099; color: #1B1B1B; padding: 0 2px; border-radius: 2px; }
 .row.co { background: #FFFDF2; border-left: 3px solid #D4A100 !important; }
 .cotag { flex: none; font-size: 0.72em; font-weight: 700; color: #8A6500; border: 1px solid #D4A100; border-radius: 99px; padding: 0 6px; margin-left: 6px; }
@@ -1263,18 +1543,27 @@ ${tocHtml}
       if (a === 'card-menu') { e.stopPropagation(); return bookMenu(b, b.dataset.book); }
       if (a === 'new:base' || a === 'new:stock') return newBook(a.slice(4));
       if (a === 'toc') { store('kfr.pb.tocOff', stored('kfr.pb.tocOff') === '1' ? '' : '1'); return applyTocVis(); }
+      if (a === 'book-pick') return bookPickMenu(b);
       if (a === 'fold-all') return toggleFoldAll();
       if (a === 'style-menu') return styleMenu(b);
+      if (a === 'fmt-color') return colorMenu('c', b);
+      if (a === 'fmt-bg') return colorMenu('bg', b);
+      if (a === 'mdel') { e.stopPropagation(); return removeMedia(b.dataset.rowId); }
+      if (a === 'lost-del') {
+        e.stopPropagation();
+        const rId = row && row.dataset.id, b2 = block(rId); if (!b2) return;
+        if (V.vid && V.vid.row === rId && V.vid.m.u === b.dataset.u) closeVideo();
+        const nextLinks = PB.linksOf(b2).filter((x) => x.u !== b.dataset.u);
+        const step = save([{ id: rId, links: nextLinks }]);
+        return undoToast('リンクを消しました', step);
+      }
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
       if (a === 'fold') return toggleFold(row.dataset.id);
       if (a === 'new') return newBook();
       if (a === 'edit') return bookMenu(b);
-      if (a === 'preview') return preview();
-      if (a === 'pdf') return exportPdf();
       if (a === 'more') return moreMenu(b);
       if (a === 'start') return startAtEnd();
       if (a === 'und') return goUndecided();
-      if (a === 'f-prev' || a === 'f-next') return goFind(a === 'f-next' ? 1 : -1);
       if (a.startsWith('v-')) return videoAct(a.slice(2));
       if (a === 'lost') { const l = PB.linksOf(block(row.dataset.id)).find((x) => x.u === b.dataset.u); return l && openVideo(row.dataset.id, l); }
       return act(a);
@@ -1282,19 +1571,18 @@ ${tocHtml}
     const card = e.target.closest('[data-open-book]');
     if (card) return openBook(card.dataset.openBook);
     if (!row || e.target.closest('.pb-vid')) return;
-    if (e.target === V.ta && !e.shiftKey) { // 書いている行でも、映像を付けた文字を押したら開く
-      const at = V.ta.selectionStart, hit = at === V.ta.selectionEnd && PB.locate(V.ta.value, liveLinks()).on.find((x) => at > x.s && at < x.e);
+    const id = row.dataset.id;
+    if (V.ed && V.now === id && row.contains(e.target) && !e.shiftKey) { // 書いている行でも、映像を付けた文字を押したら開く
+      const sel = getSelOffsets(V.ed), hit = sel && sel[0] === sel[1] && PB.locate(plainOf(V.ed), liveLinks()).on.find((x) => sel[0] > x.s && sel[0] < x.e);
       if (hit && !(V.vid && V.vid.m.u === hit.l.u)) openVideo(V.now, hit.l);
       return;
     }
-    const id = row.dataset.id;
     if (row.matches('.pb-ti')) { // 一覧の見出しを押す: その見出しへ移る
       if (V.justDragged) return;
       close(true); V.sel = new Set(); V.now = V.anchor = V.here = id;
       const r = V.rows.get(id); if (r) doc.scrollTop += r.el.getBoundingClientRect().top - doc.getBoundingClientRect().top - 8;
       return renderMarks();
     }
-    if (e.target === V.ta) return; // 書いている行の中の ⇧ は、文字を選ぶ
     if (e.shiftKey || V.picking) return selectTo(id);
     const s = getSelection(); if (s && !s.isCollapsed && doc.contains(s.anchorNode)) return; // なぞって文字を写すとき
     const b2 = block(id), ln = e.target.closest('.pb-link');
@@ -1352,15 +1640,21 @@ ${tocHtml}
   }
   function onPaste(e) {
     const c = readClip(e); if (!c) return;
-    if (c.lines.length > 1) { e.preventDefault(); return pasteRows(c.lines); }
-    if (/[\r\n]/.test(c.text)) { // 1行だけ: 改行を除いて、カーソルの所に入れる
-      e.preventDefault();
-      V.pasted = true;
-      const one = c.text.replace(/[\r\n]+/g, ' ').trim();
-      if (!document.execCommand('insertText', false, one)) { V.ta.setRangeText(one, V.ta.selectionStart, V.ta.selectionEnd, 'end'); typed(); }
-      return;
-    }
+    e.preventDefault();
+    if (c.lines.length > 1) return pasteRows(c.lines);
+    const one = c.text.replace(/[\r\n]+/g, ' ').trim();
+    if (!one || !V.ed) return;
+    pushLocalUndo();
     V.pasted = true;
+    const text = plainOf(V.ed), [s, t] = getSelOffsets(V.ed) || [text.length, text.length];
+    const next = text.slice(0, s) + one + text.slice(t);
+    V.links = PB.moveLinks(V.links, V.linkText, next); V.linkText = next;
+    V.styles = PB.moveStyles(V.styles, V.styleText, next, V.nextFmt); V.styleText = next; V.nextFmt = null;
+    paint(V.now, next);
+    setSelOffsets(V.ed, s + one.length, s + one.length);
+    V.lastSel = { id: V.now, s: s + one.length, e: s + one.length };
+    clearTimeout(V.timer); V.timer = setTimeout(flush, SAVE_MS);
+    renderTools();
   }
   /** 入れる前に一覧を見せ、行ごとに段を直してもらう */
   async function pasteRows(lines) {
@@ -1446,13 +1740,14 @@ ${tocHtml}
   const GONE = '見られません（消されたか、「自分だけ」に変わりました）';
   const stripHtml = (m, id) => {
     const o = infoOf(m), ink = (t) => hitInk(t, id)(0, t.length);
-    if (o && o.play) return `<i class="pb-play pb-courtic"><img src="${playThumb(o)}" alt=""></i><b>${ink(o.title)}</b><small>${o.sub.map(esc).join(' ・ ')}</small>`;
-    return o ? `<i class="pb-play${m.k === 'reel' || o.reel ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
-      : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${m.k === 'play' ? GONE_PLAY : GONE}</small>`;
+    const delBtn = `<button type="button" class="ib pb-mdel" data-pb="mdel" data-row-id="${esc(id)}" title="この映像・図を消す" aria-label="この映像・図を消す">×</button>`;
+    if (o && o.play) return `<i class="pb-play pb-courtic"><img src="${playThumb(o)}" alt=""></i><b>${ink(o.title)}</b><small>${o.sub.map(esc).join(' ・ ')}</small>${delBtn}`;
+    return (o ? `<i class="pb-play${m.k === 'reel' || o.reel ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
+      : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${m.k === 'play' ? GONE_PLAY : GONE}</small>`) + delBtn;
   };
   /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
   function renderLost(r, lost) {
-    const html = lost.map((l) => `<button class="pb-lost" data-pb="lost" data-u="${esc(l.u)}">▶ ${esc((infoOf(l) || l).title || KIND[l.k])}</button>`).join('');
+    const html = lost.map((l) => `<span class="pb-lost-wrap"><button class="pb-lost" data-pb="lost" data-u="${esc(l.u)}">▶ ${esc((infoOf(l) || l).title || KIND[l.k])}</button><button type="button" class="ib pb-lost-x" data-pb="lost-del" data-u="${esc(l.u)}" title="このリンクを消す" aria-label="このリンクを消す">×</button></span>`).join('');
     if (html === r.lost) return;
     r.lost = html;
     if (!r.more) { r.more = document.createElement('div'); r.more.className = 'pb-more'; r.el.querySelector('.pb-cell').after(r.more); }
@@ -1464,7 +1759,7 @@ ${tocHtml}
   function buildVideo() {
     const x = VP.el = document.createElement('div');
     x.className = 'pb-vid';
-    x.innerHTML = `<div class="pb-vh"><b></b><span class="muted small"></span><div class="hspacer"></div><button class="btn xs sec" data-pb="v-ext" hidden>Instagram で開く ↗</button><button class="btn xs sec" data-pb="v-off">文字から外す</button><button class="btn xs sec" data-pb="v-close" aria-label="映像を閉じる">× 閉じる</button></div>
+    x.innerHTML = `<div class="pb-vh"><b></b><span class="muted small"></span><div class="hspacer"></div><button class="btn xs sec" data-pb="v-ext" hidden>Instagram で開く ↗</button><button class="btn xs sec" data-pb="v-off">リンクを外す</button><button class="btn xs sec" data-pb="v-close" aria-label="映像を閉じる">× 閉じる</button></div>
       <div class="pb-playbox hidden"></div>
       <div class="pb-reel hidden"><iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy" title="Instagram リール"></iframe></div>
       <div class="vwrap"><video preload="auto"></video><div class="vmsg hidden"></div></div>
@@ -1539,7 +1834,7 @@ ${tocHtml}
   function renderVideo() {
     const v = V.vid; if (!v) return;
     const r = V.rows.get(v.row), b = block(v.row), o = infoOf(v.m);
-    const still = b && (PB.isMedia(b) ? PB.mediaOf(b).id === v.m.id && PB.mediaOf(b).k === v.m.k : PB.linksOf(b).some((l) => l.u === v.m.u) || (V.ta && V.now === b.id && V.links.some((l) => l.u === v.m.u)));
+    const still = b && (PB.isMedia(b) ? PB.mediaOf(b).id === v.m.id && PB.mediaOf(b).k === v.m.k : PB.linksOf(b).some((l) => l.u === v.m.u) || (V.ed && V.now === b.id && V.links.some((l) => l.u === v.m.u)));
     if (!r || !still || !o) return closeVideo();
     const x = VP.el;
     if (VP.el.parentNode !== r.el) r.el.append(VP.el);
@@ -1604,9 +1899,9 @@ ${tocHtml}
     $('.pb-vnote', x).textContent = c.note || '';
   }
 
-  /** 選ぶ画面。one: 1つだけ選ぶ（文字に付けるとき）→ [{ k, id, url?, title }] */
-  async function pickMedia(title, hint, one) {
-    const LIMIT = 200, q = { k: 'clip', text: '', reelUrl: '', reelTitle: '' }, on = new Map();
+  /** 選ぶ画面。one: 1つだけ選ぶ（選択文字に付けるとき） / canInline: カーソル位置への文中リンク挿入も選べる → { items, place: 'row'|'inline' } */
+  async function pickMedia(title, hint, one, { canInline = false } = {}) {
+    const LIMIT = 200, q = { k: 'clip', text: '', reelUrl: '', reelTitle: '', place: 'row' }, on = new Map();
     const all = {
       play: [...(S.db.plays || [])].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((p) => ({ k: 'play', id: p.id, title: p.title || '名前のないプレー', sub: `${KFRPlayCore.frameIds(p).length || 1}コマ`, lock: '', hay: [p.title, p.series, ...[].concat(p.tags || [])] })),
       clip: [...S.db.clips].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((c) => { const g = game(c.gameId), rl = PB.clipReel(c); return { k: 'clip', id: c.id, title: clipTitle(c), sub: rl ? reelLabel(rl) : [gameLabel(g), fmtDur(c.end - c.start)].filter(Boolean).join(' ・ '), lock: pubBadge('clip', c, { compact: true }), hay: [clipTitle(c), gameLabel(g), g && g.opponent, c.note, c.team, rl ? `${reelLabel(rl)} ${c.reelUrl}` : '', ...(c.labels || []).map((id) => (label(id) || {}).name)] }; }),
@@ -1618,7 +1913,8 @@ ${tocHtml}
       playlist: 'プレイリスト名で探す',
       play: 'プレー名・シリーズ・タグで探す',
     };
-    const r = await modal(title, `<p class="muted small">${esc(hint)}</p>
+    const placeHtml = canInline ? `<div class="seg sm pb-place-seg" aria-label="入れ方"><button type="button" data-place="row" class="on">独立した行として入れる</button><button type="button" data-place="inline">文章中にリンクで入れる</button></div>` : '';
+    const r = await modal(title, `<p class="muted small">${esc(hint)}</p>${placeHtml}
       <div class="pb-pk"><div class="seg sm"><button data-k="clip">クリップ (${all.clip.length})</button><button data-k="playlist">プレイリスト (${all.playlist.length})</button><button data-k="reel">Instagram リール</button><button data-k="play">プレー (${all.play.length})</button></div><input type="text" class="inp pb-pkq" autocomplete="off" placeholder="${PLACEHOLDER.clip}" aria-label="${PLACEHOLDER.clip}"></div>
       <div class="pb-pl"></div>
       <div class="pb-reel-in hidden">
@@ -1632,6 +1928,7 @@ ${tocHtml}
         const box = $('.pb-pl', ov), reelBox = $('.pb-reel-in', ov), qIn = $('.pb-pkq', ov), ok = $('[data-act="ok"]', ov);
         const urlIn = $('#pbReelUrl', ov), ttlIn = $('#pbReelTitle', ov), rMsg = $('.pb-reel-msg', ov);
         const draw = () => {
+          $$('.pb-place-seg [data-place]', ov).forEach((b) => b.classList.toggle('on', b.dataset.place === q.place));
           $$('.pb-pk [data-k]', ov).forEach((b) => b.classList.toggle('on', b.dataset.k === q.k));
           const isReel = q.k === 'reel';
           qIn.classList.toggle('hidden', isReel);
@@ -1640,7 +1937,7 @@ ${tocHtml}
           reelBox.classList.toggle('hidden', !isReel);
           if (isReel) {
             const parsed = PB.parseReelUrl(q.reelUrl);
-            rMsg.textContent = !q.reelUrl.trim() ? '' : parsed ? '✓ リール動画のリンクを読み取りました' : 'Instagram のリール（または投稿）のリンクを貼ってください（例: https://www.instagram.com/reel/...）';
+            rMsg.textContent = !q.reelUrl.trim() ? '' : parsed ? `✓ ${reelLabel(parsed)}のリンクを読み取りました` : 'Instagram のリール（または投稿）のリンクを貼ってください（例: https://www.instagram.com/reel/...）';
             rMsg.className = 'small pb-reel-msg ' + (!q.reelUrl.trim() ? 'muted' : parsed ? 'ok' : 'sp-warn');
             $('.pb-pn', ov).textContent = '';
             ok.disabled = !parsed;
@@ -1653,6 +1950,8 @@ ${tocHtml}
           ok.disabled = !on.size;
         };
         ov.addEventListener('click', (e) => {
+          const pl = e.target.closest('.pb-place-seg [data-place]');
+          if (pl) { q.place = pl.dataset.place; return draw(); }
           const k = e.target.closest('.pb-pk [data-k]'), it = e.target.closest('.pb-pi');
           if (k) { q.k = k.dataset.k; draw(); if (q.k === 'reel') urlIn.focus(); else box.scrollTop = 0; }
           if (!it) return;
@@ -1667,12 +1966,12 @@ ${tocHtml}
         draw();
       },
     });
-    if (r.act !== 'ok') return [];
+    if (r.act !== 'ok') return { items: [], place: 'row' };
     if (q.k === 'reel') {
       const p = PB.parseReelUrl(q.reelUrl);
-      return p ? [{ k: 'reel', id: p.code, url: p.url, title: q.reelTitle.trim() || 'Instagram リール' }] : [];
+      return { items: p ? [{ k: 'reel', id: p.code, url: p.url, title: q.reelTitle.trim() || reelLabel(p) }] : [], place: q.place };
     }
-    return [...on.values()].map(({ k, id, title: t }) => ({ k, id, title: t }));
+    return { items: [...on.values()].map(({ k, id, title: t }) => ({ k, id, title: t })), place: q.place };
   }
   /**
    * 入れる前に、コーチ全員が見られるようにする。やめたら false
@@ -1702,21 +2001,28 @@ ${tocHtml}
     }
     return true;
   }
-  const rowsFor = (list, orders) => list.map((m, n) => ({ id: rid(), bookId: V.book, order: orders[n], text: '', ...PB.mediaRow(m) }));
+  const rowsFor = (list, orders, indent = 0) => list.map((m, n) => ({ id: rid(), bookId: V.book, order: orders[n], text: '', ...(indent ? { indent } : {}), ...PB.mediaRow(m) }));
 
-  /** 「＋ 映像・図」: 文字を選んでいればその文字に付け、なければ今の行の下に入れる */
+  /** 「＋ 映像・図」: 3パターン対応（選択文字へリンク付与 / 文章中カーソルに挿入 / 独立した行としてインデントを引き継いで挿入） */
   async function addVideo() {
     if (V.composing) return;
     flush();
-    let s = 0, e = 0;
-    if (V.ta) [s, e] = [V.ta.selectionStart, V.ta.selectionEnd];
-    else { // 行を開かずに、文字をなぞって選んでいるとき
+    let s = 0, e = 0, inText = false;
+    if (V.ed) {
+      const sel = getSelOffsets(V.ed) || (V.lastSel.id === V.now ? [V.lastSel.s, V.lastSel.e] : [0, 0]);
+      [s, e] = sel;
+      inText = true;
+    } else { // 行を開かずに、文字をなぞって選んでいるとき
       const g = getSelection(), rg = g && g.rangeCount && !g.isCollapsed ? g.getRangeAt(0) : null;
-      const box = (n) => (n.nodeType === 1 ? n : n.parentElement).closest('.pb-t'), t = rg && box(rg.startContainer);
+      const box = (n) => (n && (n.nodeType === 1 ? n : n.parentElement).closest('.pb-t')), t = rg && box(rg.startContainer);
       const id = t && doc.contains(t) && t === box(rg.endContainer) ? t.closest('.pb-row').dataset.id : '';
       if (id && PB.isText(block(id))) {
         const pre = document.createRange(); pre.setStart(t, 0); pre.setEnd(rg.startContainer, rg.startOffset);
         s = pre.toString().length; e = s + rg.toString().length; V.now = id; V.sel = new Set();
+        inText = true;
+      } else if (V.now && PB.isText(block(V.now)) && !V.sel.size) {
+        s = e = (block(V.now).text || '').length;
+        inText = true;
       }
     }
     const book = V.book, now = V.now, b = block(now), text = b ? b.text || '' : '';
@@ -1724,7 +2030,12 @@ ${tocHtml}
     while (e > s && /\s/.test(text[e - 1])) e--;
     const words = text.slice(s, e), sel = V.sel.size ? targets().pop() : '';
     close(true); renderMarks();
-    const list = await pickMedia(words ? '文字に映像・図を付ける' : '映像・図を入れる', words ? `「${words}」を押すと、選んだものが開きます。` : '今の行の下に入ります。文の途中の文字に付けるときは、先に文字を選んでから「＋ 映像・図」を押します。「プレー」はプレーボードで描いた図です。', !!words);
+    const { items: list, place } = await pickMedia(
+      words ? '文字に映像・図を付ける' : '映像・図を入れる',
+      words ? `「${words}」を押すと、選んだものが開きます。` : '「プレー」はプレーボードで描いた図です。',
+      !!words,
+      { canInline: inText && !words }
+    );
     if (!list.length || V.book !== book || !await openUp(list)) return;
     if (words) {
       const cur = block(now), t = cur && (cur.text || '');
@@ -1732,17 +2043,37 @@ ${tocHtml}
       const step = save([{ id: now, links: PB.addLink(PB.linksOf(cur), t, s, e, { u: rid(), ...list[0] }) }]);
       return undoToast(`「${words}」に${list[0].k === 'play' ? '図' : '映像'}を付けました`, step);
     }
-    const all = blocks(), i = all.findIndex((x) => x.id === (sel || now)), at = i < 0 ? all.length : i + 1;
-    const { orders, patches } = PB.place(all, at, list.length), made = rowsFor(list, orders);
+    if (place === 'inline' && inText && b) {
+      const cur = block(now), t = (cur && cur.text) || '';
+      const at = clamp(s, 0, t.length);
+      const labels = list.map((m) => m.title || KIND[m.k] || '映像');
+      const ins = labels.join('・');
+      const nextText = t.slice(0, at) + ins + t.slice(at);
+      let nextLinks = PB.moveLinks(PB.linksOf(cur), t, nextText);
+      const nextStyles = PB.moveStyles(PB.stylesOf(cur), t, nextText, null);
+      let pos = at;
+      list.forEach((m, idx) => {
+        const w = labels[idx];
+        nextLinks = PB.addLink(nextLinks, nextText, pos, pos + w.length, { u: rid(), ...m });
+        pos += w.length + 1;
+      });
+      const step = save([{ id: now, text: nextText, links: nextLinks, ...(nextStyles.length || PB.stylesOf(cur).length ? { styles: nextStyles } : {}) }]);
+      edit(now, at + ins.length);
+      return undoToast(`文章中に${list.every((m) => m.k === 'play') ? '図' : '映像'}リンクを${list.length}件入れました`, step);
+    }
+    const all = blocks(), i = all.findIndex((x) => x.id === (sel || now)), refRow = i >= 0 ? all[i] : null, at = i < 0 ? all.length : i + 1;
+    const indent = refRow && (PB.isBody(refRow) || PB.isMedia(refRow)) ? PB.indentOf(refRow) : 0;
+    const { orders, patches } = PB.place(all, at, list.length), made = rowsFor(list, orders, indent);
     const step = save([...patches, ...made]);
     edit(made[made.length - 1].id);
     keepInView(V.rows.get(V.now).el);
     undoToast(`${list.every((m) => m.k === 'play') ? 'プレーの図' : '映像'}を${made.length}行入れました`, step);
   }
-  /** 映像の行で Return: その下に本文の行を作る */
+  /** 映像の行で Return: その下に同じ字下げの本文の行を作る */
   function addBelow(id) {
-    const all = blocks(), { orders: [order], patches } = PB.place(all, all.findIndex((b) => b.id === id) + 1, 1), n = rid();
-    save([...patches, { id: n, bookId: V.book, order, t: 'p', text: '' }]);
+    const all = blocks(), ref = all.find((b) => b.id === id), ind = ref ? PB.indentOf(ref) : 0;
+    const { orders: [order], patches } = PB.place(all, all.findIndex((b) => b.id === id) + 1, 1), n = rid();
+    save([...patches, { id: n, bookId: V.book, order, t: 'p', text: '', ...(ind ? { indent: ind } : {}) }]);
     edit(n, 0);
   }
 
@@ -1784,6 +2115,7 @@ ${tocHtml}
       }
       if (V.vid && !V.vid.reel && !V.vid.play && !PB.isReelClip(nowClip()) && c !== 'Enter' && handlePlayerKey(e, VP.player, { keepRange: true })) return;
       if ((c === 'Backspace' || c === 'Delete') && V.sel.size) { e.preventDefault(); act('del'); }
+      if ((c === 'Backspace' || c === 'Delete') && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); return removeMedia(V.now); }
       if (c === 'Escape') { V.sel = new Set(); V.picking = false; renderMarks(); }
       if (c === 'Enter' && !V.sel.size && PB.isMedia(block(V.now))) { e.preventDefault(); addBelow(V.now); }
       else if (c === 'Enter' && !V.sel.size && V.now && block(V.now)) { e.preventDefault(); edit(V.now, (block(V.now).text || '').length); }
@@ -1797,4 +2129,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

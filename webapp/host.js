@@ -17,6 +17,8 @@
   const DIRS = { data: 'データ', people: 'メンバー', games: '試合映像', singles: 'クリップ素材', thumbs: 'サムネイル', fr: 'FILM ROOM', pages: '選手ページ', shareMedia: '共有用' };
   const TEAM_DIR = '/kfr-team';                           // 画面側の S.team.dir（実際のパスはない）
   const POLL_MS = 20000;
+  const ACTIVE_POLL_MS = 5000;
+  const ACTIVE_WINDOW_MS = 120000;
 
   // 配ったリンク（#client=…&folder=…）から設定を受け取り、この端末に保存する（公開ページには書かない）
   // 自動サインイン（silentSignIn）から戻ってきたときは、# の後ろに合言葉か理由が付いてくる。すぐ消して、あとで使う
@@ -497,12 +499,26 @@
     return { dir: TEAM_DIR, team: H.team, files: r.files, mine: r.mine, me: r.me, health: r.health };
   }
 
-  /** 開いている間の定期の確認: 20秒ごとに受け取る。つながっていないときは4秒ごとに確かめる */
+  /** 開いている間の定期の確認: 編集中（直近2分）は5秒ごと、待機時は20秒ごとに受け取る。つながっていないときは4秒ごとに確かめる */
+  let lastPollAt = 0, lastActiveAt = 0, lastFocusPoll = 0;
+  function noteActive() { lastActiveAt = Date.now(); }
   function watch() {
     clearInterval(H.pollTimer); clearInterval(H.linkTimer);
-    H.pollTimer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
+    H.pollTimer = setInterval(() => {
+      if (document.hidden) return;
+      const wait = document.hasFocus() && Date.now() - lastActiveAt < ACTIVE_WINDOW_MS ? ACTIVE_POLL_MS : POLL_MS;
+      if (Date.now() - lastPollAt >= wait) poll();
+    }, ACTIVE_POLL_MS);
     H.linkTimer = setInterval(() => { if (!document.hidden) comeBack(); }, 4000);
-    if (!H.watching) { H.watching = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) { comeBack(); poll(); } else { H.rec.keep(); flush(); } }); }
+    if (!H.watching) {
+      H.watching = true;
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) { noteActive(); comeBack(); poll(); } else { H.rec.keep(); flush(); } });
+      window.addEventListener('focus', () => {
+        noteActive();
+        if (Date.now() - lastFocusPoll >= 4000) { lastFocusPoll = Date.now(); comeBack(); poll(); }
+      });
+      for (const ev of ['pointerdown', 'keydown', 'input']) document.addEventListener(ev, noteActive, { passive: true, capture: true });
+    }
   }
 
   /*
@@ -610,6 +626,7 @@
     if (polling || !H.rec || !H.linked || H.rec.offline) return; // つながっていないときは comeBack が確かめる
     if (!tokenOk()) { if (!H.waiting.length) emit('auth', { ok: false, expired: true, idle: true }); return; } // 他の人の変更が届かなくなっていることを知らせる
     polling = true;
+    lastPollAt = Date.now();
     try {
       await H.rec.poll();
       if (Date.now() - lastScan > 60000) { lastScan = Date.now(); await scanMedia((id) => children(id, { noWait: true })); noteTeam((await readTeam()).team); emit('present'); saveSnap(); }
@@ -1408,4 +1425,4 @@
   };
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

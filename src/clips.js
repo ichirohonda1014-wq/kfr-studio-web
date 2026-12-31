@@ -4,7 +4,7 @@
 S.views.clips = (() => {
   const el = $('#tab-clips');
   const C = {
-    fopen: new Set(), helpOpen: false, games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
+    fopen: new Set(), helpOpen: false, statsHelpOpen: false, games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true, reelSrc: '',
     listed: [], limit: 0, cond: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
     view: 'list', cell: null, stats: null, statIds: null, // 集計表: view は 'list'/'stats'、cell は選んだマス、statIds は「一覧で見る」の絞り込み { name, ids }
@@ -24,8 +24,7 @@ S.views.clips = (() => {
               <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
             </select>
             ${window.KFR_WEB ? '<button class="btn sec phone-only" id="clFilterBtn">絞り込み</button>' : ''}
-            <button class="btn sec" id="clAddReel" title="Instagram のリール・投稿のリンクを単体クリップとして追加">＋ Instagramを追加</button>
-            <button class="btn" id="clUpload" title="短い動画をクリップとしてそのまま追加">＋ クリップをアップロード</button>
+            <button class="btn" id="clAdd" aria-haspopup="menu" title="動画ファイルをアップロード、または Instagram リール・投稿のリンクを追加">＋ クリップを追加 ▾</button>
           </div>
           <div class="cl-active" id="clActive"></div>
           <div class="cl-acts" id="clActs"></div>
@@ -203,8 +202,7 @@ S.views.clips = (() => {
   /** 自分が作った「自分だけ」のクリップの件数（常時表示）と、一括公開のボタン */
   function privHtml() {
     const n = myPrivateClips(S.db.clips, S.me).length;
-    return `<span class="muted" title="自分が作った「自分だけ」のクリップの数です（全部の試合）。他のメンバーの画面には出ていません">🔒 自分だけ ${n}本</span>`
-      + (n ? `<button class="btn sm sec" data-a="pubmine" title="自分が作った「自分だけ」のクリップを、全部まとめて全員に公開します">${n}本を公開</button>` : '');
+    return n ? `<button class="btn sm sec" data-a="pubmine" title="自分が作った「自分だけ」のクリップ（全部の試合）を、まとめて全員に公開します">🔒 自分だけ ${n}本を公開…</button>` : '';
   }
   async function publishMine() {
     const ids = myPrivateClips(S.db.clips, S.me).map((c) => c.id);
@@ -218,15 +216,15 @@ S.views.clips = (() => {
   function renderActs(L) {
     const ids = selIds(), n = ids.length;
     const selDur = n ? ids.reduce((s, id) => { const c = get('clips', id); return s + (c ? c.end - c.start : 0); }, 0) : 0;
-    const countLabel = L.length < S.db.clips.length ? `全${S.db.clips.length}本中 ${L.length}本` : `${L.length}本のクリップ`;
+    const countLabel = L.length < S.db.clips.length ? `全${S.db.clips.length}本中 ${L.length}本` : `${L.length}本`;
     $('#clActs').innerHTML = n ? `
       ${sitePendingHtml()}${privHtml()}<b>${n}本を選択中</b><span class="muted small">（合計 ${fmtTime(selDur)}）</span>
       <button class="btn sm" data-a="play">▶ 再生</button>
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="more" title="ラベル・公開範囲・情報の編集・書き出し・削除など">編集 ▾</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>` : `
-      ${sitePendingHtml()}${privHtml()}<span class="muted">${countLabel} ・ 合計 ${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
-      <div class="hspacer"></div>${window.KFR_PHONE ? '' : '<button type="button" class="link kguide-link" data-keyguide title="この画面のキーボード操作（?）">⌨ キー操作 (?)</button>'}${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
+      ${sitePendingHtml()}${privHtml()}<span class="muted">${countLabel}・${fmtTime(L.reduce((s, c) => s + c.end - c.start, 0))}</span>
+      <div class="hspacer"></div>${L.length ? '<button class="link" data-a="all">すべて選択 (⌘A)</button>' : ''}`;
   }
 
   /** キャプションがある印（絵文字ではなく、ほかとそろえた線の絵） */
@@ -387,12 +385,14 @@ S.views.clips = (() => {
         <button class="btn sm sec" data-ax-swap title="縦と横を入れ替える"${row && col ? '' : ' disabled'}>⇄ 入れ替え</button>
         <label>横 <select class="sel sm" data-ax="col">${opts(col, true)}</select></label>
         <label>誰の記録 <select class="sel sm" data-ax="owner"><option value="*"${C.owners.size ? '' : ' selected'}>全員</option>${C.owners.size > 1 ? `<option value="**" selected>絞り込みの${C.owners.size}人</option>` : ''}${owners.map((o) => `<option value="${esc(o)}"${one === o ? ' selected' : ''}>${esc(o === S.me ? '自分' : userName(o) || '不明')}</option>`).join('')}</select></label>
+        <div class="hspacer"></div>
+        <button type="button" class="fhelp-btn" data-sthelp aria-expanded="${C.statsHelpOpen}" title="集計の数え方と成功率のルール">? 集計の見方</button>
       </div>
+      <div class="cs-notes fhow muted small${C.statsHelpOpen ? '' : ' hidden'}">${notes.map((n) => `<p>${n}</p>`).join('')}</div>
       ${shared ? `<p class="small cs-warn" style="margin:0 0 8px"><b>注意: 2人以上が記録した試合が${shared}つあります。</b>同じプレーを2回数えていることがあるので、「誰の記録」で1人を選ぶと確かです。</p>` : ''}
       ${list.length ? `<div class="cs-wrap"><table class="cs-t"><thead><tr><th>${esc(row ? row.label : '')}</th>${cols.map((c) => { const cls = [C.cell && C.cell.c === c ? 'hl' : '', col && c === ST.TOTAL ? 'tot-col' : ''].filter(Boolean).join(' '); return `<th${cls ? ` class="${cls}"` : ''}>${esc(col ? axisName(col, c) : '合計')}</th>`; }).join('')}</tr></thead>
         <tbody>${rows.map((r, i) => `<tr${r === ST.TOTAL ? ' class="tot-row"' : ''}><th${C.cell && C.cell.r === r ? ' class="hl"' : ''}>${esc(axisName(row, r))}</th>${cols.map((c, j) => td(r, c, i, j)).join('')}</tr>`).join('')}</tbody></table></div>`
-    : `<div class="empty"><h3>数えるクリップがありません</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブでクリップを作ると、ここで数えられます。'}</p>${emptyStatBtn}</div>`}
-      <div class="cs-notes muted small">${notes.map((n) => `<p>${n}</p>`).join('')}</div>`;
+    : `<div class="empty"><h3>数えるクリップがありません</h3><p>${S.db.clips.length ? '絞り込み条件を減らしてください。' : '「分析」タブでクリップを作ると、ここで数えられます。'}</p>${emptyStatBtn}</div>`}`;
     box.scrollTop = top; box.scrollLeft = left;
     renderStatActs(list, L.length);
   }
@@ -406,11 +406,12 @@ S.views.clips = (() => {
       <button class="btn sm sec" data-a="add">${addClipsLabel()}</button>
       <button class="btn sm sec" data-a="tolist" title="この${ids.length}本を選んだ形で一覧を開く">一覧で見る</button>
       <div class="hspacer"></div><button class="link" data-a="none">選択解除</button>`
-      : `${sitePendingHtml()}${privHtml()}<span class="muted">${countTxt}${list.length ? '。マスを押すと、そのクリップを続けて再生します' : ''}</span>`;
+      : `${sitePendingHtml()}${privHtml()}<span class="muted">${countTxt}</span>`;
   }
   function onStatsClick(t) {
     const v = t.closest('[data-view]');
     if (v) { if (v.dataset.view !== C.view) { C.view = v.dataset.view; C.sel.clear(); C.cell = null; render(); } return true; }
+    if (t.closest('[data-sthelp]')) { C.statsHelpOpen = !C.statsHelpOpen; render(); return true; }
     if (t.closest('[data-ax-swap]')) { setAxes(C.stats.col.id, C.stats.row.id); return true; }
     const b = t.closest('[data-cell]'); if (!b) return false;
     const [i, j] = b.dataset.cell.split(',').map(Number);
@@ -576,8 +577,7 @@ S.views.clips = (() => {
         <button class="btn sm sec" data-zact="edit">情報を編集</button>
         ${!r && isCoach() ? '<button class="btn sm sec" data-zact="marks">止める印・描画</button>' : ''}
         <button class="btn sm sec" data-zact="add">${addClipsLabel()}</button>
-      </div>
-      ${window.KFR_PHONE ? '' : `<p class="muted small">${r ? 'Tab・⇧Tab 次・前 ／ ⌘E ラベル ／ Esc・X 閉じる' : 'Space 再生・停止 ／ Tab・⇧Tab 次・前 ／ ⌘E ラベル ／ 2本指で横に動かすと前後 ／ Esc・X 閉じる'}</p>`}`;
+      </div>`;
     $$('[data-zrate]', Z.ov).forEach((b) => pressBtn(b, +b.dataset.zrate === Z.rate));
     const lp = Z.ov.querySelector('[data-z="loop"]'); if (lp) pressBtn(lp, Z.loop);
     const zp = Z.ov.querySelector('[data-z="prev"]'); if (zp) zp.disabled = Z.i <= 0;
@@ -989,8 +989,14 @@ S.views.clips = (() => {
     el.addEventListener('click', (e) => {
       const t = e.target;
       if (onStatsClick(t)) return;
-      if (t.closest('#clAddReel')) return addReelClip();
-      if (t.closest('#clUpload')) return uploadClips();
+      const addBtn = t.closest('#clAdd');
+      if (addBtn) {
+        popMenu(addBtn, [
+          { label: '動画ファイルをアップロード…', value: 'upload' },
+          { label: 'Instagram リール・投稿を追加…', value: 'reel' },
+        ]).then((v) => { if (v === 'upload') uploadClips(); else if (v === 'reel') addReelClip(); });
+        return;
+      }
       if (t.closest('#clFilterBtn')) { $('#clFilter').classList.toggle('open'); return; }
       const cardEl = t.closest('.ccard'); if (cardEl) return clickCard(e, cardEl.dataset.cid);
       const a = t.closest('[data-a]'); if (a) return act(a.dataset.a, a);
@@ -1072,4 +1078,4 @@ S.views.clips = (() => {
   return { show, hide: () => { if (C.player) C.player.pause(); clearPrevReel(); }, onKey };
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

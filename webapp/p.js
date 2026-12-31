@@ -540,24 +540,47 @@
       });
       return h + mark(text.slice(a, b));
     };
+    var OK_TC = { red: 1, orange: 1, gold: 1, green: 1, blue: 1, purple: 1, muted: 1 };
+    var OK_BG = { yellow: 1, green: 1, blue: 1, pink: 1, orange: 1, purple: 1 };
+    var styleCls = function (r) {
+      var a = ['p-s'];
+      if (r.b) a.push('p-b');
+      if (r.u) a.push('p-u');
+      if (r.c && OK_TC[r.c]) a.push('p-tc-' + r.c);
+      if (r.bg && OK_BG[r.bg]) a.push('p-bg-' + r.bg);
+      return a.join(' ');
+    };
+    var styledPiece = function (text, styles, a, b, hits) {
+      if (!styles || !styles.length) return piece(text, a, b, hits);
+      var h = '', i = a;
+      styles.forEach(function (st) {
+        var s = Math.max(st.s, i), e = Math.min(st.e, b);
+        if (e <= s) return;
+        h += piece(text, i, s, hits) + '<span class="' + styleCls(st) + '">' + piece(text, s, e, hits) + '</span>';
+        i = e;
+      });
+      return h + piece(text, i, b, hits);
+    };
     var hitsIn = function (text) { return find.w.length ? findIn(text, find.w).hits : []; };
     var strip = function (r, id) {
-      if (r.k === 'play') return '<button class="p-dv" data-v="' + id + '"><i>▶</i><span><b>' + esc(r.title || 'プレーの図') + '</b><small>プレーの図</small></span><em>' + (SEEN[r.m[0]] ? '✓' : '') + '</em></button>';
+      var indCls = r.i ? ' i' + Math.min(2, Math.max(0, Math.round(r.i))) : '';
+      var uCls = r._u >= 2 ? ' u' + r._u : '';
+      if (r.k === 'play') return '<button class="p-dv' + uCls + indCls + '" data-v="' + id + '"><i>▶</i><span><b>' + esc(r.title || 'プレーの図') + '</b><small>プレーの図</small></span><em>' + (SEEN[r.m[0]] ? '✓' : '') + '</em></button>';
       if (r.k === 'reel') {
         if (!safeReel(r)) return '';
-        return '<button class="p-dv p-dv-reel" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || reelKind(r)) + '</b><small>' + reelKind(r) + '</small></span><em></em></button>';
+        return '<button class="p-dv p-dv-reel' + uCls + indCls + '" data-v="' + id + '"><i class="reel">▶</i><span><b>' + esc(r.title || reelKind(r)) + '</b><small>' + reelKind(r) + '</small></span><em></em></button>';
       }
       var l = clipsOf(r), left = l.filter(function (x) { return !SEEN[x.it.key]; }).length;
-      return '<button class="p-dv' + (r._u >= 2 ? ' u' + r._u : '') + '" data-v="' + id + '"' + (l.length ? '' : ' disabled') + '><i>' + (l.length ? '▶' : '…') + '</i><span><b>' + esc(r.title || '映像') + '</b>' +
+      return '<button class="p-dv' + uCls + indCls + '" data-v="' + id + '"' + (l.length ? '' : ' disabled') + '><i>' + (l.length ? '▶' : '…') + '</i><span><b>' + esc(r.title || '映像') + '</b>' +
         (!l.length ? '<small>映像を準備中です（しばらくしてから一覧の「最新を確認」を押してください）</small>' : r.k === 'playlist' ? '<small>プレイリスト ・ ' + l.length + '本</small>' : '') + '</span><em>' + (l.length && !left ? '✓' : '') + '</em></button>';
     };
     var body = function (r, i) {
-      var at = 0, h = '', hits = hitsIn(r.text);
+      var at = 0, h = '', hits = hitsIn(r.text), sts = r.st || [];
       (r.links || []).forEach(function (l, n) {
-        var ok = l.k === 'play' || safeReel(l) || clipsOf(l).length, t = piece(r.text, l.s, l.e, hits);
-        h += piece(r.text, at, l.s, hits) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
+        var ok = l.k === 'play' || safeReel(l) || clipsOf(l).length, t = styledPiece(r.text, sts, l.s, l.e, hits);
+        h += styledPiece(r.text, sts, at, l.s, hits) + (ok ? '<a class="p-dl" role="button" tabindex="0" data-v="' + i + '.l.' + n + '">' + t + '</a>' : t); at = l.e;
       });
-      return h + piece(r.text, at, r.text.length, hits);
+      return h + styledPiece(r.text, sts, at, r.text.length, hits);
     };
     /** i 行目の見出しの中身の終わり */
     var endOf = function (i) { var j = i + 1; while (j < doc.length && !(doc[j].t === 'h' && doc[j].lv <= doc[i].lv)) j++; return j; };
@@ -1221,4 +1244,4 @@
   start();
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */

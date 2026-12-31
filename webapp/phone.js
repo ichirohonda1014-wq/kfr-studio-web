@@ -223,21 +223,34 @@
   }
   const PB = () => window.KFRPlaybook;
   /** 映像・図・リールのボタン1つ。m: { k, id, url, title } */
-  function mediaButton(m) {
+  function mediaButton(m, indent = 0) {
     let name = m.title || '';
     if (m.k === 'clip') { const c = get('clips', m.id); name = c ? clipTitle(c) : name; }
     else if (m.k === 'playlist') name = (get('playlists', m.id) || {}).name || name;
     else if (m.k === 'play') name = (get('plays', m.id) || {}).title || name || 'プレーの図';
-    else name = name || 'Instagram リール';
-    return `<button type="button" class="phv-i" data-ph="media:${m.k}" data-id="${esc(m.k === 'reel' ? m.url : m.id)}"><span><b>${m.k === 'play' ? '🏀' : '▶'} ${esc(name)}</b></span></button>`;
+    else name = name || (PB().parseReelUrl(m.url) ? PB().reelLabel(PB().parseReelUrl(m.url)) : 'Instagram リール');
+    return `<button type="button" class="phv-i${indent ? ` phr-i${indent}` : ''}" data-ph="media:${m.k}" data-id="${esc(m.k === 'reel' ? m.url : m.id)}"><span><b>${m.k === 'play' ? '🏀' : '▶'} ${esc(name)}</b></span></button>`;
+  }
+  function styledTextHtml(text, styles) {
+    if (!styles || !styles.length) return esc(text);
+    let h = '', i = 0;
+    for (const r of styles) {
+      const s = Math.max(r.s, i), e = Math.min(r.e, text.length);
+      if (e <= s) continue;
+      const cls = ['pb-s', r.b && 'pb-b', r.u && 'pb-u', r.c && `pb-tc-${r.c}`, r.bg && `pb-bg-${r.bg}`].filter(Boolean).join(' ');
+      h += esc(text.slice(i, s)) + `<span class="${cls}">${esc(text.slice(s, e))}</span>`;
+      i = e;
+    }
+    return h + esc(text.slice(i));
   }
   function rowHtml(b) {
     const P = PB();
-    if (P.isMedia(b)) return mediaButton(P.mediaOf(b));
+    if (P.isMedia(b)) return mediaButton(P.mediaOf(b), P.indentOf(b));
     if (!P.isText(b)) return '';
-    const links = P.linksOf(b).map(mediaButton).join('');
-    if (P.isHead(b)) return `<h3 class="phr-h phr-h${P.lvOf(b)}">${esc(b.text || '')}</h3>${links}`;
-    return `<p class="phr-p phr-i${P.indentOf(b)}">${P.listOf(b) ? '・' : ''}${esc(b.text || '')}</p>${links}`;
+    const links = P.linksOf(b).map((l) => mediaButton(l)).join('');
+    const body = styledTextHtml(b.text || '', P.stylesOf(b));
+    if (P.isHead(b)) return `<h3 class="phr-h phr-h${P.lvOf(b)}">${body}</h3>${links}`;
+    return `<p class="phr-p phr-i${P.indentOf(b)}">${P.listOf(b) ? '・' : ''}${body}</p>${links}`;
   }
   function showBooks() {
     const box = reader('tab-playbook'), P = PB();
@@ -321,4 +334,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.34.1-web-20261231-162034 */
+/* kfr-build:2.35.0-web-20261231-164329 */
