@@ -34,4 +34,4 @@
   else root.KFRBulkPlan = KFRBulkPlan;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

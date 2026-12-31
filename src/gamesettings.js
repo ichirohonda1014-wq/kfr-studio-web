@@ -29,10 +29,48 @@ function setGameMode(gid, m) {
   return true;
 }
 
-async function openGameSettings(gid) {
-  let saved = false;
-  let savedT = 0;
-  const html = () => {
+const gsAddedDay = (g) => { if (!g || !g.createdAt) return '—'; const d = new Date(g.createdAt); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const gsUploaderText = (g) => (g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '');
+
+async function openGameSettings(gid, opts = {}) {
+  const g0 = game(gid); if (!g0) return;
+  let savedBasic = false;
+  let statusT = 0;
+  let basicTimer = 0;
+  let nextAct = '';
+  let ovRef = null;
+  const setStatus = (state) => {
+    const b = ovRef && ovRef.querySelector('#gsSaved');
+    if (!b) return;
+    clearTimeout(statusT);
+    b.classList.toggle('ok', state === 'saved');
+    b.textContent = state === 'dirty' ? '保存待ち…' : state === 'saved' ? '✓ 保存しました' : '';
+    if (state === 'saved') statusT = setTimeout(() => { if (b.isConnected) { b.textContent = ''; b.classList.remove('ok'); } }, 2500);
+  };
+  const basicVals = () => {
+    const box = ovRef && ovRef.querySelector('#gmBasic');
+    if (!box) return null;
+    return {
+      title: (box.querySelector('[name="title"]') || {}).value,
+      date: (box.querySelector('[name="date"]') || {}).value,
+      opponent: (box.querySelector('[name="opponent"]') || {}).value,
+      memo: (box.querySelector('[name="memo"]') || {}).value,
+    };
+  };
+  const saveBasic = (showMark = true) => {
+    clearTimeout(basicTimer);
+    const g = game(gid);
+    const vals = basicVals();
+    if (!g || !vals) return false;
+    const patch = KFRGameSearch.gameEditPatch(g, vals);
+    if (!patch) { if (showMark && ovRef && (ovRef.querySelector('#gsSaved') || {}).textContent === '保存待ち…') setStatus(''); return false; }
+    put('games', patch);
+    savedBasic = true;
+    if (showMark) setStatus('saved');
+    return true;
+  };
+  const teamOptionsHtml = () => teamsSorted().map((x) => `<option value="${esc(x.name)}"></option>`).join('');
+  const analysisHtml = () => {
     const g = game(gid); if (!g) return '<p class="muted">この試合は削除されました。</p>';
     const m = gameMode(g);
     const t = studyTeams(g);
@@ -56,7 +94,7 @@ async function openGameSettings(gid) {
         ${sh.how === 'window' ? `<span>前<input type="number" class="inp num" data-gs-sh="pre:${side}" min="0" max="60" step="0.5" value="${sh.pre}">秒 後<input type="number" class="inp num" data-gs-sh="post:${side}" min="0" max="60" step="0.5" value="${sh.post}">秒 <small class="muted">（計 ${sum}秒）</small>${sum <= 0 ? ' <span class="bdg warn">前後どちらかに1秒以上を入れてください</span>' : ''}</span>` : ''}</div>`;
     }).join('');
     return `
-      <p class="muted small" style="margin-top:0">${esc(g.date || '')} ${esc(g.title)} ・ この試合の設定です（変えると自動で保存され、チームで共有されます）。<span class="bdg ok" id="gsSaved"${saved ? '' : ' hidden'}>保存しました</span></p>
+      <h4>分析の設定</h4>
       <div class="fld"><span>分析のモード</span><div class="seg mseg">${Object.entries(MODES).map(([k, n]) => `<button type="button" data-gs-mode="${k}" class="${m === k ? 'on' : ''}" aria-pressed="${m === k}">${n}</button>`).join('')}</div><small class="muted">${esc(MODE_DESC[m] || '')}</small>${window.KFR_PHONE ? '' : '<div><button type="button" class="btn sm sec" data-act="live" title="この設定を閉じて、試合を見ながら記録する画面を開きます">ライブコーディング（ベータ版）</button></div>'}</div>
       ${m === 'scout' ? teamSel('scoutTeam', 'スカウティングするチーム') : ''}
       ${m === 'study' ? `<div class="row2">${teamSel('teamA', 'チームA', sideColor(g, 'A'))}${teamSel('teamB', 'チームB', sideColor(g, 'B'))}</div>
@@ -66,58 +104,195 @@ async function openGameSettings(gid) {
       <label class="fld"><span>ラベルセット</span><select data-gs-g="labelSetId"><option value="">分析のモードの既定（${esc(labelSetName(modeLabelSet(m)))}）</option>${labelSets().map((s) => `<option value="${s.id}"${s.id === g.labelSetId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
       ${m !== 'own' && !S.db.teams.length ? '<p class="muted small">チームは「設定」の「コード設定」→「チーム」でまとめて登録できます。</p>' : ''}`;
   };
-  const r = await modal('分析の設定', `<div id="gsBody">${html()}</div>`, [['close', '閉じる', '']], {
-    width: 560,
+  const detailHtml = (openSync = false) => {
+    const g = game(gid); if (!g) return '';
+    const v = g.video || {};
+    const L = S.local.games[g.id] || {};
+    const st = S.sync[v.rel] || {};
+    const playable = !!gameSource(g).url;
+    const lf = localFileNotice(L, playable, HERE);
+    const ms = memberSync(g);
+    const msOk = ms.filter((m) => m.s === 'local' || m.s === 'cloud').length;
+    const msUnseen = ms.filter((m) => !m.s).length;
+    const shared = v.size && v.transcoded && !(v.removed || []).length ? `（共有用 ${fmtSize(v.size)}・${v.height || ''}p）` : '';
+    const ready = v.state === 'ready' && v.rel;
+    const cn = gameCuts(g).length;
+    const rows = [
+      ['追加日', gsAddedDay(g)],
+      ['追加した人', gsUploaderText(g) || '—'],
+      ['長さ', fmtTime(g.duration)],
+      ['クリップ', `${S.db.clips.filter((c) => c.gameId === g.id).length}本`],
+      ['分析のモード', modeText(g)],
+      ['画質', g.width ? `${g.width}×${g.height}` : '—'],
+      ['サイズ', fmtSize(KFRGameSearch.sizeOf(g)) + shared],
+    ];
+    if ((g.parts || []).length) rows.push(['つなげた映像', `${g.parts.length}本`]);
+    rows.push([HERE, `${syncLabel(g).text}${L.fileOk ? '・元ファイルあり' : ''}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}`]);
+    if (lf) rows.push(['元ファイル', `${lf.text}。${lf.help}`]);
+    return `
+      <h4>映像・詳細</h4>
+      <p class="muted small">${lf
+        ? `${esc(lf.text)}。${esc(lf.help)}。`
+        : L.savedFrom && L.fileOk
+          ? `${HERE}に保存してあります（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みを待たずに再生できます。`
+          : L.file && L.fileOk ? `${HERE}の元ファイルで再生しています（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みの待ちはありません。`
+            : `いまは Google ドライブから少しずつ取り寄せて再生しています。<b>${HERE}に保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（${HERE}の容量を使います）。${window.KFR_WEB ? '空きが少なくなると、ブラウザが自動で消すことがあります。' : ''}`}</p>
+      <div class="addrow gm-acts">
+        ${lf && !window.KFR_PHONE ? '<button type="button" class="btn sm sec" data-gm-act="relink">元ファイルを選び直す</button>' : ''}
+        ${L.savedFrom && L.fileOk ? `<button type="button" class="btn sm sec" data-gm-act="unsave">${HERE}から消す</button>`
+          : (!L.file || !L.fileOk) && v.rel ? `<button type="button" class="btn sm" data-gm-act="save">${HERE}に保存（${fmtSize(v.size || g.originalSize || 0)}）</button>` : ''}
+        ${ready ? `<button type="button" class="btn sm sec" data-gm-act="reveal">${window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示'}</button>` : ''}
+        ${isAdmin() ? `<button type="button" class="btn sm sec" data-gm-act="trim">トリミング${cn ? `（${cn}か所）` : ''}…</button>` : ''}
+      </div>
+      <dl class="gdetail-grid">${rows.map(([k, x]) => `<div class="gdetail-item"><dt>${esc(k)}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
+      <details class="gm-sync"${openSync ? ' open' : ''}>
+        <summary>みんなに届いているか${ms.length ? ` <span class="bdg sub">${msOk} / ${ms.length}人に届いています</span>` : ''}</summary>
+        ${ms.length ? `<p class="muted small" style="margin:6px 0 8px">これまでにアプリを開いたメンバー ${ms.length}人中、届いているのは ${msOk}人です。${msUnseen ? `「未確認」の${msUnseen}人は、この試合を追加してからまだアプリを開いていません（異常ではありません）。` : ''}</p>` : ''}
+        <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(emailText(m.email))}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : m.s ? 'warn' : 'sub'}">${esc(SYNC_TEXT[m.s] || m.s || '未確認')}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
+        <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>
+      </details>`;
+  };
+
+  const r = await modal('試合の情報・設定', `
+    <div class="gm-nav">
+      <button type="button" class="btn xs sec" data-gm-jump="basic">基本の情報</button>
+      <button type="button" class="btn xs sec" data-gm-jump="analysis">分析の設定</button>
+      <button type="button" class="btn xs sec" data-gm-jump="detail">映像・詳細</button>
+      <div class="hspacer"></div>
+      <span class="gm-st" id="gsSaved" aria-live="polite"></span>
+    </div>
+    <p class="muted small gm-lead">変えると自動で保存され、チームで共有されます。</p>
+    <section class="gedit" id="gmBasic" data-gm-sec="basic">
+      <h4>基本の情報 ${pubBadge('game', g0)}</h4>
+      <label class="fld"><span>タイトル</span><input type="text" name="title" value="${esc(g0.title)}"></label>
+      <div class="row2">
+        <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(g0.date || '')}"></label>
+        <label class="fld"><span>対戦相手</span><input type="text" name="opponent" list="gmTeamList" value="${esc(g0.opponent || '')}" placeholder="例：明治大学"></label>
+      </div>
+      <datalist id="gmTeamList">${teamOptionsHtml()}</datalist>
+      <label class="fld"><span>試合のメモ</span><textarea name="memo" rows="2" placeholder="試合のポイントや補足">${esc(g0.memo || '')}</textarea></label>
+    </section>
+    <section class="gedit" id="gmAnalysis" data-gm-sec="analysis">${analysisHtml()}</section>
+    <section class="gedit" id="gmDetail" data-gm-sec="detail">${detailHtml(opts.section === 'detail')}</section>`,
+  [['close', '閉じる', '']], {
+    width: 680,
+    beforeClose: () => { saveBasic(false); return true; },
     onOpen: (ov) => {
-      const body = ov.querySelector('#gsBody');
-      const markSaved = () => {
-        saved = true;
-        clearTimeout(savedT);
-        savedT = setTimeout(() => {
-          saved = false;
-          const b = body.querySelector('#gsSaved');
-          if (b) b.hidden = true;
-        }, 2500);
+      ovRef = ov;
+      const basicEl = ov.querySelector('#gmBasic');
+      const analysisEl = ov.querySelector('#gmAnalysis');
+      const detailEl = ov.querySelector('#gmDetail');
+      const teamList = ov.querySelector('#gmTeamList');
+      const renderAnalysis = () => {
+        analysisEl.innerHTML = analysisHtml();
+        if (teamList) teamList.innerHTML = teamOptionsHtml();
       };
-      const redraw = () => { body.innerHTML = html(); };
-      body.addEventListener('click', (e) => {
+      const renderDetail = () => {
+        const old = detailEl.querySelector('.gm-sync');
+        detailEl.innerHTML = detailHtml(old ? old.open : opts.section === 'detail');
+      };
+
+      ov.addEventListener('click', async (e) => {
+        const j = e.target.closest('[data-gm-jump]');
+        if (j) {
+          const sec = ov.querySelector(`[data-gm-sec="${j.dataset.gmJump}"]`);
+          if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+        const ga = e.target.closest('[data-gm-act]');
+        if (ga) {
+          const act = ga.dataset.gmAct;
+          const cg = game(gid); if (!cg) return;
+          if (act === 'reveal') { if (cg.video && cg.video.rel) api.reveal(teamPath(cg.video.rel)); return; }
+          if (act === 'trim') { saveBasic(false); nextAct = 'trim'; ov.querySelector('[data-act="close"]').click(); return; }
+          saveBasic(false);
+          if (act === 'save') {
+            const p = S.views.library.saveLocal(game(gid) || cg);
+            if (p && p.then) p.then(() => { if (ov.isConnected) renderDetail(); });
+          } else if (act === 'unsave') {
+            await S.views.library.unsaveLocal(game(gid) || cg);
+            if (ov.isConnected) renderDetail();
+          } else if (act === 'relink') {
+            await S.views.library.relinkGame(game(gid) || cg);
+            if (ov.isConnected) renderDetail();
+          }
+          return;
+        }
+      });
+
+      basicEl.addEventListener('input', () => {
+        setStatus('dirty');
+        clearTimeout(basicTimer);
+        basicTimer = setTimeout(() => saveBasic(true), 600);
+      });
+      basicEl.addEventListener('change', () => saveBasic(true));
+      basicEl.addEventListener('focusout', () => saveBasic(true));
+
+      analysisEl.addEventListener('click', (e) => {
         const b = e.target.closest('[data-gs-mode]'); if (!b) return;
         const m = b.dataset.gsMode;
         if (!setGameMode(gid, m)) return;
-        markSaved();
+        setStatus('saved');
         toast(`「${MODES[m]}」にしました`);
-        redraw();
+        renderAnalysis();
+        renderDetail();
       });
-      body.addEventListener('change', async (e) => {
+      analysisEl.addEventListener('change', async (e) => {
         const el = e.target; const g = game(gid); if (!g) return;
         if (el.dataset.gsTeam) {
           const which = el.dataset.gsTeam; let id = el.value;
           if (id === '__new') {
             const name = await promptBox('チームを登録', 'チーム名（例：明治大学）', which === 'scoutTeam' || which === 'teamB' ? g.opponent || '' : '');
-            if (!name) return redraw();
+            if (!name) return renderAnalysis();
             const hit = teamsSorted().find((t) => t.name === name);
             id = hit ? hit.id : put('teams', { name, color: TEAM_PALETTE[S.db.teams.length % TEAM_PALETTE.length], order: S.db.teams.length })[0].id;
           }
           const t = teamById(id);
           const n = S.db.clips.filter((c) => c.gameId === g.id && (which === 'scoutTeam' ? c.mode === 'scout' && !c.team : c.side === (which === 'teamA' ? 'A' : 'B'))).length;
           put('games', { id: g.id, [which + 'Id']: id || '', [which]: t ? t.name : '' });
-          markSaved();
+          setStatus('saved');
           if (n) toast(`この試合のクリップ ${n}本のチームを「${t ? t.name : '未設定'}」にしました`);
-          return redraw();
+          renderAnalysis();
+          renderDetail();
+          return;
         }
-        if (el.dataset.gsG) { put('games', { id: g.id, [el.dataset.gsG]: el.value.trim() }); markSaved(); return redraw(); }
+        if (el.dataset.gsG) {
+          put('games', { id: g.id, [el.dataset.gsG]: el.value.trim() });
+          setStatus('saved');
+          renderAnalysis();
+          renderDetail();
+          return;
+        }
         if (el.dataset.gsSh) {
           const [f, side] = el.dataset.gsSh.split(':');
           const v = f === 'how' ? el.value : clamp(parseFloat(el.value) || 0, 0, 60);
           put('games', { id: g.id, ['study' + f[0].toUpperCase() + f.slice(1) + side]: v });
-          markSaved();
-          return redraw();
+          setStatus('saved');
+          renderAnalysis();
         }
       });
+
+      if (opts.section === 'analysis') {
+        setTimeout(() => {
+          if (!ov.isConnected) return;
+          analysisEl.scrollIntoView({ block: 'start' });
+          const cur = analysisEl.querySelector(`[data-gs-mode="${gameMode(game(gid))}"]`);
+          if (cur) cur.focus({ preventScroll: true });
+        }, 40);
+      } else if (opts.section === 'detail') {
+        setTimeout(() => {
+          if (!ov.isConnected) return;
+          if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+          detailEl.scrollIntoView({ block: 'start' });
+        }, 40);
+      }
     },
   });
-  clearTimeout(savedT);
+  clearTimeout(basicTimer);
+  clearTimeout(statusT);
   if (r.act === 'live') setTab('live');
+  else if (nextAct === 'trim') await openTrimEditor(gid);
+  else if (savedBasic) toast('試合の情報を保存しました', 'ok');
 }
 
 // ---------------------------------------------------------------- トリミング（管理者だけ。映像を見ながら決める）
@@ -340,4 +515,4 @@ async function makeTrimmed(gid, ranges) {
   } catch (e) { jobError(e, jobId); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

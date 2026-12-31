@@ -103,10 +103,46 @@
   /** 一覧の列の幅。mid は選んだ項目の分（grid-template-columns に入る）、min は全部が入る行の幅（狭いときは横にスクロール） */
   function colTracks(cols) {
     const w = libColOrder(cols).map((k) => LIB_COLS.find(([c]) => c === k)[2]);
-    // サムネイル96・試合180・状態160・ボタン214（指の端末の幅）・すき間8・左右の余白22
-    const sum = w.reduce((a, b) => a + b, 0), gaps = (w.length + 3) * 8 + 22;
-    // narrow は iPad の縦（サムネイル72・試合140・状態120・ボタン214）
-    return { mid: w.map((x) => `${x}px`).join(' '), min: 96 + 180 + 160 + 214 + sum + gaps, narrow: 72 + 140 + 120 + 214 + sum + gaps };
+    // サムネイル96・試合180・状態120・分析のモード124・アップロード者96・ボタン214（指の端末の幅）・すき間8・左右の余白22
+    const sum = w.reduce((a, b) => a + b, 0), gaps = (w.length + 5) * 8 + 22;
+    // narrow は iPad の縦（サムネイル72・試合140・状態120・分析のモード116・アップロード者84・ボタン214）
+    return { mid: w.map((x) => `${x}px`).join(' '), min: 96 + 180 + 120 + 124 + 96 + 214 + sum + gaps, narrow: 72 + 140 + 120 + 116 + 84 + 214 + sum + gaps };
+  }
+
+  /**
+   * クリップをラベル順に並べ替える（元の配列は変えない）。
+   * groupId を指定すると、そのグループのラベルだけを並べ替えの基準にする。
+   * 対象ラベルがないクリップは後ろに置き、同じラベル同士は新しい順にする。
+   */
+  function sortClipsByLabel(clips, labels = [], groups = [], groupId = '') {
+    const lmap = new Map((labels || []).map((l) => [l.id, l]));
+    const gmap = new Map((groups || []).map((g) => [g.id, g]));
+    const ord = (x) => (x && typeof x.order === 'number' && Number.isFinite(x.order) ? x.order : 999999);
+    const cmpItem = (a, b) => (a.go - b.go) || str(a.gn, b.gn) || (a.lo - b.lo) || str(a.ln, b.ln);
+    const keys = new Map();
+    for (const c of clips) {
+      const items = [];
+      for (const id of (c && c.labels) || []) {
+        const l = lmap.get(id);
+        if (!l || (groupId && l.groupId !== groupId)) continue;
+        const g = gmap.get(l.groupId);
+        items.push({ go: ord(g), gn: (g && g.name) || '', lo: ord(l), ln: l.name || '' });
+      }
+      items.sort(cmpItem);
+      keys.set(c, items);
+    }
+    return [...clips].sort((a, b) => {
+      const ka = keys.get(a), kb = keys.get(b);
+      if (!ka.length && !kb.length) return (b.createdAt || 0) - (a.createdAt || 0);
+      if (!ka.length) return 1;
+      if (!kb.length) return -1;
+      const n = Math.min(ka.length, kb.length);
+      for (let i = 0; i < n; i++) {
+        const d = cmpItem(ka[i], kb[i]);
+        if (d) return d;
+      }
+      return (ka.length - kb.length) || ((b.createdAt || 0) - (a.createdAt || 0));
+    });
   }
 
   // プレイリストの一覧の並べ替え。counts は { プレイリストの番号: 本数 }
@@ -117,9 +153,9 @@
     return [...pls].sort(cmp);
   }
 
-  const KFRGameSearch = { norm, finder, dateWords, fileDate, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sizeOf, brokenVideo, needsAttention, gameEditPatch, LIB_COLS, LIB_COLS_DEFAULT, parseCols, toggleCol, colTracks };
+  const KFRGameSearch = { norm, finder, dateWords, fileDate, PL_SORTS, sortPlaylists, matches, SORTS, HEADS, nextSort, sortLabel, sort, sortClipsByLabel, sizeOf, brokenVideo, needsAttention, gameEditPatch, LIB_COLS, LIB_COLS_DEFAULT, parseCols, toggleCol, colTracks };
   if (typeof module === 'object' && module.exports) module.exports = KFRGameSearch;
   else root.KFRGameSearch = KFRGameSearch;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

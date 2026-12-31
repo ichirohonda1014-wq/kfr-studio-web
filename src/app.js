@@ -32,9 +32,9 @@ const ROLE_NAME = { admin: '管理者', coach: 'コーチ', player: '選手' };
  */
 // ライブコーディング（live・ベータ版）: 上の並びには出さない。分析の画面のモード名のボタンから入る（2026-12-30 本多の指定）。スマホでは出さない
 // ⌘1〜⌘8 の順（上の並びと同じ。ライブコーディングは ⌘8）。設定は ⌘,
-const MODE_KEYS = ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share', 'live'];
+const MODE_KEYS = ['library', 'analyze', 'clips', 'playlists', 'playboard', 'playbook', 'share', 'live'];
 const modeKeyText = (tab) => (MODE_KEYS.includes(tab) ? comboLabel(`Meta+${MODE_KEYS.indexOf(tab) + 1}`) : '');
-const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playbook', 'playboard', 'share'] };
+const MODE_ORDER = { player: ['library', 'playlists', 'clips'], staff: ['library', 'analyze', 'clips', 'playlists', 'playboard', 'playbook', 'share'] };
 function applyRoleModes() {
   const nav = $('#tabs'); if (!nav) return;
   const player = S.role === 'player';
@@ -291,4 +291,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

@@ -381,7 +381,7 @@ S.views.analyze = (() => {
       ...Object.entries(MODES).map(([k, n]) => ({ label: n, value: 'mode:' + k, checked: k === cur })),
       ...live, { sep: true }, { label: 'チーム・コードリストなどの設定…', value: 'settings' }]);
     if (v === 'live') return setTab('live');
-    if (v === 'settings') return openGameSettings(g.id).then(() => { if (S.tab === 'analyze') renderAll(); });
+    if (v === 'settings') return openGameSettings(g.id, { section: 'analysis' }).then(() => { if (S.tab === 'analyze') renderAll(); });
     if (v) setMode(v.slice(5));
   }
 
@@ -1484,4 +1484,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

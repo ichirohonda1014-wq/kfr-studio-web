@@ -25,7 +25,7 @@ html.web [data-acct="finder"] { display: none !important; }
   html.web .an-sec .code { min-height: 44px; }
   html.web .lbl { padding: 6px 12px; font-size: var(--fs-3); }
   html.web .crow { padding: 9px 6px; }
-  html.web #clGrid .ccard.lrow { min-height: 40px; }
+  html.web:not(.phone) #clGrid .ccard.lrow { height: 40px; min-height: 40px; }
   html.web .thsort { padding: 8px 4px; }
   html.web .fchip { padding: 6px 11px; font-size: var(--fs-3); }
   html.web .fsv button { padding: 8px 11px; font-size: var(--fs-3); }
@@ -79,7 +79,6 @@ html.web:not(.phone) #libBody, html.web:not(.phone) #tab-playlists:has(.pltable)
 html.web:not(.phone) .gtable { min-width: max(940px, var(--gmin, 0px)); }
 html.web:not(.phone) .pltable { min-width: 900px; }
 html.web:not(.phone) #clGrid.list { overflow-x: auto; }
-html.web:not(.phone) #clGrid.list > .lhead, html.web:not(.phone) #clGrid.list > .ccard { min-width: 640px; }
 html.web:not(.phone) .gtr .gacts { position: sticky; right: 0; align-self: stretch; align-items: center; background: var(--panel); padding-left: 8px; }
 html.web:not(.phone) .pagebar h2, html.web:not(.phone) .pagebar label { white-space: nowrap; }
 @media (pointer: coarse) {
@@ -88,7 +87,7 @@ html.web:not(.phone) .pagebar h2, html.web:not(.phone) .pagebar label { white-sp
 /* iPad の縦: サムネイルと試合名の列を細くして、ふつうの表示項目なら横にはみ出さないようにする */
 @media (max-width: 1000px) {
   html.web:not(.phone) .gtable { min-width: var(--gminn, 0px); --gst-min: 120px; --gact: 214px; padding-left: var(--sp-3); padding-right: var(--sp-3); }
-  html.web:not(.phone) .gtr { grid-template-columns: 72px minmax(140px, 1fr) var(--gmid,) minmax(var(--gst-min), .8fr) var(--gact); }
+  html.web:not(.phone) .gtr { grid-template-columns: 72px minmax(140px, 1fr) var(--gmid,) minmax(var(--gst-min), .8fr) 116px 84px var(--gact); }
   html.web:not(.phone) .gtr .gthumb.sm { width: 72px; }
 }
 /* 上のモードの字は折り返さない。せまいとき（iPad の縦）は、進み具合の表示の方を縮める */
@@ -154,6 +153,8 @@ html.phone #toasts { bottom: calc(66px + env(safe-area-inset-bottom)); width: 92
 html.phone .toast { max-width: 92vw; }
 html.phone .dlg { width: calc(100vw - 20px) !important; max-width: none; max-height: 86vh; }
 html.phone .dlg .row2 { grid-template-columns: minmax(0, 1fr); }
+html.phone .gdetail-grid { grid-template-columns: minmax(0, 1fr); }
+html.phone .addrow { flex-wrap: wrap; }
 html.phone .pop { max-width: calc(100vw - 16px); }
 html.phone .tab { overflow-x: hidden; }
 /* 見出しの帯 */
@@ -185,6 +186,7 @@ html.phone .cl-prev .vwrap { border-radius: 0; max-height: 28vh; width: 100%; }
 html.phone .cl-prev .pctl { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; padding: 2px 10px; scrollbar-width: none; }
 html.phone .cl-prev .pctl button { flex: none; white-space: nowrap; min-height: 36px; }
 html.phone .pinfo { padding: 0 12px; max-height: 11vh; overflow-y: auto; }
+html.phone .cl-cap, html.phone .cl-prev-foot { padding: 0 12px; }
 html.phone .pinfo h3 { font-size: var(--fs-4); overflow-wrap: anywhere; }
 html.phone .cl-main { min-height: 0; }
 html.phone .cl-bar { flex-wrap: wrap; padding: 8px 12px 4px; }
@@ -203,7 +205,7 @@ html.phone .pltrans .tp.play { width: 42px; height: 42px; }
 html.phone .pltrans .times { font-size: var(--fs-3); }
 html.phone .prow .c-count { display: none !important; }
 html.phone .cgrid { padding: 4px 12px 20px; }
-html.phone #clGrid .ccard.lrow { grid-template-columns: 14px minmax(0, 1fr); gap: var(--sp-2); min-height: 48px; }
+html.phone #clGrid .ccard.lrow { grid-template-columns: 14px minmax(0, 1fr); gap: var(--sp-2); height: auto; min-height: 48px; }
 html.phone #clGrid .ccard.lrow .ct2 { flex-direction: column; align-items: stretch; gap: 0; }
 html.phone #clGrid .ccard.lrow > :nth-child(n+3) { display: none; }
 html.phone .ccard.lrow .ct2 b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: var(--fs-4); overflow-wrap: anywhere; }
@@ -442,4 +444,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

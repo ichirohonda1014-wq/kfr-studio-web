@@ -6,7 +6,7 @@ S.views.clips = (() => {
   const C = {
     fopen: new Set(), helpOpen: false, statsHelpOpen: false, games: new Set(), codes: new Set(), labels: new Set(), teams: new Set(), owners: new Set(), vis: '', q: '', sort: 'new',
     sel: new Set(), anchor: null, queue: [], qi: -1, started: false, player: null, built: false, rate: 1, loop: false, auto: true, reelSrc: '',
-    listed: [], limit: 0, cond: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
+    listed: [], limit: 0, cond: '', sortOptsHtml: '', capTimer: null, capState: '', capCid: '', // 一覧: listed は今の条件のクリップ全部、limit は画面に出している本数、cond は最後に出したときの条件
     view: 'list', cell: null, stats: null, statIds: null, // 集計表: view は 'list'/'stats'、cell は選んだマス、statIds は「一覧で見る」の絞り込み { name, ids }
   };
   const ST = KFRClipStats, SF = KFRSavedFilter;
@@ -21,7 +21,7 @@ S.views.clips = (() => {
             <div class="seg" id="clView"><button data-view="list" aria-pressed="true">一覧</button><button data-view="stats" aria-pressed="false" title="本数と成功率を表で見る。マスを押すと再生">集計</button></div>
             <input type="search" class="inp" id="clQ" placeholder="タイトル・ラベル・キャプション・試合名で検索">
             <select class="sel" id="clSort">
-              <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option>
+              <option value="new">新しい順</option><option value="game">試合・時間順</option><option value="title">タイトル順</option><option value="dur">長い順</option><option value="label">ラベル順</option>
             </select>
             ${window.KFR_WEB ? '<button class="btn sec phone-only" id="clFilterBtn">絞り込み</button>' : ''}
             <button class="btn" id="clAdd" aria-haspopup="menu" title="動画ファイルをアップロード、または Instagram リール・投稿のリンクを追加">＋ クリップを追加 ▾</button>
@@ -47,6 +47,13 @@ S.views.clips = (() => {
             <button data-p="zoom" title="拡大表示 (X)">⤢ 拡大</button>
           </div>
           <div class="pinfo" id="clInfo"><p class="muted small">クリップをクリックすると、ここで再生します。</p></div>
+          <div class="cl-cap hidden" id="clCapBox">
+            <div class="ph"><b>キャプション</b><span class="plcap-st" id="clCapSt" aria-live="polite"></span></div>
+            <textarea class="inp plcap" id="clCap" rows="3" placeholder="キャプションを入力（自動で保存されます）"></textarea>
+          </div>
+          <div class="cl-prev-foot hidden" id="clPrevFoot">
+            <label class="ck"><input type="checkbox" id="clAuto" checked> 終わったら次のクリップへ</label>
+          </div>
         </aside>
       </div>`;
     C.player = new Player($('#clVideo'), { onError: (g) => { const m = $('#clMsg'); m.innerHTML = playErrorHtml(g); m.classList.remove('hidden'); } });
@@ -58,7 +65,7 @@ S.views.clips = (() => {
     syncPrevNav();
     C.built = true;
     attachSplitter($('#clVSplit1'), $('#clFilter'), { key: 'kfr.split.clFilter', min: 180, max: () => 460 });
-    attachSplitter($('#clVSplit2'), $('#tab-clips .cl-prev'), { key: 'kfr.split.clPrev', dir: -1, min: 300, max: () => innerWidth - 760 });
+    attachSplitter($('#clVSplit2'), $('#tab-clips .cl-prev'), { key: 'kfr.split.clPrev', dir: -1, min: 300, max: () => Math.max(300, innerWidth - (($('#clFilter') || {}).offsetWidth || 240) - 220) });
   }
 
   // ---------------------------------------------------------------- 絞り込み
@@ -85,7 +92,20 @@ S.views.clips = (() => {
     if (C.sort === 'game') return by((c) => (game(c.gameId) || {}).date || '', (x, y, a, b) => y.localeCompare(x) || String(a.gameId).localeCompare(String(b.gameId)) || a.start - b.start);
     if (C.sort === 'title') return by(clipTitle, new Intl.Collator('ja', { numeric: true }).compare); // 数字は大きさで（#2 → #10、#1-2 → #1-10）
     if (C.sort === 'dur') return L.sort((a, b) => (b.end - b.start) - (a.end - a.start));
+    if (C.sort === 'label') return KFRGameSearch.sortClipsByLabel(L, S.db.labels, S.db.labelGroups);
+    if (C.sort.startsWith('lg:')) return KFRGameSearch.sortClipsByLabel(L, S.db.labels, S.db.labelGroups, C.sort.slice(3));
     return L.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  function renderSortOptions() {
+    const sel = $('#clSort'); if (!sel) return;
+    const gs = sorted('labelGroups').filter((g) => S.db.labels.some((l) => l.groupId === g.id));
+    if (C.sort.startsWith('lg:') && !gs.some((g) => g.id === C.sort.slice(3))) C.sort = 'label';
+    const base = [['new', '新しい順'], ['game', '試合・時間順'], ['title', 'タイトル順'], ['dur', '長い順'], ['label', 'ラベル順']]
+      .map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+    const groupOpts = gs.length ? `<optgroup label="ラベルのグループ別">${gs.map((g) => `<option value="lg:${esc(g.id)}">ラベル：${esc(g.name)}順</option>`).join('')}</optgroup>` : '';
+    const html = base + groupOpts;
+    if (html !== C.sortOptsHtml) { sel.innerHTML = html; C.sortOptsHtml = html; }
+    sel.value = C.sort;
   }
 
   // 保存した絞り込み（この端末だけの分。チームのフォルダごとに分ける。決まりは src/savedfilter.js）
@@ -352,7 +372,6 @@ S.views.clips = (() => {
     { k: 'period', head: '期', w: '36px', has: (c) => !!c.period, cell: (c) => `<span>${esc(c.period || '')}</span>` },
     { k: 'pos', head: '位置', w: '58px', has: (c) => !isSingle(game(c.gameId) || {}) && !isReelClip(c), cell: (c) => `<span class="mono">${isSingle(game(c.gameId) || {}) || isReelClip(c) ? '' : fmtTime(c.start)}</span>` },
     { k: 'len', head: '長さ', w: '58px', has: () => true, cell: (c) => { const r = clipReel(c); return r ? `<span class="small muted">${r.kind === 'p' ? '投稿' : 'リール'}</span>` : `<span class="mono">${fmtDur(c.end - c.start)}</span>`; } },
-    { k: 'labels', head: 'ラベル', w: 'minmax(120px, 1.5fr)', has: (c) => (c.labels || []).some((id) => label(id)), cell: (c) => { const ls = (c.labels || []).map(label).filter(Boolean); return `<div class="tags" title="${esc(ls.map((l) => l.name).join('・'))}">${ls.slice(0, 5).map((l) => `<span title="${esc(l.name)}">${esc(l.name)}</span>`).join('')}${ls.length > 5 ? `<span title="${esc(ls.slice(5).map((l) => l.name).join('・'))}">+${ls.length - 5}</span>` : ''}</div>`; } },
     { k: 'note', head: '', w: '28px', has: (c) => !!c.note, cell: (c) => `<span class="small" title="${c.note ? 'キャプション: ' + esc(c.note) : ''}">${c.note ? NOTE_ICON : ''}</span>` },
   ];
   let shownCols = COLS;
@@ -400,6 +419,7 @@ S.views.clips = (() => {
 
   function render() {
     if (!C.built) build();
+    renderSortOptions();
     if (C.sel.size) { const all = new Set(S.db.clips.map((c) => c.id)); for (const id of [...C.sel]) if (!all.has(id)) C.sel.delete(id); }
     const L = C.listed = list();
     C.visible = L.map((c) => c.id);
@@ -422,7 +442,7 @@ S.views.clips = (() => {
     C.cond = cond; C.limit = Math.min(L.length, Math.max(PAGE, C.limit));
     grid.classList.add('list'); // カード表示はなくした（利用者の指定）。いつもリスト表示
     shownCols = COLS.filter((col) => !(window.KFR_PHONE && ['owner', 'team', 'len', 'note'].includes(col.k)) && L.some(col.has)); // iPad も Mac と同じ列（入りきらない分は横にスクロール）
-    grid.style.setProperty('--clcols', `14px minmax(220px, 4fr) ${shownCols.map((col) => col.w).join(' ')}`);
+    grid.style.setProperty('--clcols', `14px minmax(0, 4fr) ${shownCols.map((col) => col.w).join(' ')}`);
     const emptyBody = S.db.clips.length
       ? '<p>絞り込み条件を減らしてください。</p><button class="btn sm sec" data-clear>絞り込みをクリア</button>'
       : (isCoach() && !window.KFR_PHONE
@@ -548,6 +568,7 @@ S.views.clips = (() => {
 
   // ---------------------------------------------------------------- 拡大表示（映像とキャプションを一緒に大きく）
   function openZoom(id) {
+    saveCaption(false);
     const pool = C.view === 'stats' ? C.queue : C.visible; // 集計では、再生中のマスのクリップだけを順に
     const ids = pool && pool.includes(id) ? pool : [id];
     if (C.player) C.player.pause();
@@ -730,6 +751,7 @@ S.views.clips = (() => {
    * アップロードのときは入力した値を返す。編集のときはその場で保存する。
    */
   async function clipEditor(opts) {
+    if (opts.ids) saveCaption(false);
     const clips = (opts.ids || []).map((id) => get('clips', id)).filter(Boolean);
     const create = opts.create || null;
     const many = !create && clips.length > 1;
@@ -923,8 +945,41 @@ S.views.clips = (() => {
     if (box) box.classList.add('hidden');
     if (ifr && C.reelSrc) { ifr.removeAttribute('src'); C.reelSrc = ''; }
   }
+  function renderCapState() {
+    const st = $('#clCapSt'); if (!st) return;
+    const c = get('clips', (C.queue || [])[C.qi]);
+    const active = c && C.capCid === c.id ? C.capState : '';
+    st.textContent = active === 'dirty' ? '保存待ち…' : active === 'saved' ? '✓ 保存済み' : '';
+    st.classList.toggle('ok', active === 'saved');
+  }
+  function saveCaption(now) {
+    clearTimeout(C.capTimer);
+    const cap = $('#clCap'); if (!cap || !cap.dataset.cid) return;
+    const c = get('clips', cap.dataset.cid); if (!c) return;
+    const v = cap.value.replace(/\s+$/, '');
+    if ((c.note || '') === v) {
+      if (C.capCid === c.id && C.capState === 'dirty') { C.capState = 'saved'; renderCapState(); }
+      return;
+    }
+    C.capCid = c.id;
+    C.capState = 'saved';
+    put('clips', { id: c.id, note: v, updatedAt: Date.now() });
+    renderCapState();
+    if (now) toast('キャプションを保存しました', '', 1500);
+  }
+  function clearInfo() {
+    $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>';
+    const box = $('#clCapBox'), foot = $('#clPrevFoot'), cap = $('#clCap');
+    if (box) box.classList.add('hidden');
+    if (foot) foot.classList.add('hidden');
+    if (cap) { cap.value = ''; cap.dataset.cid = ''; }
+    C.capState = ''; C.capCid = '';
+    renderCapState();
+  }
   async function playCurrent(auto = true) {
     const c = get('clips', C.queue[C.qi]);
+    const cap = $('#clCap');
+    if (cap && cap.dataset.cid && cap.dataset.cid !== (c ? c.id : '')) saveCaption(false);
     if (c) C.lead = c.id; // 上下の矢印は、ここから
     $$('#clGrid .ccard').forEach((x) => x.classList.toggle('playing', x.dataset.cid === C.queue[C.qi]));
     syncPrevNav();
@@ -934,7 +989,7 @@ S.views.clips = (() => {
     if (!c) {
       clearPrevReel();
       if (vwrap) vwrap.classList.remove('hidden');
-      $('#clInfo').innerHTML = '<p class="muted small">クリップをクリックすると、ここで再生します。</p>';
+      clearInfo();
       return;
     }
     renderInfo(c);
@@ -967,9 +1022,16 @@ S.views.clips = (() => {
         ? `${esc(reelLabel(r))} <button type="button" class="link" data-a="openreel" data-cid="${c.id}">Instagram で開く ↗</button>${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}${c.period ? `<br>${esc(c.period)}` : ''}`
         : `${esc(gameLabel(g))}${g.opponent && !isSingle(g) ? ' vs ' + esc(g.opponent) : ''}${clipTeam(c) ? `<br>チーム: ${esc(clipTeam(c))}` : ''}<br>${c.period ? esc(c.period) + ' ・ ' : ''}${fmtTime(c.start)}〜${fmtTime(c.end)}（${fmtDur(c.end - c.start)}）`}</div>
       <div class="tags pl-tags">${ls.map((l) => `<span>${esc(l.name)}</span>`).join('')}<button class="link" data-a="editlabels" data-cid="${c.id}">＋ ラベルを編集</button><button class="link" data-a="editinfo" data-cid="${c.id}">情報を編集</button></div>
-      ${c.note ? `<div class="coach"><b>キャプション</b>${esc(c.note)}</div>` : ''}
-      ${r ? '' : markLine(c)}
-      <label class="ck"><input type="checkbox" id="clAuto" ${C.auto ? 'checked' : ''}> 終わったら次のクリップへ</label>`;
+      ${r ? '' : markLine(c)}`;
+    const box = $('#clCapBox'), foot = $('#clPrevFoot'), cap = $('#clCap'), autoEl = $('#clAuto');
+    if (box) box.classList.remove('hidden');
+    if (foot) foot.classList.remove('hidden');
+    if (cap && (document.activeElement !== cap || cap.dataset.cid !== c.id)) {
+      cap.value = c.note || '';
+      cap.dataset.cid = c.id;
+    }
+    if (autoEl) autoEl.checked = C.auto;
+    renderCapState();
     $$('.pctl [data-rate]', el).forEach((b) => pressBtn(b, +b.dataset.rate === C.rate));
     pressBtn($('[data-p="loop"]', el), C.loop);
     syncPrevNav();
@@ -1200,10 +1262,21 @@ S.views.clips = (() => {
       if (e.target.dataset.ax) return onStatsChange(e.target);
       if (e.target.id === 'clSort') { C.sort = e.target.value; render(); }
       if (e.target.id === 'clAuto') C.auto = e.target.checked;
+      if (e.target.id === 'clCap') saveCaption(true);
+    });
+    el.addEventListener('focusout', (e) => {
+      if (e.target.id === 'clCap') saveCaption(false);
     });
     let qt = null;
     el.addEventListener('input', (e) => {
       if (e.target.id === 'clQ') { clearTimeout(qt); qt = setTimeout(() => { C.q = e.target.value.trim(); render(); }, 200); }
+      if (e.target.id === 'clCap') {
+        C.capCid = e.target.dataset.cid || '';
+        C.capState = 'dirty';
+        renderCapState();
+        clearTimeout(C.capTimer);
+        C.capTimer = setTimeout(() => saveCaption(false), 800);
+      }
     });
   }
 
@@ -1245,11 +1318,13 @@ S.views.clips = (() => {
   /** 一覧と、右の情報・拡大表示の情報も新しくする（⌘Z や他の人の変更のあと） */
   function refresh() {
     render();
-    const c = get('clips', (C.queue || [])[C.qi]); if (c) renderInfo(c);
+    const c = get('clips', (C.queue || [])[C.qi]);
+    if (c) renderInfo(c);
+    else if (C.built) clearInfo();
     if (C.zoom) zoomInfo();
   }
 
-  return { show, hide: () => { if (C.player) C.player.pause(); clearPrevReel(); }, onKey, find: () => !C.zoom && keys.find() };
+  return { show, hide: () => { saveCaption(false); if (C.player) C.player.pause(); clearPrevReel(); }, onKey, find: () => !C.zoom && keys.find() };
 })();
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */

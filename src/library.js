@@ -516,7 +516,7 @@ S.views.library = (() => {
 
   /** 追加した日（記録を作った日）。古い記録で分からないときは「—」 */
   const addedDay = (g) => { if (!g.createdAt) return '—'; const d = new Date(g.createdAt); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  const uploaderText = (g) => (g.uploadedBy === S.me ? '自分' : g.uploaderName || userName(g.uploadedBy) || '');
+  const uploaderDisplay = (g) => (g.uploadedBy === S.me ? (S.myName || '自分') : (g.uploaderName || userName(g.uploadedBy) || '—'));
   /** 元ファイルを選び直す（「編集 ▾」と、警告の行のボタンで共通） */
   async function relinkGame(g) {
     try {
@@ -541,7 +541,7 @@ S.views.library = (() => {
     }
     return notes;
   }
-  const dupBadge = (notes, g) => (notes.get(g.id) ? `<span class="bdg warn" title="同じ映像を2回入れていないか、「編集 ▾」→「詳細」で長さ・大きさを比べてください">${esc(notes.get(g.id))}</span>` : '');
+  const dupBadge = (notes, g) => (notes.get(g.id) ? `<span class="bdg warn" title="同じ映像を2回入れていないか、「編集 ▾」→「試合の情報・分析の設定・詳細…」で長さ・大きさを比べてください">${esc(notes.get(g.id))}</span>` : '');
 
   /** 一覧に出すのは気づいてほしい状態だけ（問題なく使える状態は「詳細」で見る） */
   function noticeBadges(g) {
@@ -593,6 +593,7 @@ S.views.library = (() => {
         <div class="gtitle" title="${esc(g.title)}">${esc(g.title)}</div>
         ${line1 ? `<div class="muted small">${esc(line1)}</div>` : ''}
         ${line2 ? `<div class="muted small">${esc(line2)}</div>` : ''}
+        <div class="muted small gcard-meta"><span title="${esc(modeText(g))}">${esc(MODES[gameMode(g)] || '')}</span> ・ <span title="アップロード者: ${esc(uploaderDisplay(g))}">${esc(uploaderDisplay(g))}</span></div>
         ${badges ? `<div class="badges">${badges}</div>` : ''}
         ${busy || st ? `<div class="upst"><div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}</div>` : ''}
         <div class="gacts">
@@ -616,7 +617,7 @@ S.views.library = (() => {
     const colName = (k) => KFRGameSearch.LIB_COLS.find(([c]) => c === k)[1];
     // 見出しと行は、同じ cols から同じ順で作る（列がずれないように）
     return `<div class="gtable" style="--gmid:${tracks.mid};--gmin:${tracks.min}px;--gminn:${tracks.narrow}px">
-      <div class="gtr head"><span></span>${head('title', '試合')}${cols.map((k) => head(k, colName(k))).join('')}<span>状態</span><span></span></div>
+      <div class="gtr head"><span></span>${head('title', '試合')}${cols.map((k) => head(k, colName(k))).join('')}<span>状態</span><span>分析のモード</span><span>アップロード者</span><span></span></div>
       ${games.map((g) => {
         const v = g.video || {};
         const src = gameSource(g);
@@ -629,6 +630,8 @@ S.views.library = (() => {
           <div class="gt"><b title="${esc(g.title)}">${esc(g.title)}</b><small title="${g.opponent ? 'vs ' + esc(g.opponent) : ''}">${g.opponent ? 'vs ' + esc(g.opponent) : ''}</small></div>
           ${cols.map((k) => `<span class="gnum${k === 'date' ? ' gdate' : ''}">${esc(colText(k, g, counts))}</span>`).join('')}
           <div class="gst">${badges}${busy || st ? `<div class="uplab small">${esc(st)}</div>${busy ? `<div class="upbar"><i style="width:${Math.round(((live[g.id] || {}).ratio || 0) * 100)}%"></i></div>` : ''}` : ''}</div>
+          <span class="gmode" title="${esc(modeText(g))}">${esc(MODES[gameMode(g)] || '')}</span>
+          <span class="guploader" title="アップロード者: ${esc(uploaderDisplay(g))}">${esc(uploaderDisplay(g))}</span>
           <div class="gacts">
             <button class="btn sm sec row-go" data-act="open" ${src.url ? '' : 'disabled'}>${window.KFR_PHONE ? '見る' : '分析する'}</button>
           <button class="btn sm sec" data-act="more">編集 ▾</button>
@@ -636,41 +639,6 @@ S.views.library = (() => {
         </div>`;
       }).join('')}
     </div>`;
-  }
-
-  async function editGame(g) {
-    const L = S.local.games[g.id] || {};
-    const lf = localFileNotice(L, !!gameSource(g).url, HERE);
-    const r = await modal('試合の情報', `<section class="gedit">
-      <h4>基本の情報 ${pubBadge('game', g)}</h4>
-      <label class="fld"><span>タイトル</span><input type="text" name="title" value="${esc(g.title)}"></label>
-      <div class="row2">
-        <label class="fld"><span>日付</span><input type="date" name="date" value="${esc(g.date || '')}"></label>
-        <label class="fld"><span>対戦相手</span><input type="text" name="opponent" value="${esc(g.opponent || '')}" placeholder="例：明治大学"></label>
-      </div>
-      <label class="fld"><span>試合のメモ</span><textarea name="memo" rows="3">${esc(g.memo || '')}</textarea></label>
-      </section>
-      <section class="gedit">
-        <h4>映像</h4>
-        <p class="small">長さ ${fmtTime(g.duration)}</p>
-        <p class="muted small">${lf
-          ? `${esc(lf.text)}。${esc(lf.help)}。`
-          : L.savedFrom && L.fileOk
-          ? `${HERE}に保存してあります（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みを待たずに再生できます。`
-          : L.file && L.fileOk ? `${HERE}の元ファイルで再生しています（${esc(window.KFR_WEB ? 'ブラウザの中' : shortPath(L.file))}）。読み込みの待ちはありません。`
-          : `いまは Google ドライブから少しずつ取り寄せて再生しています。<b>${HERE}に保存すると、読み込みの待ち時間がなくなり、オフラインでも使えます</b>（${HERE}の容量を使います）。${window.KFR_WEB ? '空きが少なくなると、ブラウザが自動で消すことがあります。' : ''}`}</p>
-        <div class="addrow">${lf && !window.KFR_PHONE ? '<button class="btn sm sec" data-act="relink">元ファイルを選び直す</button>' : ''}${L.savedFrom && L.fileOk ? '<button class="btn sm sec" data-act="unsave">' + HERE + 'から消す</button>'
-          : (!L.file || !L.fileOk) && g.video && g.video.rel ? `<button class="btn sm" data-act="save">${HERE}に保存（${fmtSize(g.video.size || g.originalSize || 0)}）</button>` : ''}</div>
-      </section>`, [['cancel', 'キャンセル', 'sec'], ['ok', '保存', '']], { width: 520 });
-    const patch = KFRGameSearch.gameEditPatch(g, r.vals);
-    if (r.act === 'save' || r.act === 'unsave' || r.act === 'relink') {
-      if (patch) { put('games', patch); toast('試合の情報を保存しました', 'ok'); g = game(g.id) || { ...g, ...patch }; }
-      if (r.act === 'save') return saveLocal(g);
-      if (r.act === 'unsave') return unsaveLocal(g);
-      return relinkGame(g);
-    }
-    if (r.act !== 'ok') return;
-    if (patch) { put('games', patch); toast('試合の情報を保存しました', 'ok'); }
   }
 
   /** 試合映像をこのMacに保存（読み込みの待ちをなくす） */
@@ -691,44 +659,6 @@ S.views.library = (() => {
 
   const canRemove = (g) => isCoach() || g.uploadedBy === S.me;
 
-  /** 一覧に出さない項目をまとめて見る（画質・サイズ・モード・追加した人・クリップの数・届いている人） */
-  async function showDetail(g) {
-    const v = g.video || {};
-    const L = S.local.games[g.id] || {};
-    const st = S.sync[v.rel] || {};
-    const ms = memberSync(g);
-    const msOk = ms.filter((m) => m.s === 'local' || m.s === 'cloud').length;
-    const msUnseen = ms.filter((m) => !m.s).length;
-    const shared = v.size && v.transcoded && !(v.removed || []).length ? `（共有用 ${fmtSize(v.size)}・${v.height || ''}p）` : '';
-    const rows = [
-      ['日付', g.date || '—'],
-      ['相手', g.opponent || '—'],
-      ['追加日', addedDay(g)],
-      ['追加した人', uploaderText(g) || '—'],
-      ['長さ', fmtTime(g.duration)],
-      ['クリップ', `${S.db.clips.filter((c) => c.gameId === g.id).length}本`],
-      ['分析のモード', modeText(g)],
-      ['画質', g.width ? `${g.width}×${g.height}` : '—'],
-      ['サイズ', fmtSize(KFRGameSearch.sizeOf(g)) + shared],
-    ];
-    if ((g.parts || []).length) rows.push(['つなげた映像', `${g.parts.length}本`]);
-    rows.push([HERE, `${syncLabel(g).text}${L.fileOk ? '・元ファイルあり' : ''}${st.exists ? `（${fmtSize(st.size || 0)}・Google ドライブ ${st.uploaded ? 'アップロード済み' : 'アップロード待ち'}）` : ''}`]);
-    const lf = localFileNotice(L, !!gameSource(g).url, HERE);
-    if (lf) rows.push(['元ファイル', `${lf.text}。${lf.help}`]);
-    const ready = v.state === 'ready' && v.rel;
-    const r = await modal(`詳細: ${g.title}`, `
-      <dl class="gdetail">${rows.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
-      <h4>みんなに届いているか</h4>
-      ${ms.length ? `<p class="muted small" style="margin:0 0 8px">これまでにアプリを開いたメンバー ${ms.length}人中、届いているのは ${msOk}人です。${msUnseen ? `「未確認」の${msUnseen}人は、この試合を追加してからまだアプリを開いていません（異常ではありません）。` : ''}</p>` : ''}
-      <div class="mlist">${ms.map((m) => `<div class="mrow"><div class="mem"><b>${esc(m.name)}</b><small>${esc(emailText(m.email))}</small></div><span class="bdg ${m.s === 'local' || m.s === 'cloud' ? 'ok' : m.s ? 'warn' : 'sub'}">${esc(SYNC_TEXT[m.s] || m.s || '未確認')}</span><small class="muted">${m.t ? new Date(m.t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</small></div>`).join('') || '<p class="muted small">まだメンバーの情報がありません（各自がアプリを開くと届きます）。</p>'}</div>
-      <p class="muted small">「クラウド」は、再生したところから読み込む状態です（ネット接続が必要）。${window.KFR_WEB ? '' : '速く・ネットなしで見たいときは Finder で映像を右クリック →「オフラインで使用可能にする」。'}メンバーの状態は、各自のアプリが開いているときに更新されます。</p>`,
-    [['close', '閉じる', 'sec'],
-      ...(lf && !window.KFR_PHONE ? [['relink', '元ファイルを選び直す', 'sec']] : []),
-      ...(ready ? [['reveal', window.KFR_WEB ? 'Google ドライブで表示' : 'Finder で表示', '']] : [])], { width: 560 });
-    if (r.act === 'reveal') api.reveal(teamPath(v.rel));
-    if (r.act === 'relink') return relinkGame(g);
-  }
-
   async function more(g, anchor) {
     const n = S.db.clips.filter((c) => c.gameId === g.id).length;
     const L = S.local.games[g.id] || {};
@@ -744,9 +674,7 @@ S.views.library = (() => {
       else send.push({ label: '元の映像を選び直して送り直す…', value: 'reupload' });
     }
     const info = [
-      { label: '試合の情報を編集…', value: 'edit' },
-      { label: '分析の設定…', value: 'gameSettings' },
-      { label: '詳細…', value: 'detail' },
+      { label: '試合の情報・分析の設定・詳細…', value: 'edit' },
     ];
     const video = [];
     if (isAdmin()) video.push({ label: `トリミング${cn ? `（${cn}か所）` : ''}…`, value: 'trim' });
@@ -760,10 +688,8 @@ S.views.library = (() => {
       .flatMap(([head, list]) => (list.length ? [{ head }, ...list] : []));
     if (canRemove(g)) items.push({ sep: true }, { label: 'チームから削除…', value: 'remove' });
     const a = await popMenu(anchor, items);
-    if (a === 'detail') return showDetail(g);
-    if (a === 'edit') return editGame(g);
+    if (a === 'edit') { await openGameSettings(g.id); render(); return; }
     if (a === 'site') return S.views.share.site.toggle('game', g.id);
-    if (a === 'gameSettings') { await openGameSettings(g.id); render(); return; }
     if (a === 'trim') { await openTrimEditor(g.id); render(); return; }
     if (a === 'save') return saveLocal(g);
     if (a === 'unsave') return unsaveLocal(g);
@@ -842,13 +768,18 @@ S.views.library = (() => {
     const g = game(card.dataset.gid);
     if (!g) return;
     if (act.dataset.act === 'open') return openGame(g.id);
-    if (act.dataset.act === 'edit') return editGame(g);
+    if (act.dataset.act === 'edit') return openGameSettings(g.id).then(render);
     if (act.dataset.act === 'relink') return relinkGame(g);
-    if (act.dataset.act === 'detail') return showDetail(g);
+    if (act.dataset.act === 'detail') return openGameSettings(g.id, { section: 'detail' }).then(render);
     if (act.dataset.act === 'resume') return resumeGame(g);
     if (act.dataset.act === 'reselect') return reselectGame(g);
     if (act.dataset.act === 'retry') return retryGame(g);
     if (act.dataset.act === 'more') return more(g, act);
+  });
+  el.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button, a, input, select, textarea')) return;
+    const row = e.target.closest('[data-gid]');
+    if (row) openGame(row.dataset.gid);
   });
 
   // ウィンドウのどこにドロップしても取り込めるように（ドラッグ中は分かりやすく枠を出す）
@@ -890,7 +821,7 @@ S.views.library = (() => {
   setInterval(() => { if (!S.db) return; if (S.tab === 'library' || S.tab === 'analyze') refreshPresent(); else if (S.db.games.some((g) => g.video && (g.video.next || g.video.prev))) finishTrims(); }, 15000);
   api.on('menu', (m) => { if (m === 'import') api.pickVideos().then(importFiles, (err) => toast('ファイルを選ぶ画面を開けませんでした: ' + err.message, 'err', 6000)); });
 
-  return { render, show: () => { render(); keys.select(keys.current()); refreshLocal(); refreshPresent(); }, onKey: keys.onKey, find: keys.find, importFiles, resumeUploads, refreshPresent, finishTrims };
+  return { render, show: () => { render(); keys.select(keys.current()); refreshLocal(); refreshPresent(); }, onKey: keys.onKey, find: keys.find, importFiles, resumeUploads, refreshPresent, finishTrims, saveLocal, unsaveLocal, relinkGame };
 })();
 
-/* kfr-build:2.37.0-web-20261231-225931 */
+/* kfr-build:2.38.0-web-20261231-233854 */
