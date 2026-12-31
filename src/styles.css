@@ -751,6 +751,7 @@ html:not(.web):not(.phone) .gtr .gacts { position: sticky; right: 0; z-index: 1;
 #healthBar .hb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: 8px 16px; font-size: var(--fs-3); line-height: 1.6; border-bottom: 1px solid var(--line); background: var(--panel2); }
 #healthBar .hb.err { background: color-mix(in srgb, var(--red) 16%, transparent); }
 #healthBar .hb.warn { background: color-mix(in srgb, var(--gold) 12%, transparent); }
+#healthBar .hb.go { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 #healthBar .hb-t { flex: 1 1 420px; }
 #healthBar .hb-b { display: flex; gap: var(--sp-2); flex: none; }
 
@@ -1908,4 +1909,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .pb-lost-x:hover { color: var(--dangerfg); background: var(--hover); }
 .pb-place-seg { margin-bottom: 10px; }
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

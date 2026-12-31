@@ -291,4 +291,4 @@ function boot(data) {
 
 startTeam();
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

@@ -97,7 +97,7 @@ const KFRRecords = (() => {
     const blocked = () => R.standin || R.offline || (R.health && R.health.locked);
     const mineKey = () => `${R.folderId}|mine|${R.mineName}`;
     const copyKey = (n) => `cache|${R.folderId}|${n}`;
-    const emptyHealth = () => ({ saveError: '', savedAt: 0, mineNote: null, missing: {}, broken: {}, clock: {}, newer: {}, locked: false, cloud: true, cutOff: false, offline: false });
+    const emptyHealth = () => ({ saveError: '', savedAt: 0, mineNote: null, missing: {}, broken: {}, clock: {}, newer: {}, locked: false, cloud: true, cutOff: false, offline: false, held: false, online: false });
     const health = () => JSON.parse(JSON.stringify(R.health || emptyHealth()));
     let lastHealth = '';
     function healthChanged() {
@@ -354,10 +354,19 @@ const KFRRecords = (() => {
     }
     /** オフラインになった・戻った。戻すのは、他の人の記録を受け取ってから（host.js） */
     function setOffline(v) {
+      if (R.health && R.health.held) v = true; // 保留の間は、ボタンを押すまで戻さない
       if (!R.health || (R.offline === !!v && R.health.offline === !!v)) return;
       R.offline = !!v; R.health.offline = !!v;
       if (v) { R.health.saveError = ''; if (R.dirty) d.emit('saving', { pending: true, local: true }); }
       checkCutOff(() => true);
+      healthChanged();
+    }
+
+    /** 保留（9.4）: held = ボタンを押すまでオフラインのまま使う / online = いまつながるようになっている（ボタンを出す）。やめても、受け取り終わるまではオフラインのまま */
+    function setHold(held, online = false) {
+      if (!R.health) return;
+      R.health.held = !!held; R.health.online = !!(held && online);
+      if (held) setOffline(true);
       healthChanged();
     }
 
@@ -461,7 +470,7 @@ const KFRRecords = (() => {
       return ok;
     }
 
-    return { open, openKept, rejoin, setOffline, write, setName, setMeta, flush, keep, regained, poll, onPost, restoreMember, forgetMember, dismissNote, health, close,
+    return { open, openKept, rejoin, setOffline, setHold, write, setName, setMeta, flush, keep, regained, poll, onPost, restoreMember, forgetMember, dismissNote, health, close,
       /** 今ある変更を必ず送る（帯の「もう一度保存」） */
       get standin() { return R.standin; }, get offline() { return R.offline; },
       sendNow: () => { R.dirty = true; return flush(); },
@@ -471,4 +480,4 @@ const KFRRecords = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = KFRRecords; else window.KFRRecords = KFRRecords;
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

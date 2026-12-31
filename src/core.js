@@ -1387,19 +1387,35 @@ function setHealth(h) {
   if (first && h && h.cloud && h.cloud.dirty) saveBegan(0); // Mac 版: 前に送れなかった変更が残っている
   renderSaveState();
   if (!first && was === S.offline && joined) changed('offline'); // 待っていたこと（途中の送り直しなど）を始める
+  if (h && h.held && h.online && !S.wasOnline && !S.goingOnline) toast('インターネットにつながりました。画面の上の「オンラインに切り替えて同期」を押すまで、このままオフラインで使えます', '', 6000);
+  S.wasOnline = !!(h && h.held && h.online);
   if (first || was === S.offline) return;
   if (!S.offline) OVERLAP.online(Date.now());
   if (!S.offline) {
     const needAuth = !!(window.KFR_WEB && KFR_WEB.tokenOk && !KFR_WEB.tokenOk());
-    toast(needAuth ? 'インターネットにつながりました。画面の上の「続ける」を押すと、オフラインの間の変更をチームに送れます' : 'インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
+    toast(needAuth ? 'インターネットにつながりました。画面の上の「続ける」を押すと、オフラインの間の変更をチームに送れます' : S.goingOnline ? 'オンラインに切り替えました。オフラインの間の変更を、チームに送ります' : 'インターネットにつながりました。オフラインの間の変更を、チームに送ります', '', 6000);
   }
   changed('offline');
+}
+/** 「オンラインに切り替えて同期」（9.4）。戻れなければ、オフラインのまま続ける */
+async function goOnline() {
+  if (S.goingOnline) return;
+  S.goingOnline = true;
+  const p = api.teamGoOnline(); // ウェブ版のサインインの確認は、押した操作の中でしか出せないので、先に呼ぶ
+  renderHealth();
+  let r;
+  try { r = await p; } catch (e) { r = { ok: false, error: e.message }; }
+  S.goingOnline = false;
+  renderHealth();
+  if (r && r.offline) toast('つながりませんでした。オフラインのまま続けます。変更は消えません。少し待ってから、もう一度押してください', 'err', 6000);
+  else if (r && r.error) toast(r.error, 'err', 8000);
 }
 /** オフラインのためにできない操作なら、知らせて true（映像の追加・削除・選手に送る など） */
 function offlineStop(what) {
   if (!S.health || !S.health.cutOff) return false;
   if (S.health.locked) { toast(`${window.KFR_WEB ? 'ページを開き直す' : 'アプリを新しくする'}まで、${what}できません`, 'err', 6000); return true; }
   if (!S.offline) { toast('Google ドライブにつないでいるところです。数秒待ってから、もう一度試してください', '', 5000); return true; }
+  if (S.health.held && S.health.online) { toast(`オフラインの間は、${what}できません。画面の上の「オンラインに切り替えて同期」を押してから、もう一度試してください`, 'err', 6000); return true; }
   toast(`オフラインの間は、${what}できません。インターネットにつながってから、もう一度試してください`, 'err', 6000);
   return true;
 }
@@ -1441,7 +1457,10 @@ function healthItems() {
   const here = HERE;
   const out = [...handoverItems(), ...setupBannerItems()];
   const btn = (act, label, sec = true) => `<button class="btn sm${sec ? ' sec' : ''}" data-health="${act}">${label}</button>`;
-  if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>コード・ラベル・クリップ・プレイリストの変更は${here}に保存し、インターネットにつながったら自動でチームに送ります（閉じても消えません。次に開いたときに送ります）。` });
+  // オフラインの保留（9.4）: つながっても自動では戻さない。ボタンを押すまでオフラインのまま使える
+  if (S.goingOnline) out.push({ kind: 'info', html: '<b>オンラインに切り替えています…</b>ほかの人の変更を受け取ってから、オフラインの間の変更を送ります。' });
+  else if (h.offline && h.held && h.online) out.push({ kind: 'go', html: `<b>インターネットにつながりました。</b>いまはオフラインのまま使っています。ボタンを押すと、${here}に保存した変更をチームに送り、ほかの人の変更を受け取ります。`, btns: btn('online', 'オンラインに切り替えて同期', false) });
+  else if (h.offline) out.push({ kind: 'info', html: `<b>オフラインで使っています。</b>${here}に保存した試合映像の視聴と、クリップの作成・編集ができます。変更は${here}に保存します（閉じても消えません）。インターネットにつながったら、ここに「オンラインに切り替えて同期」のボタンが出ます。` });
   if (h.saveError && !(h.offline && h.cloud)) out.push({ kind: 'err', html: `<b>チームのフォルダに保存できていません</b>（${esc(h.saveError)}）。${h.unkept ? `${here}の控えにも書けていないので、<b>保存できるまでこの画面を閉じないでください</b>。` : `変更は${here}に控えてあり、保存できしだい送ります。`}${h.cloud ? 'インターネットにつながっているか確かめてください。' : 'Google ドライブ（パソコン版）が動いているか確かめてください。'}`, btns: btn('flush', 'もう一度保存', false) });
   const upd = btn('update', window.KFR_WEB ? '開き直す' : 'アップデートを確かめる', false);
   if (h.locked) out.push({ kind: 'err', html: `<b>チームの記録が新しい形になりました。${window.KFR_WEB ? 'ページを開き直して' : 'アプリを新しくして'}ください。</b>この版ではチームに保存しません。${window.KFR_WEB ? 'この画面でのこれからの変更は残らないことがあります。' : `変更は${here}に控えてあり、新しいアプリで開くと送ります。`}`, btns: upd });
@@ -1505,7 +1524,7 @@ function saveStateOf(h, { pending, failed, auth, savedAt, receivedAt, now } = {}
   ].filter(Boolean).join('。');
   if (h.locked) return { k: 'err', t: '保存を止めています', help: '画面の上の案内を見てください' };
   if (h.unkept || failed || (h.saveError && !(h.offline && h.cloud))) return { k: 'err', t: '保存できていません', help: h.unkept || failed ? '保存できるまで、この画面を閉じないでください' : `変更は${here}に控えてあります。保存できしだい送ります` };
-  if (h.offline) return { k: 'off', t: 'オフライン', sub: '（控えに保存）', help: `変更は${here}に控えてあります。閉じても消えません。インターネットにつながったら送ります。${fresh}` };
+  if (h.offline) return { k: 'off', t: 'オフライン', sub: '（控えに保存）', help: `変更は${here}に控えてあります。閉じても消えません。${h.held && h.online ? '画面の上の「オンラインに切り替えて同期」を押すと送ります' : 'インターネットにつながったら、画面の上のボタンで送れます'}。${fresh}` };
   if (auth && (pending || h.cutOff)) return { k: 'off', t: '確認待ち', sub: '（控えに保存）', help: `変更は${here}に控えてあります。「続ける」を押すと送ります` };
   if (h.cutOff) return { k: 'busy', t: 'つないでいます…', help: `変更は${here}に控えてあります。つながったら送ります` };
   if (pending) return { k: 'busy', t: '保存中…', help: '「保存済み」になるまで、少し待ってから閉じてください' };
@@ -1551,6 +1570,7 @@ document.addEventListener('click', async (e) => {
   const [act, f] = [b.dataset.health.split(':')[0], b.dataset.health.slice(b.dataset.health.indexOf(':') + 1)];
   try {
     if (act === 'flush') { const ok = await api.teamFlush(); toast(ok ? 'チームのフォルダに保存しました' : 'まだ保存できません。しばらくして、もう一度試してください', ok ? '' : 'err'); }
+    if (act === 'online') await goOnline();
     if (act === 'note') await api.teamDismissNote();
     if (act === 'setup' && S.views.settings) S.views.settings.open('setup');
     if (act === 'setupDismiss') {
@@ -1671,4 +1691,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

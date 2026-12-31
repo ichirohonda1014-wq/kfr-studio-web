@@ -859,4 +859,4 @@ S.views.playlists = (() => {
   return { show: render, hide: () => { saveCaption(false); clearPlReel(); if (L.player) L.player.pause(); L.playing = false; }, onKey, find: () => L.stage === 'list' && keys.find(), open: (id) => { if (L.cur !== id) { L.cur = id; L.now = null; L.sel = null; L.capState = ''; L.capCid = ''; } L.autoStart = !L.now; L.stage = 'edit'; } };
 })();
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

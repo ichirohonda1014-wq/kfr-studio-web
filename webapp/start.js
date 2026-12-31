@@ -281,6 +281,7 @@ function renderRetry(me, msg, reload = false, again = openTeam) {
 async function leaveOk(title, body, okLabel) {
   const busy = activeJobs().length;
   if (!(await confirmBox(title, `${busy ? `進んでいる作業（${busy}件。アップロードなど）は途中で止まります。` : ''}${body}`, okLabel, ''))) return false;
+  if (S.health && S.health.held && S.health.online) await api.teamGoOnline().catch(() => {}); // オフラインの間の変更を、離れる前に送る
   return (await api.teamFlush()) || confirmBox('送れていない変更があります', 'いまは Google ドライブに送れません。変更はこの端末に残り、次に同じアカウントでこのチームを開いたときに送ります。このまま進めますか？', '進める', '');
 }
 /** 別のチームのフォルダを開く（右上のメニュー） */
@@ -326,7 +327,7 @@ async function shareGuide() {
  */
 function autoRenew(me) {
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden || KFR_WEB.tokenOk() || KFR_WEB.state().dirty || S.tab !== 'library' || $('#layer').childElementCount) return;
+    if (document.hidden || S.offline || KFR_WEB.tokenOk() || KFR_WEB.state().dirty || S.tab !== 'library' || $('#layer').childElementCount) return;
     if (Object.values(JOBS).some((j) => ['running', 'queued'].includes(j.state)) || (window.KFR_CONV && KFR_CONV.busy())) return;
     KFR_WEB.silentSignIn(me.email);
   });
@@ -399,13 +400,17 @@ async function startTeam() {
   // 前に開いたことがあれば、この端末の控えですぐ開き、つなぐのは裏で行う。つながらないときも同じように開ける（オフライン）
   const full = sessionStorage.getItem('kfr.full'); sessionStorage.removeItem('kfr.full'); // 控えで開いてうまくいかなかった後の1回
   if (me && me.email && !full) {
-    const offline = !KFR_WEB.tokenOk() && !(await KFR_WEB.reachable());
+    // オフラインのまま閉じたとき（保留。9.4）は、つながっていても控えで開く。サインインは「オンラインに切り替えて同期」を押したときに確かめる
+    const held = KFR_WEB.holding();
+    const offline = held || (!KFR_WEB.tokenOk() && !(await KFR_WEB.reachable()));
     if (KFR_WEB.tokenOk() || offline) {
       const kept = await KFR_WEB.openKept(me, offline).catch((e) => { console.warn('kept', e); return null; });
       if (kept) return openTeam(me, kept);
-      if (offline) return renderOffline();
+      if (held) KFR_WEB.dropHold();
+      if (offline && !(await KFR_WEB.reachable())) return renderOffline();
     }
   }
+  if (full) KFR_WEB.dropHold();
   if (me && me.email && KFR_WEB.tokenOk()) {
     KFR_WEB.prefetch(); // 誰かを確かめている間に、フォルダの一覧を聞き始める
     try { const who = await KFR_WEB.whoAmI(); if (who.email === me.email) { await openTeam(me); return; } } catch (_) {}
@@ -415,4 +420,4 @@ async function startTeam() {
   renderSignIn();
 }
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */

@@ -171,7 +171,7 @@
     });
   }
   // 合言葉の期限が近いときは、画面を触ったついでに更新する（Safari は操作の中でないと画面を出せない）
-  const renewSoon = () => { if (H.token && Date.now() > H.exp - 5 * 60e3 && !H.waiting.length && Date.now() - (H.renewAt || 0) > 60e3) { H.renewAt = Date.now(); signIn(false); } };
+  const renewSoon = () => { if (!H.held && H.token && Date.now() > H.exp - 5 * 60e3 && !H.waiting.length && Date.now() - (H.renewAt || 0) > 60e3) { H.renewAt = Date.now(); signIn(false); } };
   document.addEventListener('pointerdown', renewSoon, true);
   document.addEventListener('keydown', (e) => { if (!e.repeat && !['Meta', 'Shift', 'Alt', 'Control'].includes(e.key)) renewSoon(); }, true);
   /** 画面のファイルを全部、この端末に取り置く（オフラインでも開けるように。sw.js の keep） */
@@ -509,7 +509,12 @@
       const wait = document.hasFocus() && Date.now() - lastActiveAt < ACTIVE_WINDOW_MS ? ACTIVE_POLL_MS : POLL_MS;
       if (Date.now() - lastPollAt >= wait) poll();
     }, ACTIVE_POLL_MS);
-    H.linkTimer = setInterval(() => { if (!document.hidden) comeBack(); }, 4000);
+    H.linkTimer = setInterval(() => {
+      if (document.hidden) return;
+      H.offFor = H.rec && H.rec.offline && !H.held ? (H.offFor || 0) + LINK_MS : 0; // 画面が隠れている間・スリープの間は数えない
+      if (H.offFor >= HOLD_MS) startHold();
+      comeBack();
+    }, LINK_MS);
     if (!H.watching) {
       H.watching = true;
       document.addEventListener('visibilitychange', () => { if (!document.hidden) { noteActive(); comeBack(); poll(); } else { H.rec.keep(); flush(); } });
@@ -527,6 +532,42 @@
    *  - つなぎ終わるまで（linked が false の間）は Google ドライブに何も書かない。つながったら、先に受け取ってから送る
    */
   const SNAP = 'snap|';
+  /*
+   * オフラインの保留（9.4。Mac 版の main.js と同じ）: オフラインが HOLD_MS 続いたら、つながっても自動では戻さず、
+   * 「オンラインに切り替えて同期」を押すまでオフラインのまま使う。この端末に覚え（kfr.hold = チームのフォルダ）、開き直しても続ける。
+   * 保留の間は、つながるかどうかだけを確かめる（受け取らず、送らない）
+   */
+  const HOLD = 'kfr.hold';
+  const HOLD_MS = 15000, LINK_MS = 4000;
+  const holding = () => { const v = LS.get(HOLD, ''); return !!v && v === cfg('folderId'); };
+  const dropHold = () => { localStorage.removeItem(HOLD); H.held = false; H.offFor = 0; };
+  function startHold() {
+    if (!H.rec || H.leaving || H.rec.health().locked) return;
+    H.held = true; H.offFor = 0;
+    LS.set(HOLD, H.folderId);
+    H.rec.setHold(true);
+  }
+  /** 保留をやめてつなぎ直す: 受け取ってから送る（comeBack）。つながらなければ保留に戻す */
+  async function release() {
+    const rec = H.rec;
+    dropHold(); rec.setHold(false);
+    for (let i = 0; i < 150 && coming; i++) await new Promise((r) => setTimeout(r, 100)); // 続いている確認が終わるのを待つ
+    await comeBack();
+    if (rec.offline || rec.standin) { startHold(); return { ok: false, offline: true }; }
+    return { ok: await flush() };
+  }
+  /** 「オンラインに切り替えて同期」（利用者の操作の中で呼ぶ。サインインの期限が切れていれば、ここで確認の画面を出す） */
+  let goingOnline = null;
+  const goOnline = () => (goingOnline = goingOnline || (async () => {
+    if (!H.rec || !H.held) return { ok: true };
+    if (!tokenOk() && !(await signIn(false))) return { ok: false, error: H.authError || 'サインインを確かめられませんでした。少し待ってから、もう一度押してください' };
+    return release();
+  })().finally(() => { goingOnline = null; }));
+  // 同じブラウザのほかのタブで保留になった・ボタンで戻した
+  window.addEventListener('storage', (e) => {
+    if (e.key !== HOLD || !H.rec || H.leaving) return;
+    if (holding()) { if (!H.held) startHold(); } else if (H.held) release();
+  });
   const saveSnap = () => BK.put(SNAP + H.folderId, { email: H.email, dirIds: H.dirIds, team: H.team, rel2id: H.rel2id, meta: H.meta });
   /** 控えで開く。開けなければ null */
   async function openKept(me, offline) {
@@ -540,6 +581,8 @@
     const r = await rec.openKept({ me, folderId, machine, offline });
     if (!r) return null;
     H.rec = rec;
+    H.held = holding(); H.offFor = 0;
+    if (H.held) { rec.setHold(true); r.health = rec.health(); }
     sendMeta();
     return { dir: TEAM_DIR, team: H.team, files: r.files, mine: r.mine, me: r.me, health: r.health };
   }
@@ -552,6 +595,12 @@
     coming = true;
     const rec = H.rec;
     try {
+      if (H.held) {
+        const ok = await reachable();
+        if (ok) loadGis(); // ボタンを押したときに、サインインの確認をすぐ出せるように
+        if (H.held) rec.setHold(true, ok);
+        return;
+      }
       if (!(await reachable())) return rec.setOffline(true);
       loadGis();
       if (!tokenOk()) { if (rec.standin) rec.setOffline(false); if (!H.waiting.length) emit('auth', { ok: false, expired: true }); return; }
@@ -711,11 +760,11 @@
       return { email: H.email, name: r.user.displayName || '' };
     },
     savedMe: () => LS.get('kfr.me', null),
-    emit, canPick: () => canPick(), findTeams, sharedDrives, makeTeam, making, openKept, reachable, keepPage,
+    emit, canPick: () => canPick(), findTeams, sharedDrives, makeTeam, making, openKept, holding, dropHold, reachable, keepPage,
     /** 控えで開いた画面が出そろった後に、裏でつなぎ始める（先に始めると、届いた変更を画面が受け取れない） */
     link: () => { watch(); comeBack(); },
     /** 開くチームのフォルダを変える（この端末に覚える） */
-    setFolder: (id) => { localStorage.setItem('kfr.folderId', id); H.folderId = ''; },
+    setFolder: (id) => { dropHold(); localStorage.setItem('kfr.folderId', id); H.folderId = ''; },
     folderId: () => cfg('folderId'),
     /** 違うアカウントでサインインしたとき: その合言葉だけを忘れる */
     forgetToken: () => { H.token = ''; H.exp = 0; H.email = ''; localStorage.removeItem('kfr.token'); sessionStorage.removeItem('kfr.token'); },
@@ -735,7 +784,7 @@
     async sending(gameId) { if (!navigator.locks || !navigator.locks.query) return false; const q = await navigator.locks.query(); return q.held.some((l) => l.name === 'kfr-up-' + gameId); },
     signOut() {
       // この端末のサインインだけを消す（2026-12-22 本多の決定）。Google の許可まで取り消すと、同じ人のほかの端末や Mac 版まで切れることがあるため
-      H.leaving = true;
+      H.leaving = true; dropHold();
       sessionStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.token'); localStorage.removeItem('kfr.me');
       H.token = ''; H.exp = 0;
       // 取り置き（ほかの人の記録・サムネイル）は、この端末に残さない。自分の記録の控えは残す
@@ -1319,6 +1368,7 @@
     teamSetOwner: setOwner,
     // 画面の上の帯（記録の状態）から呼ばれるもの（records.js）
     teamHealth: async () => (H.rec ? H.rec.health() : null),
+    teamGoOnline: () => goOnline(),
     teamFlush: async () => (H.rec ? H.rec.sendNow() : true),
     teamDismissNote: async () => H.rec.dismissNote(),
     teamRestoreMember: async (f) => H.rec.restoreMember(f),
@@ -1425,4 +1475,4 @@
   };
 })();
 
-/* kfr-build:2.36.0-web-20261231-215659 */
+/* kfr-build:2.37.0-web-20261231-225931 */
