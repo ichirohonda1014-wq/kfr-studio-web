@@ -150,8 +150,8 @@ function metaFrom(j) {
 }
 
 async function proxy(req, id, clientId) {
+  if (id.startsWith('saved-')) return savedMedia(req, id.slice(6)); // この端末に保存した映像（情報の受け渡しに頼らない）
   const m = await metaOf(id, clientId);
-  if (m.savedName) return savedMedia(req, m); // この端末に保存した映像: OPFSから必要な部分だけ渡す（blob URLはSafariで大きな映像の途中再生が遅い）
   if (m.stamp && /^image\//.test(m.type) && !req.headers.get('range')) return image(id, m, () => media(req, id, m, clientId));
   return media(req, id, m, clientId);
 }
@@ -234,7 +234,14 @@ async function videoStream(id, stamp, size, start, end, open) {
 }
 
 /** この端末に保存した映像（OPFSのkfr-saved）を、Rangeで必要な部分だけ渡す */
-async function savedMedia(req, { size, type, savedName }) {
+async function savedMedia(req, gameId) {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('kfr-saved');
+  let f = null;
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === 'file' && name.startsWith(gameId + '-')) { f = await h.getFile(); break; }
+  }
+  if (!f) return new Response('', { status: 404 });
+  const size = f.size;
   const rh = req.headers.get('range') || '';
   const mm = /bytes=(\d*)-(\d*)/.exec(rh);
   let start = 0, end = size - 1;
@@ -243,10 +250,8 @@ async function savedMedia(req, { size, type, savedName }) {
     else { start = +mm[1] || 0; if (mm[2] !== '') end = Math.min(+mm[2], size - 1); }
   }
   if (size && start >= size) return new Response('', { status: 416, headers: { 'content-range': `bytes */${size}` } });
-  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('kfr-saved');
-  const f = await (await dir.getFileHandle(savedName)).getFile();
   const part = f.slice(start, end + 1);
-  const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) };
+  const headers = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) };
   if (mm) headers['content-range'] = `bytes ${start}-${end}/${size}`;
   return new Response(part.stream ? part.stream() : part, { status: mm ? 206 : 200, headers });
 }

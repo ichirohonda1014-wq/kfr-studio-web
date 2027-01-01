@@ -1019,4 +1019,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.38.1-web-20270101-141425 */
+/* kfr-build:2.38.2-web-20270101-142044 */

@@ -351,6 +351,8 @@
       if (Date.now() - x.at > 5 * 60e3) { delete H.recent[rel]; continue; }
       map[rel] = x.id; meta[x.id] = x.meta;
     }
+    // この端末に保存した映像の情報（saved-…）は一覧の取り直しで消さない
+    for (const [k, v] of Object.entries(H.meta || {})) if (k.startsWith('saved-')) meta[k] = v;
     H.rel2id = map; H.meta = meta;
     sendMeta();
     return map;
@@ -1479,4 +1481,4 @@
   };
 })();
 
-/* kfr-build:2.38.1-web-20270101-141425 */
+/* kfr-build:2.38.2-web-20270101-142044 */

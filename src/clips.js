@@ -1327,4 +1327,4 @@ S.views.clips = (() => {
   return { show, hide: () => { saveCaption(false); if (C.player) C.player.pause(); clearPrevReel(); }, onKey, find: () => !C.zoom && keys.find() };
 })();
 
-/* kfr-build:2.38.1-web-20270101-141425 */
+/* kfr-build:2.38.2-web-20270101-142044 */
