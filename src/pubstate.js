@@ -43,4 +43,4 @@
   else root.KFRPubState = KFRPubState;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.38.0-web-20261231-233854 */
+/* kfr-build:2.38.1-web-20270101-141425 */

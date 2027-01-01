@@ -146,11 +146,12 @@ function metaFrom(j) {
   let type = /^(video|image)\//.test(j.mimeType || '') ? j.mimeType : guess;
   // .mov（video/quicktime）は Chrome が再生しないので mp4 として渡す（中の形は同じで、Safari・Chrome とも再生できる）
   if (type === 'video/quicktime') type = 'video/mp4';
-  return { size: +j.size || 0, type, stamp: j.stamp || '' };
+  return { size: +j.size || 0, type, stamp: j.stamp || '', savedName: j.savedName || '' };
 }
 
 async function proxy(req, id, clientId) {
   const m = await metaOf(id, clientId);
+  if (m.savedName) return savedMedia(req, m); // この端末に保存した映像: OPFSから必要な部分だけ渡す（blob URLはSafariで大きな映像の途中再生が遅い）
   if (m.stamp && /^image\//.test(m.type) && !req.headers.get('range')) return image(id, m, () => media(req, id, m, clientId));
   return media(req, id, m, clientId);
 }
@@ -230,4 +231,22 @@ async function videoStream(id, stamp, size, start, end, open) {
     cancel() { if (net) net.cancel().catch(() => {}); },
   }, { highWaterMark: 0 });
   return { body, from };
+}
+
+/** この端末に保存した映像（OPFSのkfr-saved）を、Rangeで必要な部分だけ渡す */
+async function savedMedia(req, { size, type, savedName }) {
+  const rh = req.headers.get('range') || '';
+  const mm = /bytes=(\d*)-(\d*)/.exec(rh);
+  let start = 0, end = size - 1;
+  if (mm) {
+    if (mm[1] === '' && mm[2] !== '') start = Math.max(0, size - +mm[2]);
+    else { start = +mm[1] || 0; if (mm[2] !== '') end = Math.min(+mm[2], size - 1); }
+  }
+  if (size && start >= size) return new Response('', { status: 416, headers: { 'content-range': `bytes */${size}` } });
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('kfr-saved');
+  const f = await (await dir.getFileHandle(savedName)).getFile();
+  const part = f.slice(start, end + 1);
+  const headers = { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) };
+  if (mm) headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  return new Response(part.stream ? part.stream() : part, { status: mm ? 206 : 200, headers });
 }

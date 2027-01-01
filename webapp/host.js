@@ -830,6 +830,10 @@
   })().catch((e) => console.warn('saved', e)));
   function useSaved(id, x, f) {
     const k = addLocal(new File([f], x.name, { type: 'video/mp4' })); // .mov も mp4 として渡す（sw.js と同じ理由）
+    // 再生はblob URLでなく、Service WorkerがOPFSからRangeで渡す形にする（Safariは大きなblobの途中再生・シークが遅い）
+    H.meta = H.meta || {};
+    H.meta[`saved-${id}`] = { size: x.size, mimeType: 'video/mp4', name: x.name, savedName: x.name };
+    LOCAL[k].url = `media/saved-${id}`;
     LOCAL[k].asIs = true;
     return (H.localGames[id] = { file: k, fileOk: true, playable: true, savedFrom: x.rel });
   }
@@ -1475,4 +1479,4 @@
   };
 })();
 
-/* kfr-build:2.38.0-web-20261231-233854 */
+/* kfr-build:2.38.1-web-20270101-141425 */
