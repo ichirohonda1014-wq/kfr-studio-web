@@ -1431,6 +1431,10 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-page { height: 100%; display: flex; flex-direction: column; }
 .pb-bar, .pb-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .pb-tools { gap: var(--sp-1); padding: 6px 16px; background: var(--panel2); }
+.pdf-secs { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
+.pdf-secs-h { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+.pdf-secs-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-0); }
+.pdf-sec.l2 { padding-left: 1.6em; }
 .pb-bar .btn.on, .pb-tools .btn.on { background: var(--selbg); color: var(--text); border-color: var(--navy2); }
 .pb-tsep { flex: none; width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .pb-tbtn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 30px; padding: 0; }
@@ -1555,6 +1559,8 @@ body.padwin.off .padwin-off { display: grid; place-items: center; position: fixe
 .pb-media b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pb-media small { flex: 1 1 0; min-width: 40px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .pb-media em { font-style: normal; color: var(--goldt); }
+.pb-mgrp-b { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pb-mgrp-b b { flex: none; } .pb-mgrp-b small { flex: 1 1 0; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .pb-play { flex: none; font-style: normal; font-size: var(--fs-3); color: var(--link); }
 .pb-play.pb-gone { color: var(--muted); }
 .pb-more { flex: 1 0 100%; padding-left: 22px; }
@@ -1929,4 +1935,4 @@ html.phone #saveState b { min-width: 0; overflow: hidden; text-overflow: ellipsi
 .pb-lost-x:hover { color: var(--dangerfg); background: var(--hover); }
 .pb-place-seg { margin-bottom: 10px; }
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

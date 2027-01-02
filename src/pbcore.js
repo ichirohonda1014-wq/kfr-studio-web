@@ -764,12 +764,87 @@
   /** 文字（長さ len）の後ろに、次の行（styles next）をつなげたときの書式 */
   const joinStyles = (styles, len, next) => normalizeStyles([...normalizeStyles(styles, len), ...normalizeStyles(next).map((r) => ({ ...r, s: r.s + len, e: r.e + len }))]);
 
-  const KFRPlaybook = { parseReelUrl, clipReel, isReelClip, reelLabel, detectShortcut, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces,
+  // ---- 続けて入れた映像・図のまとまり（2027-01-02 川野辺の指定: たたんで1行にする） ----
+  /**
+   * 続けて入れた映像・図（1つでも。間に文章がなく、字下げが同じ）のまとまり。[{ start, end, ids, play, video }]
+   * start・end は list の位置（end は含まない）。play は図の数、video は映像（クリップ・プレイリスト・Instagram）の数
+   */
+  function mediaRuns(list) {
+    const out = [];
+    for (let i = 0; i < list.length;) {
+      if (!isMedia(list[i])) { i++; continue; }
+      let j = i + 1;
+      while (j < list.length && isMedia(list[j]) && indentOf(list[j]) === indentOf(list[i])) j++;
+      if (j - i >= 1) { // 1つでもたたむ（2027-01-02 川野辺の指定）
+        const rows = list.slice(i, j), play = rows.filter((b) => b.t === 'play').length;
+        out.push({ start: i, end: j, ids: rows.map((b) => b.id), play, video: rows.length - play });
+      }
+      i = j;
+    }
+    return out;
+  }
+  /** まとまりの短い名前（例: 映像2本・図1枚） */
+  const runLabel = (r) => [r.video ? `映像${r.video}本` : '', r.play ? `図${r.play}枚` : ''].filter(Boolean).join('・');
+
+  // ---- PDF に出す見出しを選ぶ（2027-01-02 川野辺の指定。見出し1・2まで選べる。最初は全部選んだ状態） ----
+  const PRE = '__pre'; // 最初の見出しより前の行
+
+  /**
+   * PDF で選べる見出しの一覧。[{ id, lv: 1|2, text, parent }]（見出し2の parent は上の見出し1。なければ ''）。
+   * 最初の見出しより前に行があれば、先頭に { id: '__pre', lv: 1, text: '' } を置く
+   */
+  function pdfOutline(list) {
+    const out = [];
+    let h1 = '', any = false;
+    for (const x of list) {
+      if (isHead(x) && lvOf(x) <= 2) {
+        if (lvOf(x) === 1) h1 = x.id;
+        out.push({ id: x.id, lv: lvOf(x), text: x.text || '', parent: lvOf(x) === 2 ? h1 : '' });
+        any = true;
+      } else if (!any && !out.some((o) => o.id === PRE)) out.unshift({ id: PRE, lv: 1, text: '', parent: '' });
+    }
+    return out;
+  }
+
+  /**
+   * 選んだ見出しの中の行だけにする。行は、上にある見出し1と見出し2の両方が選ばれているときに出す
+   * （見出し1を外すと中の見出し2も出ない。見出し1の直下で見出し2より前の行は、見出し1だけで決まる）
+   */
+  function pdfPick(list, picked) {
+    const on = (id) => picked.has(id);
+    let h1 = PRE, h2 = '';
+    return list.filter((x) => {
+      if (isHead(x) && lvOf(x) === 1) { h1 = x.id; h2 = ''; }
+      else if (isHead(x) && lvOf(x) === 2) h2 = x.id;
+      return on(h1) && (!h2 || on(h2));
+    });
+  }
+
+  /**
+   * PDF: 中身（文章・図）のない見出しを外す。見出しは、次の同じ段かそれより上の見出しまでに中身の行があれば残す
+   * （映像の行を外した後に、見出しだけのページができないように）
+   */
+  function pruneEmptyHeads(list) {
+    const keep = new Array(list.length).fill(true);
+    for (let i = 0; i < list.length; i++) {
+      if (!isHead(list[i])) continue;
+      const lv = lvOf(list[i]);
+      let has = false;
+      for (let k = i + 1; k < list.length; k++) {
+        if (isHead(list[k]) && lvOf(list[k]) <= lv) break;
+        if (!isHead(list[k]) && (isMedia(list[k]) || (list[k].text || '').trim())) { has = true; break; }
+      }
+      keep[i] = has;
+    }
+    return list.filter((x, i) => keep[i]);
+  }
+
+  const KFRPlaybook = { mediaRuns, runLabel, parseReelUrl, clipReel, isReelClip, reelLabel, detectShortcut, isMedia, mediaOf, mediaRow, linksOf, locate, moveLinks, splitLinks, joinLinks, addLink, pieces,
     STYLE_COLORS, STYLE_BGS, stylesOf, applyStyle, styleAt, moveStyles, splitStyles, joinStyles,
-    bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
+    pdfOutline, pdfPick, pruneEmptyHeads, PDF_PRE: PRE, bodyEnd, hiddenIds, forPlayers, keepHidden, activeHeadingId, coachStateOf, matchBook, MAX_LV, MAX_INDENT, UL_STYLES, OL_STYLES, STEP, MIN_GAP, isHead, isBody, isText, lvOf, indentOf, listOf, listStyleOf, formatMarker, listMarkers, byOrder, blocksOf, endOf, foldEndOf, withInside, shift, setLevel, setList, toggleList, place, move, stepTarget,
     visible, parentsOf, findIn, findAll, undecidedIn, undecided, stepHit, linesFromText, linesFromHtml, propose };
   if (typeof module === 'object' && module.exports) module.exports = KFRPlaybook;
   else root.KFRPlaybook = KFRPlaybook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

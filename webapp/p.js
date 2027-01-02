@@ -603,6 +603,26 @@
     var curLv = 0, under = doc.map(function (r) { if (r.t === 'h') { curLv = r.lv || 1; return 0; } return curLv; });
     var secs = sections(b.id, doc);
     var tocMode = false, findOpen = false;
+    // 続けて入れた映像・図（1つでも。間に文章がなく字下げが同じ）は、たたんで1行にする（src/pbcore.js mediaRuns と同じ決まり）。押すと開く
+    var runOf = {}, runs = {}, gopen = {};
+    (function () {
+      for (var i = 0; i < doc.length;) {
+        if (doc[i].t !== 'v') { i++; continue; }
+        var j = i + 1;
+        while (j < doc.length && doc[j].t === 'v' && (doc[j].i || 0) === (doc[i].i || 0)) j++;
+        if (j - i >= 1) { // 1つでもたたむ
+          var play = 0, titles = [];
+          for (var k = i; k < j; k++) { runOf[k] = i; if (doc[k].k === 'play') play++; if (doc[k].title) titles.push(doc[k].title); }
+          runs[i] = { n: j - i, play: play, titles: titles };
+        }
+        i = j;
+      }
+    })();
+    var runHtml = function (i) {
+      var r = runs[i], lbl = [r.n - r.play ? '映像' + (r.n - r.play) + '本' : '', r.play ? '図' + r.play + '枚' : ''].filter(Boolean).join('・');
+      var cls = (under[i] >= 2 ? ' u' + under[i] : '') + (doc[i].i ? ' i' + Math.min(2, Math.max(0, Math.round(doc[i].i))) : '');
+      return '<button type="button" class="p-dv p-mgrp' + cls + '" data-mg="' + i + '" aria-expanded="false"><i>▸</i><b>' + esc(lbl) + '</b><small>' + esc(r.titles.slice(0, 3).join(' ・ ')) + (r.titles.length > 3 ? ' ほか' + (r.titles.length - 3) : '') + '</small></button>';
+    };
 
     var heads = doc.map(function (r, i) { return { r: r, i: i }; }).filter(function (x) { return x.r.t === 'h' && x.r.lv <= 3; });
     app.innerHTML = '<div class="p-stick" id="dTop"><div class="p-top"><button class="back" id="pBack">‹ 一覧</button><div class="ttl">' + esc(b.title || 'プレーブック') + '</div>' +
@@ -620,7 +640,7 @@
         var c = r.t === 'v' ? strip(Object.assign({}, r, { _u: u }), i + '.v')
           : r.t === 'h' ? '<div class="p-dh h' + r.lv + '" data-h="' + i + '">' + fbtn + markHtml(r) + '<span class="p-ht">' + body(r, i) + '</span><em></em></div>'
           : '<div class="p-dp' + uCls + (r.i ? ' i' + r.i : '') + '">' + fbtn + markHtml(r) + '<span class="p-pt">' + (body(r, i) || '<br>') + '</span></div>';
-        return '<div class="p-dr" id="dr' + i + '">' + c + (r.more || []).map(function (m, n) { return strip(Object.assign({}, m, { _u: u }), i + '.m.' + n); }).join('') + '</div>';
+        return '<div class="p-dr" id="dr' + i + '">' + (runs[i] ? runHtml(i) : '') + c + (r.more || []).map(function (m, n) { return strip(Object.assign({}, m, { _u: u }), i + '.m.' + n); }).join('') + '</div>';
       }).join('') + '</div><button class="p-unread" id="dUn" style="display:none"></button>';
     var $ = function (id) { return document.getElementById(id); };
     var closeVideo = function () { if (!box) return; if (playing) { playing.stop(); playing = null; } stopPlayer(); box.parentNode.removeChild(box); box = null; now = ''; unread(); };
@@ -629,6 +649,7 @@
     /** i 行目が見えるように、上の見出しと親の行を開く。self: i 行目の中身も開く */
     var reveal = function (i, self) {
       for (var k = 0; k <= i; k++) if (ends[k] > i && shut[k] && (k < i || self)) { delete shut[k]; }
+      if (runOf[i] != null) gopen[runOf[i]] = 1;
     };
     /** 開いている見出し・入れ子リストに合わせて、行を出す・隠す */
     var draw = function () {
@@ -636,7 +657,12 @@
       doc.forEach(function (r, i) {
         var el = $('dr' + i), only = filtering(), off = only ? !find.show[i] : i < hide, has = ends[i] > i + 1, closed = shut[i];
         if (only) { closed = true; for (var k = i + 1; k < ends[i] && closed; k++) if (find.show[k]) closed = false; }
+        var mg = runOf[i] != null && !only ? runOf[i] : null, mgShut = mg != null && !gopen[mg];
+        if (mgShut && i !== mg) off = true; // たたんだまとまりは、最初の行の「▸ 映像2本・図1枚」だけ出す
         el.style.display = off ? 'none' : '';
+        el.classList.toggle('mg-shut', mgShut && i === mg);
+        if (i === mg) { var gb = el.querySelector('[data-mg]'); if (gb) { gb.firstChild.textContent = mgShut ? '\u25b8' : '\u25be'; gb.setAttribute('aria-expanded', mgShut ? 'false' : 'true'); } }
+        if (mgShut && box && box.parentNode === el) closeVideo();
         if (off && box && box.parentNode === el) closeVideo();
         var fb = el.querySelector('[data-fold]');
         if (fb) {
@@ -733,7 +759,7 @@
       note.firstChild.textContent = !n ? '見つかりませんでした。別の言葉で探してください' : find.only ? '該当箇所だけ表示しています' : '全文を表示しています';
       note.lastChild.style.display = n ? '' : 'none';
       note.lastChild.textContent = find.only ? '前後も表示' : '該当箇所だけ表示';
-      doc.forEach(function (r, i) { $('dr' + i).className = 'p-dr' + (n && find.hits[find.at] === i ? ' now' : ''); });
+      doc.forEach(function (r, i) { $('dr' + i).classList.toggle('now', !!(n && find.hits[find.at] === i)); });
     };
     /** 今の行（at）を画面に出す。畳んだ見出し・リストの中なら開く */
     var showHit = function () {
@@ -745,7 +771,7 @@
     var repaint = function (i) {
       var r = doc[i], el = $('dr' + i), t = el.querySelector('.p-ht, .p-pt');
       if (t) t.innerHTML = body(r, i) || (r.t === 'p' ? '<br>' : '');
-      Array.prototype.forEach.call(el.querySelectorAll('.p-dv'), function (x) {
+      Array.prototype.forEach.call(el.querySelectorAll('.p-dv[data-v]'), function (x) {
         var name = refOf(x.getAttribute('data-v')).title || '映像'; x.querySelector('b').innerHTML = piece(name, 0, name.length, hitsIn(name));
       });
     };
@@ -800,7 +826,7 @@
           if (!ok) { host.firstChild.textContent = '図を開けませんでした。通信を確かめるか、スマホのブラウザを新しくしてください'; return; }
           playing = window.KFRPlayView.make(window.KFRPlayCore, window.KFRPlayDraw, r.board, { onEnd: function () {
             markRead(b.id, r.m[0]);
-            Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) { var rf = refOf(x.getAttribute('data-v')); if (rf && rf.k === 'play' && SEEN[rf.m[0]]) x.lastChild.textContent = '✓'; });
+            Array.prototype.forEach.call(app.querySelectorAll('.p-dv[data-v]'), function (x) { var rf = refOf(x.getAttribute('data-v')); if (rf && rf.k === 'play' && SEEN[rf.m[0]]) x.lastChild.textContent = '✓'; });
             marks();
           } });
           host.innerHTML = ''; host.appendChild(playing.el); playing.play();
@@ -816,7 +842,7 @@
       });
       box = document.createElement('div'); box.className = 'p-dbox'; el.appendChild(box); now = id;
       startPlayer({ title: r.title || '映像', message: '', items: items, back: false, bid: b.id, rows: rows, kind: r.k, close: closeVideo, seen: function () {
-        Array.prototype.forEach.call(app.querySelectorAll('.p-dv'), function (x) {
+        Array.prototype.forEach.call(app.querySelectorAll('.p-dv[data-v]'), function (x) {
           var rf = refOf(x.getAttribute('data-v')); if (!rf || rf.k === 'reel' || rf.k === 'play') return;
           var c = clipsOf(rf); x.lastChild.textContent = c.length && c.every(function (y) { return SEEN[y.it.key]; }) ? '✓' : '';
         });
@@ -861,6 +887,15 @@
         var oi = +(only.getAttribute('data-fold') || only.getAttribute('data-h')), oh = find.hits.indexOf(oi);
         find.only = false; if (oh >= 0) find.at = oh;
         reveal(oi, true); draw(); findBar(); goTo($('dr' + oi));
+        return;
+      }
+      var mgb = e.target.closest('[data-mg]');
+      if (mgb) {
+        var gi = +mgb.getAttribute('data-mg');
+        if (gopen[gi]) { delete gopen[gi]; draw(); return; }
+        gopen[gi] = 1; draw();
+        // 1つだけのまとまりは、開くと同時に再生する（押す回数を増やさない）
+        if (runs[gi] && runs[gi].n === 1) { var one = $('dr' + gi) && $('dr' + gi).querySelector('[data-v]'); if (one) openVideo(one.getAttribute('data-v')); }
         return;
       }
       if (f) {
@@ -1244,4 +1279,4 @@
   start();
 })();
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

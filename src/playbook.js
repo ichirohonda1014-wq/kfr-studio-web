@@ -51,12 +51,13 @@
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
   const stored = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
   /** 畳んだ見出しは、この端末に冊ごとに覚える（記録には書かない） */
-  let look = { folded: new Set() };
+  let look = { folded: new Set(), mopen: new Set() };
   function loadLook() {
     let o = {}; try { o = JSON.parse(stored('kfr.pb.' + V.book) || '{}'); } catch (_) {}
-    look = { folded: new Set(Array.isArray(o.folded) ? o.folded : []) };
+    look = { folded: new Set(Array.isArray(o.folded) ? o.folded : []), mopen: new Set(Array.isArray(o.mopen) ? o.mopen : []) };
   }
-  const saveLook = () => store('kfr.pb.' + V.book, JSON.stringify({ folded: [...look.folded].filter(block) }));
+  // mopen: 開いた「続けて入れた映像・図のまとまり」（最初の行の ID。まとまりは最初はたたむ）
+  const saveLook = () => store('kfr.pb.' + V.book, JSON.stringify({ folded: [...look.folded].filter(block), mopen: [...look.mopen].filter(block) }));
 
   let keys = null; // 一覧のキー操作（build で作る）
   function openBook(id) {
@@ -217,7 +218,20 @@
   }
 
   // ------------------------------------------------------------------ 描く
-  const vis = () => PB.visible(blocks(), 0, look.folded);
+  /** 見える行。続けて入れた映像・図（2つ以上）は、たたんでいれば最初の行だけにして、その行にまとまりを付ける（PB.mediaRuns） */
+  const vis = () => {
+    const all = blocks(), out = PB.visible(all, 0, look.folded);
+    const runs = new Map(PB.mediaRuns(all).map((r) => [r.ids[0], r]));
+    if (!runs.size) return out;
+    const drop = new Set();
+    for (const v of out) {
+      const r = runs.get(v.b.id); if (!r) continue;
+      const open = look.mopen.has(v.b.id);
+      v.mrun = r; v.inside = true; v.folded = !open;
+      if (!open) for (const id of r.ids.slice(1)) drop.add(id);
+    }
+    return drop.size ? out.filter((v) => !drop.has(v.b.id)) : out;
+  };
   const shown = () => vis().map((v) => v.b);
   const mark = (text) => esc(text).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
   /** ranges の所だけ wrap で包む。包む・包まないどちらの文字も inner で描く（下線・「（未定）」・探した文字を重ねる） */
@@ -462,10 +476,11 @@
     renderDoc(); renderToc(); renderTools(); renderFind();
   }
 
-  function rowClass({ b, under }, hid) {
+  function rowClass(v, hid) {
+    const { b, under } = v;
     const lk = PB.listOf(b);
     const kind = PB.isHead(b) ? `pb-h pb-h${PB.lvOf(b)}` : `pb-p pb-u${under}${PB.isBody(b) ? ` pb-i${PB.indentOf(b)}` : PB.isMedia(b) ? ` pb-media pb-i${PB.indentOf(b)}` : ' pb-other'}`;
-    return `pb-row ${kind}${lk ? ` pb-list pb-list-${lk}` : ''}${hid.has(b.id) ? ' pb-co' : ''}${b.coachOnly ? ' pb-co1' : ''}${V.sel.has(b.id) ? ' pb-sel' : b.id === V.now ? ' pb-now' : ''}`;
+    return `pb-row ${kind}${v.mrun && v.folded ? ' pb-mgrp' : ''}${lk ? ` pb-list pb-list-${lk}` : ''}${hid.has(b.id) ? ' pb-co' : ''}${b.coachOnly ? ' pb-co1' : ''}${V.sel.has(b.id) ? ' pb-sel' : b.id === V.now ? ' pb-now' : ''}`;
   }
   function newRow(id) {
     const r = { el: document.createElement('div'), cls: '', html: undefined, lost: '', fold: null, mk: '' };
@@ -506,12 +521,15 @@
       const links = PB.isText(v.b) ? linksNow(v.b) : [];
       const styles = PB.isText(v.b) ? stylesNow(v.b) : [];
       if (!(V.ed && V.now === v.b.id)) {
-        const html = PB.isText(v.b) ? inkOf(v.b.text || '', links, styles, v.b.id) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b), v.b.id) : 'この版では表示できない行です';
+        const html = v.mrun && v.folded ? runHtml(v.mrun, all) : PB.isText(v.b) ? inkOf(v.b.text || '', links, styles, v.b.id) : PB.isMedia(v.b) ? stripHtml(PB.mediaOf(v.b), v.b.id) : 'この版では表示できない行です';
         if (html !== r.html) r.t.innerHTML = r.html = html;
       }
       renderLost(r, PB.locate(V.ed && V.now === v.b.id ? plainOf(V.ed) : v.b.text || '', links).lost);
       const fold = !v.inside ? '' : v.folded ? '▸' : '▾';
-      if (fold !== r.fold) { r.f.textContent = r.fold = fold; r.f.setAttribute('aria-label', v.folded ? '開く' : '畳む'); r.f.classList.toggle('pb-none', !fold); }
+      if (fold !== r.fold) {
+        r.f.textContent = r.fold = fold; r.f.setAttribute('aria-label', v.folded ? '開く' : '畳む'); r.f.classList.toggle('pb-none', !fold);
+        if (fold) r.f.setAttribute('aria-expanded', String(!v.folded)); else r.f.removeAttribute('aria-expanded'); // 読み上げに開閉を伝える
+      }
     }
     // 並べる。書いている行は動かさず（動かすとカーソルが外れる）、そこから上下へ順に合わせる
     const els = list.map((v) => V.rows.get(v.b.id).el);
@@ -596,7 +614,21 @@
         + `<button class="pb-fold${has.has(b.id) ? '' : ' pb-none'}" data-pb="fold" aria-label="${shut ? '開く' : '畳む'}">${shut ? '▸' : '▾'}</button><span>${mk ? `<b class="pb-tmk">${esc(mk)}</b> ` : ''}${esc(b.text || '（名前のない見出し）')}</span>${cnt ? `<em class="pb-fcnt" title="畳んでいる行 ${cnt}行">+${cnt}</em>` : ''}${hid.has(b.id) ? '<small title="選手サイトに出しません">コーチ</small>' : ''}</div>`;
     }).join('') || '<p class="muted small pad">見出しを書くと、ここに一覧が出ます。</p>');
   }
-  function targets() { return V.sel.size ? blocks().filter((b) => V.sel.has(b.id)).map((b) => b.id) : V.now && block(V.now) ? [V.now] : []; }
+  function targets() {
+    const ids = V.sel.size ? blocks().filter((b) => V.sel.has(b.id)).map((b) => b.id) : V.now && block(V.now) ? [V.now] : [];
+    // たたんだ映像・図のまとまりを選んだときは、中の全部を選んだ扱い（消す・動かすが最初の1つだけに効かないように）
+    const runs = PB.mediaRuns(blocks()).filter((r) => r.ids.length > 1 && !look.mopen.has(r.ids[0]) && ids.includes(r.ids[0]));
+    if (!runs.length) return ids;
+    const set = new Set(ids); for (const r of runs) for (const id of r.ids) set.add(id);
+    return blocks().filter((b) => set.has(b.id)).map((b) => b.id);
+  }
+  /** ids の行を含む映像・図のまとまりを開く（入れた直後・動かした直後・探して当たったとき。隠れて分からなくならないように） */
+  function openRuns(ids) {
+    let n = 0;
+    for (const r of PB.mediaRuns(blocks())) if (!look.mopen.has(r.ids[0]) && r.ids.some((id) => ids.includes(id))) { look.mopen.add(r.ids[0]); n++; }
+    if (n) saveLook();
+    return n;
+  }
   function renderTools() {
     const all = blocks(), ids = targets(), one = ids.length === 1 ? block(ids[0]) : null, hid = PB.hiddenIds(all);
     const lv = !one ? -1 : PB.isHead(one) ? PB.lvOf(one) : PB.isBody(one) ? 0 : -1;
@@ -740,7 +772,9 @@
   }
   /** この行が隠れていたら、出るように開く */
   function reveal(id) {
-    const b = block(id); if (!b || shown().some((x) => x.id === id)) return;
+    const b = block(id); if (!b) return;
+    const ran = openRuns([id]); // たたんだまとまりの中なら開く
+    if (!ran && shown().some((x) => x.id === id)) return;
     for (const p of PB.parentsOf(blocks(), id)) look.folded.delete(p);
     saveLook(); render();
   }
@@ -1187,6 +1221,7 @@
       if (!p) return toast(a === 'back' ? 'これより上には動かせません' : 'これより下には動かせません');
       save(p);
     }
+    if ((a === 'up' || a === 'down' || a === 'back' || a === 'fwd') && ids.some((id) => PB.isMedia(block(id))) && openRuns(ids)) render();
     const had = V.ed;
     if (!V.sel.size) reveal(ids[0]);
     if (had) had.focus({ preventScroll: true });
@@ -1376,123 +1411,174 @@
     HISTORY.commit();
     if (b) openBook(b.id);
   }
-  /** 印刷・PDF出力用の HTML を組み立てる */
-  function buildPdfHtml(b, { includeCoach = false, includeToc = true, landscape = false, fontSize = 'normal' } = {}) {
+  /**
+   * PDF の HTML（Mac は printToPDF、ウェブは印刷画面）。2027-01-02 川野辺の指定で、部の Play Book（Google ドキュメント）の形に合わせる:
+   * 表紙（題名だけ）→ 目次（ページ数つき）→ 本文は見出しごとに改ページせず続けて流す。各ページの上に「冊の名前  日付 更新」、下にページ番号。
+   * プレーの図は小さいフレームを横に並べて真ん中に置き、下に題名。映像の行は入れない
+   */
+  function buildPdfHtml(b, { includeCoach = false, includeToc = true, landscape = false, fontSize = 'normal', picked = null, pageOf = null } = {}) {
     const all = PB.blocksOf(S.db.pbBlocks, b.id);
     const hid = PB.hiddenIds(all);
-    const list = includeCoach ? all.filter((x) => PB.isText(x) || PB.isMedia(x)) : PB.forPlayers(all);
+    const shown = includeCoach ? all.filter((x) => PB.isText(x) || PB.isMedia(x)) : PB.forPlayers(all);
+    // 選んだ見出し1・2の中だけ。映像（クリップ・プレイリスト・Instagram）の行は紙では見られないので入れない。プレーの図だけ残す
+    // 中身のなくなった見出しは外す（PB.pruneEmptyHeads）
+    const list = PB.pruneEmptyHeads((picked ? PB.pdfPick(shown, picked) : shown).filter((x) => !PB.isMedia(x) || x.t === 'play'));
     const markers = PB.listMarkers(list);
-    const fs = fontSize === 'small' ? '10pt' : fontSize === 'large' ? '12.5pt' : '11pt';
+    const fs = fontSize === 'small' ? '9.5pt' : fontSize === 'large' ? '12pt' : '10.5pt';
     const heads = list.filter((x) => PB.isHead(x) && PB.lvOf(x) <= 3);
-    const now = new Date();
-    const dateStr = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+    const upd = new Date(Math.max(b.updatedAt || 0, ...all.map((x) => x.updatedAt || 0)) || Date.now()); // 最後に書き換えた日
+    const dateStr = `${upd.getFullYear()}/${String(upd.getMonth() + 1).padStart(2, '0')}/${String(upd.getDate()).padStart(2, '0')}`;
+    const cssStr = (t) => `"${String(t).replace(/["\\\n]/g, ' ')}"`;
     const fmtText = (x) => {
       const text = x.text || '';
       const links = PB.locate(text, PB.linksOf(x)).on;
       const styles = PB.stylesOf(x);
       const renderPlain = (s) => esc(s).replace(/[（(]未定[）)]/g, '<mark>$&</mark>');
-      return layer(links, (h) => `<span class="lnk">${h}<i>[映像]</i></span>`,
+      return layer(links, (h) => h, // 文字に付けた映像の印も出さない
         layer(styles, (h, st) => `<span class="${styleCls(st, 's')}">${h}</span>`,
           (s, e) => renderPlain(text.slice(s, e))))(0, text.length);
     };
-    const mediaCard = (x) => {
+    const figure = (x) => {
       const m = PB.mediaOf(x), info = infoOf(m) || m;
-      if (m.k === 'play') {
-        const frames = info.play ? info.play.data.steps.map((st, i) => `<figure><img src="${courtImg(info.play, i, 420)}"><figcaption>${i + 1}${st.notes ? ` ${esc(st.notes)}` : ''}</figcaption></figure>`).join('') : '';
-        return `<div class="mcard play"><span class="mbdg">プレーの図</span><b>${esc(info.play ? info.title : GONE_PLAY)}</b>${frames ? `<div class="frames">${frames}</div>` : ''}</div>`;
-      }
-      const kLabel = m.k === 'playlist' ? `プレイリスト${info.n ? `・${info.n}本` : ''}` : (m.k === 'reel' || info.reel) ? reelLabel(info.reel) : 'クリップ';
-      return `<div class="mcard"><span class="mbdg">▶ ${esc(kLabel)}</span><b>${esc(info.title || KIND[m.k] || '映像')}</b></div>`;
+      if (!info.play) return `<div class="fig"><div class="cap muted">${esc(GONE_PLAY)}</div></div>`;
+      const steps = info.play.data.steps;
+      const frames = steps.map((st, i) => `<figure><figcaption>${steps.length > 1 ? `Frame ${i + 1}` : ''}${st.notes ? `${steps.length > 1 ? ' ' : ''}${esc(st.notes)}` : ''}</figcaption><img src="${courtImg(info.play, i, 360)}" alt=""></figure>`).join('');
+      return `<div class="fig n${Math.min(steps.length, 5)}"><div class="frames">${frames}</div>${info.title ? `<div class="cap">${esc(info.title)}</div>` : ''}</div>`;
     };
-    let curLv = 0;
+    let curLv = 0, first = true;
     const bodyHtml = list.map((x) => {
       const co = includeCoach && hid.has(x.id);
-      const co1 = includeCoach && !!x.coachOnly;
       const mk = markers.get(x.id) || '';
       const mkHtml = mk ? `<span class="mk">${esc(mk)}</span>` : '';
-      const coTag = co1 ? '<span class="cotag">コーチだけ</span>' : '';
+      const coTag = includeCoach && x.coachOnly ? '<span class="cotag">コーチだけ</span>' : '';
       if (PB.isHead(x)) {
         const lv = PB.lvOf(x); curLv = lv;
-        return `<div class="row h h${lv}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
+        const rule = lv === 1 && !first; first = false;
+        return `<div class="row h h${lv}${rule ? ' rule' : ''}${co ? ' co' : ''}" data-id="${esc(x.id)}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
       }
-      const u = curLv;
-      if (PB.isMedia(x)) {
-        return `<div class="row media u${u} i${PB.indentOf(x)}${co ? ' co' : ''}">${mediaCard(x)}${coTag}</div>`;
-      }
-      const ind = PB.indentOf(x);
-      return `<div class="row p u${u} i${ind}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
+      first = false;
+      if (PB.isMedia(x)) return `<div class="row media${co ? ' co' : ''}">${figure(x)}${coTag}</div>`;
+      return `<div class="row p u${curLv} i${PB.indentOf(x)}${co ? ' co' : ''}">${mkHtml}<span class="tx">${fmtText(x) || '&nbsp;'}</span>${coTag}</div>`;
     }).join('');
     const tocHtml = includeToc && heads.length ? `
       <section class="toc">
-        <h2>目次</h2>
+        <div class="toc-t">${esc(b.name || 'プレーブック')}</div>
         <ul>${heads.map((x) => {
-          const mk = markers.get(x.id);
-          return `<li class="tl${PB.lvOf(x)}${includeCoach && hid.has(x.id) ? ' co' : ''}">${mk ? `<span class="mk">${esc(mk)}</span> ` : ''}${esc(x.text || '（名前のない見出し）')}</li>`;
+          const mk = markers.get(x.id), pn = pageOf && pageOf.get(x.id);
+          return `<li class="tl${PB.lvOf(x)}${includeCoach && hid.has(x.id) ? ' co' : ''}"><span class="tt">${mk ? `${esc(mk)} ` : ''}${esc(x.text || '（名前のない見出し）')}</span><span class="dots"></span><span class="pn">${pn || ''}</span></li>`;
         }).join('')}</ul>
       </section>` : '';
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(b.name || 'プレーブック')}</title>
 <style>
-@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 14mm 14mm 16mm; }
+@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 18mm 16mm 16mm;
+  @top-right { content: ${cssStr(`${b.name || 'プレーブック'}  ${dateStr} 更新`)}; font-size: 8pt; color: #444; }
+  @bottom-center { content: counter(page); font-size: 9pt; color: #444; } }
+@page cover { @top-right { content: none; } @bottom-center { content: none; } }
 * { box-sizing: border-box; }
-body { margin: 0; color: #161C2C; background: #fff; font: ${fs}/1.62 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.head { border-bottom: 2px solid #174A86; padding-bottom: 8px; margin-bottom: 14px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.head h1 { margin: 0; font-size: 1.7em; line-height: 1.3; color: #0E2346; }
-.head .meta { font-size: 0.8em; color: #566078; text-align: right; white-space: nowrap; }
-.head .ktag { display: inline-block; padding: 1px 7px; border-radius: 99px; background: #E9EFF9; color: #174A86; font-weight: 700; margin-right: 6px; }
-.head .ktag.stock { background: #FFF2CC; color: #7B5800; }
-.toc { margin-bottom: 16px; padding: 10px 14px; border: 1px solid #D5DCE8; border-radius: 6px; background: #F8FAFD; break-after: page; page-break-after: always; }
-.toc h2 { margin: 0 0 8px; font-size: 1.15em; color: #174A86; border-bottom: 1px solid #D5DCE8; padding-bottom: 4px; }
+body { margin: 0; color: #111; background: #fff; font: ${fs}/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.cover { page: cover; min-height: ${landscape ? '160mm' : '245mm'}; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 28px; break-after: page; page-break-after: always; }
+.cover h1 { margin: 0; font-size: 1.7em; font-weight: 500; line-height: 1.4; }
+.cover .sub { font-size: 1.15em; }
+.cover .note { font-size: 0.85em; color: #555; }
+.toc { break-after: page; page-break-after: always; font-size: 0.92em; }
+.toc-t { font-weight: 700; margin-bottom: 8px; }
 .toc ul { list-style: none; margin: 0; padding: 0; }
-.toc li { padding: 2px 0; font-size: 0.92em; }
-.toc li.tl1 { font-weight: 700; margin-top: 4px; color: #0E2346; }
-.toc li.tl2 { padding-left: 14px; font-weight: 600; color: #24324E; }
-.toc li.tl3 { padding-left: 28px; color: #4A5670; }
-.toc li.co { color: #7A6220; }
-.row { display: flex; align-items: flex-start; gap: 6px; padding: 2px 4px; position: relative; }
-.row.h { font-weight: 700; break-after: avoid; page-break-after: avoid; }
-.row.h1 { font-size: 1.45em; line-height: 1.35; margin: 18px 0 6px; padding-bottom: 3px; border-bottom: 1.5px solid #B4C1D8; color: #0E2346; }
-.row.h2 { font-size: 1.2em; line-height: 1.4; margin: 12px 0 4px; padding-left: 16px; border-left: 3px solid #174A86; color: #162B52; }
-.row.h3 { font-size: 1.05em; line-height: 1.45; margin: 8px 0 2px; padding-left: 30px; border-left: 2px solid #9FB2D1; color: #1E2E4A; }
-.row.h4 { font-size: 0.98em; line-height: 1.45; margin: 5px 0 2px; padding-left: 44px; color: #364561; }
-.row.u1 { padding-left: 10px; }
-.row.u2 { padding-left: 24px; border-left: 1px solid #DCE3F0; margin-left: 6px; }
-.row.u3 { padding-left: 38px; border-left: 1px solid #DCE3F0; margin-left: 18px; }
-.row.u4 { padding-left: 52px; border-left: 1px solid #DCE3F0; margin-left: 30px; }
-.row.i1 { margin-left: 16px; }
-.row.i2 { margin-left: 32px; }
-.row.u2.i1 { margin-left: 22px; } .row.u2.i2 { margin-left: 38px; }
-.row.u3.i1 { margin-left: 34px; } .row.u3.i2 { margin-left: 50px; }
-.row.u4.i1 { margin-left: 46px; } .row.u4.i2 { margin-left: 62px; }
-.mk { flex: none; min-width: 1.4em; text-align: right; color: #566078; font-weight: 600; font-variant-numeric: tabular-nums; }
+.toc li { display: flex; align-items: baseline; gap: 4px; padding: 1px 0; break-inside: avoid; }
+.toc li .tt { flex: none; max-width: 80%; }
+.toc li .dots { flex: 1; border-bottom: 1px dotted #777; transform: translateY(-3px); min-width: 12px; }
+.toc li .pn { flex: none; min-width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.toc li.tl2 { padding-left: 1.2em; } .toc li.tl3 { padding-left: 2.4em; }
+.toc li.co .tt { color: #7A6220; }
+.row { display: flex; align-items: flex-start; gap: 4px; padding: 1px 0; position: relative; }
+.row.h { font-weight: 700; break-after: avoid; page-break-after: avoid; break-inside: avoid; }
+.row.h1 { font-size: 1.3em; line-height: 1.4; margin: 14px 0 8px; }
+.row.h1.rule { border-top: 1px solid #999; padding-top: 18px; margin-top: 20px; }
+.row.h2 { font-size: 1.12em; line-height: 1.45; margin: 14px 0 4px; }
+.row.h3 { font-size: 1.02em; line-height: 1.45; margin: 10px 0 2px; }
+.row.h4 { font-size: 0.98em; margin: 6px 0 2px; }
+.row.p { orphans: 2; widows: 2; }
+.row.i1 { margin-left: 1.6em; } .row.i2 { margin-left: 3.2em; }
+.mk { flex: none; min-width: 1.3em; text-align: right; }
 .tx { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.lnk { text-decoration: underline; text-decoration-color: #2A5FA8; text-underline-offset: 2px; }
-.lnk i { font-style: normal; font-size: 0.78em; color: #1D5BBF; margin-left: 2px; text-decoration: none; }
 .s-b { font-weight: 700; } .s-u { text-decoration: underline; text-underline-offset: 2px; }
 .s-tc-red { color: #c0282f; } .s-tc-orange { color: #b85814; } .s-tc-gold { color: #8c6b00; } .s-tc-green { color: #1d7a42; } .s-tc-blue { color: #1a5bb8; } .s-tc-purple { color: #6e3fb3; } .s-tc-muted { color: #5f6b83; }
 .s-bg-yellow { background: #fff0a8; } .s-bg-green { background: #ccf2da; } .s-bg-blue { background: #cce2ff; } .s-bg-pink { background: #ffd6e6; } .s-bg-orange { background: #ffe0c2; } .s-bg-purple { background: #e6d6ff; }
-mark { background: #FFF099; color: #1B1B1B; padding: 0 2px; border-radius: 2px; }
-.row.co { background: #FFFDF2; border-left: 3px solid #D4A100 !important; }
+mark { background: #FFF099; color: #1B1B1B; padding: 0 2px; }
+.row.co { background: #FFFDF2; box-shadow: inset 3px 0 0 #D4A100; padding-left: 6px; }
 .cotag { flex: none; font-size: 0.72em; font-weight: 700; color: #8A6500; border: 1px solid #D4A100; border-radius: 99px; padding: 0 6px; margin-left: 6px; }
-.row.media { padding-top: 3px; padding-bottom: 3px; break-inside: avoid; page-break-inside: avoid; }
-.mcard.play { display: block; } .frames { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; } .frames figure { margin: 0; width: 31%; break-inside: avoid; } .frames img { width: 100%; }
-.mcard { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid #C5D1E5; border-radius: 6px; background: #F5F8FD; font-size: 0.9em; }
-.mbdg { font-size: 0.82em; font-weight: 700; color: #174A86; }
+.row.media { justify-content: center; margin: 8px 0 10px; break-inside: avoid; page-break-inside: avoid; }
+.fig { width: 100%; text-align: center; }
+.frames { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
+.frames figure { margin: 0; width: 18.5%; break-inside: avoid; }
+.fig.n1 figure { width: 36%; } .fig.n2 figure { width: 30%; } .fig.n3 figure { width: 25%; } .fig.n4 figure { width: 22%; }
+.frames figcaption { font-size: 0.62em; line-height: 1.3; min-height: 1.3em; color: #333; overflow-wrap: anywhere; }
+.frames img { width: 100%; display: block; border: 0.5px solid #999; }
+.fig .cap { margin-top: 4px; font-size: 0.9em; }
+.muted { color: #777; }
 </style></head><body>
-<header class="head">
+<section class="cover">
   <h1>${esc(b.name || '名前のない冊')}</h1>
-  <div class="meta"><span class="ktag${bookKind(b) === 'stock' ? ' stock' : ''}">${esc(kindLabel(bookKind(b)))}</span>出力日: ${dateStr}${includeCoach ? ' ・ コーチ用メモ含む' : ''}</div>
-</header>
+  <div class="sub">${esc(dateStr)} 更新</div>
+  ${includeCoach || picked ? `<div class="note">${[includeCoach ? 'コーチ用メモ含む' : '', picked ? '一部の見出しだけ' : ''].filter(Boolean).join('・')}</div>` : ''}
+</section>
 ${tocHtml}
-<main>${bodyHtml || '<p style="color:#667085">出力する行がありません。</p>'}</main>
+<main>${bodyHtml || '<p class="muted">出力する行がありません。</p>'}</main>
 </body></html>`;
+  }
+  /**
+   * PDF のページ割りを見積もる。PDF と同じ HTML を、印刷の幅の見えない枠に並べ、上から行を詰めていく
+   * （図・見出し・文章の行は途中で切らない。見出しは次の行と離さない）。→ { pageOf: Map(見出しID→ページ), total } か null。
+   * ページ番号は表紙を1として数える（PDF の下の番号と同じ）
+   */
+  function measurePages(html, landscape) {
+    const MM = 96 / 25.4, w = Math.round((landscape ? 297 : 210) * MM - 32 * MM), ph = Math.floor((landscape ? 210 : 297) * MM - 34 * MM);
+    return new Promise((resolve) => {
+      const fr = document.createElement('iframe');
+      fr.style.cssText = `position:fixed;left:-10000px;top:0;width:${w}px;height:${ph}px;border:0;visibility:hidden`;
+      const finish = (m) => { try { fr.remove(); } catch (_) {} resolve(m); };
+      const t = setTimeout(() => finish(null), 8000);
+      fr.onload = async () => {
+        try {
+          const d = fr.contentDocument;
+          await Promise.all([...d.images].map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
+          const main = d.querySelector('main'), toc = d.querySelector('.toc');
+          const rows = [...main.children];
+          const tops = rows.map((el) => el.getBoundingClientRect().top), end = main.getBoundingClientRect().bottom;
+          let page = 1 + (toc ? Math.max(1, Math.ceil(toc.scrollHeight / ph)) : 0) + 1, used = 0; // 表紙・目次の次から
+          const out = new Map();
+          rows.forEach((el, k) => {
+            const h = (k + 1 < rows.length ? tops[k + 1] : end) - tops[k];
+            const nextH = k + 1 < rows.length ? ((k + 2 < rows.length ? tops[k + 2] : end) - tops[k + 1]) : 0;
+            const need = el.classList.contains('h') ? h + Math.min(nextH, ph / 3) : h; // 見出しは次の行と一緒に
+            if (used > 0 && used + need > ph) { page++; used = 0; }
+            if (el.dataset.id) out.set(el.dataset.id, page);
+            used += h;
+            while (used > ph) { page++; used -= ph; } // 1ページより長い行
+          });
+          clearTimeout(t); finish({ pageOf: out, total: page });
+        } catch (_) { clearTimeout(t); finish(null); }
+      };
+      fr.srcdoc = html;
+      document.body.appendChild(fr);
+    });
   }
   async function exportPdf(bookId) {
     flush();
     const b = get('playbooks', bookId || V.book); if (!b) return;
     const all = PB.blocksOf(S.db.pbBlocks, b.id);
     const coachN = PB.hiddenIds(all).size;
+    // 出す見出し（見出し1・2）。最初は全部選んだ状態。「コーチだけ」の見出しも並べ、含めないときは PDF で自然に抜ける
+    const outline = PB.pdfOutline(all.filter((x) => PB.isText(x) || PB.isMedia(x)));
+    const hidAll = PB.hiddenIds(all);
+    const secHtml = outline.length ? `
+      <div class="pdf-secs">
+        <div class="pdf-secs-h"><b>出す見出し</b><span class="muted small" id="pdfSecN"></span><span class="hspacer"></span>
+          <button type="button" class="btn xs sec" data-pdfall="1">すべて選ぶ</button><button type="button" class="btn xs sec" data-pdfall="0">すべて外す</button></div>
+        <div class="pdf-secs-list">${outline.map((o) => `<label class="ck pdf-sec l${o.lv}"${o.parent ? ` data-parent="${esc(o.parent)}"` : ''}><input type="checkbox" name="sec_${esc(o.id)}" data-sec="${esc(o.id)}" checked><span>${o.id === PB.PDF_PRE ? '（最初の見出しより前の文章）' : esc(o.text || '（名前のない見出し）')}${hidAll.has(o.id) ? ' <span class="muted small">コーチだけ</span>' : ''}</span></label>`).join('')}</div>
+      </div>` : '';
     const r = await modal('PDF で書き出し', `
-      <p class="muted small" style="margin-bottom:10px">「${esc(b.name || '名前のない冊')}」を印刷・配布しやすい PDF にまとめます。</p>
+      <p class="muted small" style="margin-bottom:10px">「${esc(b.name || '名前のない冊')}」を、表紙・目次付きの PDF にまとめます。本文は見出しで改ページせずに続けて並べます（映像は入りません。プレーの図は入ります）。</p>
+      ${secHtml}
       <label class="ck"><input type="checkbox" name="toc" checked><span>先頭に目次ページを付ける</span></label>
       <label class="ck"><input type="checkbox" name="coach"><span>「コーチだけ」の行も含める${coachN ? `（${coachN}行）` : ''}</span></label>
       <div class="row2" style="margin-top:10px">
@@ -1500,10 +1586,50 @@ ${tocHtml}
         <label class="fld"><span>文字の大きさ</span><select name="size"><option value="small">小さめ</option><option value="normal" selected>標準</option><option value="large">大きめ</option></select></label>
       </div>
       ${window.KFR_WEB ? '<p class="muted small">ウェブ版では印刷画面が開きます。送信先で「PDFに保存」を選んでください。</p>' : ''}`,
-      [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB ? '印刷・PDF画面を開く' : 'PDF を保存…', '']]);
+      [['cancel', 'キャンセル', 'sec'], ['ok', window.KFR_WEB ? '印刷・PDF画面を開く' : 'PDF を保存…', '']], {
+        width: 560,
+        onOpen: (dlg) => {
+          const boxes = () => [...dlg.querySelectorAll('[data-sec]')];
+          let seq = 0, tm = 0;
+          const count = () => {
+            const n = dlg.querySelector('#pdfSecN'); if (!n) return;
+            const onIds = boxes().filter((c) => c.checked).map((c) => c.dataset.sec), all = onIds.length === boxes().length;
+            const v = (q) => dlg.querySelector(`[name="${q}"]`) || {};
+            const label = all ? '（すべて）' : `（${onIds.length} / ${boxes().length}）`;
+            n.textContent = label;
+            if (!onIds.length && boxes().length) return;
+            // 実際に並べてページ数を数える（少し待ってから。続けて押したときは最後の1回だけ）
+            clearTimeout(tm);
+            const my = ++seq;
+            tm = setTimeout(async () => {
+              const land = v('dir').value === 'landscape';
+              const o = { includeCoach: !!v('coach').checked, includeToc: !!v('toc').checked, landscape: land, fontSize: v('size').value || 'normal', picked: all ? null : new Set(onIds) };
+              const m = await measurePages(buildPdfHtml(b, o), land);
+              if (my === seq && m) n.textContent = `${label} ・ およそ ${m.total} ページ`;
+            }, 250);
+          };
+          dlg.addEventListener('change', (e) => {
+            const c = e.target.closest('[data-sec]'); if (!c) { count(); return; } // 目次・コーチだけを変えたときもページ数を出し直す
+            const id = c.dataset.sec;
+            // 見出し1を外す・選ぶと中の見出し2も同じに。見出し2を選んだら上の見出し1も選ぶ
+            for (const k of dlg.querySelectorAll(`.pdf-sec[data-parent="${CSS.escape(id)}"] input`)) k.checked = c.checked;
+            const par = c.closest('.pdf-sec').dataset.parent;
+            if (c.checked && par) { const p = dlg.querySelector(`[data-sec="${CSS.escape(par)}"]`); if (p) p.checked = true; }
+            count();
+          });
+          dlg.addEventListener('click', (e) => { const a = e.target.closest('[data-pdfall]'); if (!a) return; for (const c of boxes()) c.checked = a.dataset.pdfall === '1'; count(); });
+          count();
+        },
+      });
     if (r.act !== 'ok') return;
+    const picks = outline.filter((o) => r.vals['sec_' + o.id]).map((o) => o.id);
+    if (outline.length && !picks.length) return toast('出す見出しを1つ以上選んでください', 'err');
+    const picked = picks.length === outline.length ? null : new Set(picks);
     const landscape = r.vals.dir === 'landscape';
-    const html = buildPdfHtml(b, { includeCoach: !!r.vals.coach, includeToc: !!r.vals.toc, landscape, fontSize: r.vals.size || 'normal' });
+    const opt = { includeCoach: !!r.vals.coach, includeToc: !!r.vals.toc, landscape, fontSize: r.vals.size || 'normal', picked };
+    // 1回並べて見出しのページを数え、目次にページ番号を入れてから書き出す
+    const meas = opt.includeToc ? await measurePages(buildPdfHtml(b, opt), landscape) : null, pageOf = meas && meas.pageOf;
+    const html = buildPdfHtml(b, { ...opt, pageOf });
     try {
       const saved = await api.exportPlaybookPdf({ title: b.name || 'playbook', html, landscape });
       if (!saved) return;
@@ -1524,6 +1650,15 @@ ${tocHtml}
   // ------------------------------------------------------------------ 押す・選ぶ
   function toggleFold(id) {
     flush();
+    if (PB.mediaRuns(blocks()).some((r) => r.ids[0] === id)) { // 続けて入れた映像・図のまとまり
+      const opening = !look.mopen.has(id);
+      if (opening) look.mopen.add(id); else look.mopen.delete(id);
+      closeVideo(); saveLook(); render();
+      // 1つだけのまとまりは、開くと同時に再生する（押す回数を増やさない。図はそのまま見える）
+      const one = block(id);
+      if (opening && one && PB.mediaRuns(blocks()).some((r) => r.ids[0] === id && r.ids.length === 1) && one.t !== 'play') openVideo(id, PB.mediaOf(one));
+      return;
+    }
     if (look.folded.has(id)) look.folded.delete(id); else look.folded.add(id);
     saveLook(); render();
   }
@@ -1562,6 +1697,7 @@ ${tocHtml}
         return undone('リンクを消しました', step);
       }
       if (a === 'lstyle:ul' || a === 'lstyle:ol') return listStyleMenu(a.slice(7), b);
+      if (a === 'fold' && row && (e.shiftKey || V.picking) && b.matches('.pb-mgrp-b')) return selectTo(row.dataset.id); // 複数選択中は、たたんだまとまりも選ぶ（中の全部が入る）
       if (a === 'fold') return toggleFold(row.dataset.id);
       if (a === 'new') return newBook();
       if (a === 'edit') return bookMenu(b);
@@ -1748,6 +1884,11 @@ ${tocHtml}
     if (o && o.play) return `<i class="pb-play pb-courtic"><img src="${playThumb(o)}" alt=""></i><b>${ink(o.title)}</b><small>${o.sub.map(esc).join(' ・ ')}</small>${delBtn}`;
     return (o ? `<i class="pb-play${m.k === 'reel' || o.reel ? ' pb-reel-ic' : ''}">▶</i><b>${ink(o.title)}</b><small>${m.k === 'playlist' ? 'プレイリスト ・ ' : ''}${o.sub.filter(Boolean).map(esc).join(' ・ ')}${o.hidden ? ` ・ <em>見られないクリップ ${o.hidden}本</em>` : ''}</small>`
       : `<i class="pb-play pb-gone">–</i><b class="muted">${m.title ? ink(m.title) : KIND[m.k]}</b><small>${m.k === 'play' ? GONE_PLAY : GONE}</small>`) + delBtn;
+  };
+  /** たたんだ「映像・図のまとまり」の1行。押すと開く（data-pb="fold"） */
+  const runHtml = (r, all) => {
+    const titles = r.ids.map((id) => { const b = all.find((x) => x.id === id); const o = b && infoOf(PB.mediaOf(b)); return (o && o.title) || ''; }).filter(Boolean);
+    return `<button type="button" class="pb-mgrp-b" data-pb="fold" aria-expanded="false"><i class="pb-play">▶</i><b>${esc(PB.runLabel(r))}</b><small>${esc(titles.slice(0, 3).join(' ・ '))}${titles.length > 3 ? ` ほか${titles.length - 3}` : ''}</small></button>`;
   };
   /** 付けた文字がなくなった映像は、行の下に題名で出す（消えたことにしない） */
   function renderLost(r, lost) {
@@ -2069,6 +2210,7 @@ ${tocHtml}
     const indent = refRow && (PB.isBody(refRow) || PB.isMedia(refRow)) ? PB.indentOf(refRow) : 0;
     const { orders, patches } = PB.place(all, at, list.length), made = rowsFor(list, orders, indent);
     const step = save([...patches, ...made]);
+    if (openRuns(made.map((x) => x.id))) render(); // 入れたばかりの映像・図は、たたまずに見せる
     edit(made[made.length - 1].id);
     keepInView(V.rows.get(V.now).el);
     undone(`${list.every((m) => m.k === 'play') ? 'プレーの図' : '映像'}を${made.length}行入れました`, step);
@@ -2143,4 +2285,4 @@ ${tocHtml}
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, true);
 })();
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

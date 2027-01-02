@@ -232,4 +232,4 @@ async function openMarkEditor(cid) {
   toast(`止める印を保存しました（${marks.length}か所）${empty ? `。コメントも描画もない印 ${empty}か所は外しました` : ''}`);
 }
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

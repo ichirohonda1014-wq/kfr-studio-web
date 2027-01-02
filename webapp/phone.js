@@ -224,12 +224,15 @@
   }
   const PB = () => window.KFRPlaybook;
   /** 映像・図・リールのボタン1つ。m: { k, id, url, title } */
+  function mediaName(m) {
+    const name = m.title || '';
+    if (m.k === 'clip') { const c = get('clips', m.id); return c ? clipTitle(c) : name; }
+    if (m.k === 'playlist') return (get('playlists', m.id) || {}).name || name;
+    if (m.k === 'play') return (get('plays', m.id) || {}).title || name || 'プレーの図';
+    return name || (PB().parseReelUrl(m.url) ? PB().reelLabel(PB().parseReelUrl(m.url)) : 'Instagram リール');
+  }
   function mediaButton(m, indent = 0) {
-    let name = m.title || '';
-    if (m.k === 'clip') { const c = get('clips', m.id); name = c ? clipTitle(c) : name; }
-    else if (m.k === 'playlist') name = (get('playlists', m.id) || {}).name || name;
-    else if (m.k === 'play') name = (get('plays', m.id) || {}).title || name || 'プレーの図';
-    else name = name || (PB().parseReelUrl(m.url) ? PB().reelLabel(PB().parseReelUrl(m.url)) : 'Instagram リール');
+    const name = mediaName(m);
     return `<button type="button" class="phv-i${indent ? ` phr-i${indent}` : ''}" data-ph="media:${m.k}" data-id="${esc(m.k === 'reel' ? m.url : m.id)}"><span><b>${m.k === 'play' ? '🏀' : '▶'} ${esc(name)}</b></span></button>`;
   }
   function styledTextHtml(text, styles) {
@@ -253,6 +256,25 @@
     if (P.isHead(b)) return `<h3 class="phr-h phr-h${P.lvOf(b)}">${body}</h3>${links}`;
     return `<p class="phr-p phr-i${P.indentOf(b)}">${P.listOf(b) ? '・' : ''}${body}</p>${links}`;
   }
+  /** 映像・図のまとまりを開いているもの（まとまりの最初の行の ID。スマホの読む画面。2027-01-02 川野辺の指定で、1つでもたたむ） */
+  const phOpen = new Set();
+  function runRows(list) {
+    const P = PB(), runs = P.mediaRuns(list), at = new Map(runs.map((r) => [r.start, r]));
+    let h = '';
+    for (let i = 0; i < list.length; i++) {
+      const r = at.get(i);
+      if (!r) { h += rowHtml(list[i]); continue; }
+      const rows = list.slice(r.start, r.end), open = phOpen.has(r.ids[0]), one = rows.length === 1;
+      const m = P.mediaOf(rows[0]), ind = P.indentOf(rows[0]);
+      // 1つだけのまとまりは、押したらすぐ開く（映像を再生・図を出す）。2つ以上は開いて中を見せる
+      const act = one ? `data-ph="media:${m.k}" data-id="${esc(m.k === 'reel' ? m.url : m.id)}"` : `data-ph="mgrp" data-id="${esc(r.ids[0])}" aria-expanded="${open}"`;
+      const names = one ? mediaName(m) : rows.map((b) => mediaName(P.mediaOf(b))).filter(Boolean).join('、');
+      h += `<button type="button" class="phv-i phr-mgrp${ind ? ` phr-i${ind}` : ''}" ${act}><span><b>${one ? '' : `${open ? '▾' : '▸'} `}${m.k === 'play' && one ? '🏀' : '▶'} ${esc(P.runLabel(r))}</b><small>${esc(names)}</small></span></button>`;
+      if (open && !one) h += rows.map(rowHtml).join('');
+      i = r.end - 1;
+    }
+    return h;
+  }
   function showBooks() {
     const box = reader('tab-playbook'), P = PB();
     const books = [...S.db.playbooks].sort(P.byOrder);
@@ -265,7 +287,7 @@
       return;
     }
     box.innerHTML = `<div class="pagebar"><button type="button" class="btn sm sec" data-ph="books">← 一覧</button><h2>${esc(cur.name || '名前のない冊')}</h2></div>`
-      + (P.blocksOf(S.db.pbBlocks, cur.id).map(rowHtml).join('') || '<p class="muted">まだ中身がありません。</p>');
+      + (runRows(P.blocksOf(S.db.pbBlocks, cur.id)) || '<p class="muted">まだ中身がありません。</p>');
   }
   function showPlays() {
     const box = reader('tab-playboard');
@@ -308,6 +330,7 @@
     if (a === 'shut') return closeSheet();
     if (a === 'book') { bookId = id; return showBooks(); }
     if (a === 'books') { bookId = ''; return showBooks(); }
+    if (a === 'mgrp') { if (phOpen.has(id)) phOpen.delete(id); else phOpen.add(id); return showBooks(); }
     if (a === 'media:clip') return openClip(id);
     if (a === 'media:reel') { const r = PB().parseReelUrl(id); return r && api.openExternal(r.url); }
     if (a === 'media:playlist') {
@@ -335,4 +358,4 @@
   document.documentElement.classList.toggle('phone', MQ.matches);
 })();
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */

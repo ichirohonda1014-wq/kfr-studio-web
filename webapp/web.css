@@ -248,6 +248,8 @@ html.phone .phread .phv-i { margin: 4px 0; }
 .phr-h1 { font-size: var(--fs-6); }
 .phr-p { margin: 4px 0; font-size: var(--fs-4); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .phr-i1 { padding-left: 1.5em; }
+.phread .phv-i.phr-mgrp { border-style: dashed; } /* たたんだ映像・図のまとまり */
+.phread .phv-i.phr-mgrp small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phr-i2 { padding-left: 3em; }
 .phsheet .pv { width: 100%; }
 /* クリップを作る */
@@ -444,4 +446,4 @@ html.phone #tab-playlists .pagebar .sortsel { order: 6; }
 html.phone .brand { font-size: var(--fs-4); letter-spacing: 0; }
 html.phone .hdr #saveState { flex: none; }
 
-/* kfr-build:2.38.2-web-20270101-142044 */
+/* kfr-build:2.39.0-web-20270102-195546 */
