@@ -824,4 +824,4 @@ S.views.library = (() => {
   return { render, show: () => { render(); keys.select(keys.current()); refreshLocal(); refreshPresent(); }, onKey: keys.onKey, find: keys.find, importFiles, resumeUploads, refreshPresent, finishTrims, saveLocal, unsaveLocal, relinkGame };
 })();
 
-/* kfr-build:2.40.0-web-20270103-002049 */
+/* kfr-build:2.41.0-web-20270103-004446 */

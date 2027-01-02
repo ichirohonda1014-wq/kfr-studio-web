@@ -333,6 +333,46 @@
     return `AI 判定に失敗しました（通信エラー ${s || '不明'}）`;
   }
 
+  /** API の応答から使ったトークン数を読む（Interactions の usage。古い形の usageMetadata も読む）。読めなければ null */
+  function parseUsage(json) {
+    if (!json || typeof json !== 'object') return null;
+    const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
+    const u = json.usage;
+    const m = json.usageMetadata;
+    let input = 0, output = 0, thought = 0, total = 0;
+    if (u && typeof u === 'object') {
+      input = num(u.total_input_tokens); output = num(u.total_output_tokens);
+      thought = num(u.total_thought_tokens); total = num(u.total_tokens);
+    } else if (m && typeof m === 'object') {
+      input = num(m.promptTokenCount); output = num(m.candidatesTokenCount);
+      thought = num(m.thoughtsTokenCount); total = num(m.totalTokenCount);
+    } else {
+      return null;
+    }
+    if (!total) total = input + output + thought;
+    return { input, output, thought, total, calls: 1 };
+  }
+
+  /** 複数回分のトークン数を足す（null は無視） */
+  function sumUsage(list) {
+    const t = { input: 0, output: 0, thought: 0, total: 0, calls: 0 };
+    for (const u of list || []) {
+      if (!u) continue;
+      t.input += u.input || 0; t.output += u.output || 0; t.thought += u.thought || 0;
+      t.total += u.total || 0; t.calls += u.calls || 0;
+    }
+    return t;
+  }
+
+  /** 画面に出す1行（例: 合計 12,345 トークン（入力 12,000・出力 200・考え中 145）） */
+  function formatUsage(u) {
+    if (!u || !u.total) return '';
+    const n = (v) => Number(v).toLocaleString('en-US');
+    const parts = [`入力 ${n(u.input)}`, `出力 ${n(u.output)}`];
+    if (u.thought) parts.push(`考え中 ${n(u.thought)}`);
+    return `合計 ${n(u.total)} トークン（${parts.join('・')}）`;
+  }
+
   /** API キーを画面表示用にマスクする（末尾4文字だけ見せる） */
   function maskKey(key) {
     const s = String(key || '').trim();
@@ -360,6 +400,9 @@
     planApply,
     applyLabelsToClip,
     formatApiError,
+    parseUsage,
+    sumUsage,
+    formatUsage,
     maskKey,
   };
 
@@ -367,4 +410,4 @@
   else root.KFRAiTeam = KFRAiTeam;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.40.0-web-20270103-002049 */
+/* kfr-build:2.41.0-web-20270103-004446 */

@@ -1617,14 +1617,14 @@
               continue;
             }
             let json = null; try { json = JSON.parse(r.text); } catch (_) {}
-            results.push({ clipId: it.clipId, ...AI.parseAiResponse(json), thumbDataUrl, error: '' });
+            results.push({ clipId: it.clipId, ...AI.parseAiResponse(json), thumbDataUrl, error: '', usage: AI.parseUsage(json) });
           } catch (e) {
             if (e && e.cancelled) { cancelled = true; break; }
             results.push({ clipId: it.clipId, team: '', opponent: '', confidence: 'low', reason: '', thumbDataUrl: '', error: scrub((e && e.message) || '判定に失敗しました') });
           }
           job(jobId, { ratio: (i + 1) / Math.max(1, items.length), message: `AI判定中 ${i + 1}/${items.length}本` });
         }
-        return { results, cancelled, fatalError };
+        return { results, cancelled, fatalError, usage: AI.sumUsage(results.map((r) => r.usage)) };
       });
     },
     trimDelete, trimPending, trimForget: (gameId) => upDrop(trimKey(gameId)),
@@ -1634,4 +1634,4 @@
   };
 })();
 
-/* kfr-build:2.40.0-web-20270103-002049 */
+/* kfr-build:2.41.0-web-20270103-004446 */

@@ -79,4 +79,4 @@
   else root.KFRLabelClip = KFRLabelClip;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.40.0-web-20270103-002049 */
+/* kfr-build:2.41.0-web-20270103-004446 */

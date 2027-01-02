@@ -9,6 +9,10 @@ const KFRAiTeamUI = (() => {
   const GROUP_KEY = 'kfr.aiTeamGroup';
   const CONF_LABEL = { high: '高', medium: '中', low: '低' };
 
+  // 判定はモーダルを閉じて裏で進める（その間ほかの操作ができる。進み具合は画面上部のジョブ表示に出る）
+  let running = null; // 判定中: { jobId }
+  let pending = null; // 判定が終わって確認待ちの結果: { clips, state, opts, show }
+
   const loadPrefGroup = () => { try { return localStorage.getItem(GROUP_KEY) || ''; } catch (_) { return ''; } };
   const savePrefGroup = (id) => { try { if (id) localStorage.setItem(GROUP_KEY, id); } catch (_) {} };
 
@@ -135,6 +139,14 @@ const KFRAiTeamUI = (() => {
   /** メイン入口: 選んだクリップ ID の配列に対して AI 判定ダイアログを開く */
   async function open(ids, opts = {}) {
     if (!isCoach()) return toast('AI チーム判定はコーチ・管理者だけが使えます', 'err');
+    if (running) return toast('AI判定を実行中です。終わるまでお待ちください（進み具合は画面の上に出ています）', '', 6000);
+    if (pending) {
+      const r = await modal('AI判定の結果が確認待ちです', `<p class="muted">前回の判定結果（${pending.state.rows.length}本）が、まだ反映されていません。</p>`,
+        [['cancel', '閉じる', 'sec'], ['new', '新しく判定する', 'sec'], ['review', '結果を確認する', '']]);
+      if (r.act === 'review' && pending) return pending.show();
+      if (r.act !== 'new') return;
+      pending = null;
+    }
     const clips = (ids || []).map((id) => get('clips', id)).filter((c) => c && !isReelClip(c));
     if (!clips.length) return toast('判定できる動画クリップがありません（Instagram のクリップは対象外です）', 'err');
 
@@ -153,20 +165,32 @@ const KFRAiTeamUI = (() => {
       jobId: '',
       fatalError: '',
       cancelled: false,
+      usage: null,
     };
 
-    const dlg = makeDialog(`AIでチーム判定・連番付け（${clips.length}本）`, 620);
-
-    let escHandler = (e) => {
-      if (e.key !== 'Escape' || !dlg.ov.isConnected || dlg.ov !== $$('.ov').pop()) return;
-      e.preventDefault(); e.stopPropagation();
-      finish();
-    };
-    document.addEventListener('keydown', escHandler, true);
+    let dlg = null;
+    let escHandler = null;
     const finish = () => {
-      document.removeEventListener('keydown', escHandler, true);
-      dlg.close();
+      if (escHandler) document.removeEventListener('keydown', escHandler, true);
+      escHandler = null;
+      if (dlg) dlg.close();
+      dlg = null;
     };
+    /** 画面（モーダル）を開く。判定中は閉じているので、確認画面を出すときにも開き直す */
+    function openDialog() {
+      finish();
+      const d = makeDialog(`AIでチーム判定・連番付け（${clips.length}本）`, 620);
+      dlg = d;
+      escHandler = (e) => {
+        if (e.key !== 'Escape' || !d.ov.isConnected || d.ov !== $$('.ov').pop()) return;
+        e.preventDefault(); e.stopPropagation();
+        finish();
+      };
+      document.addEventListener('keydown', escHandler, true);
+      d.ov.addEventListener('click', onDialogClick);
+      // 外を押して閉じるのは設定の画面だけ（判定結果は、確認待ちの間は手違いで消さない）
+      d.ov.addEventListener('mousedown', (e) => { if (e.target === d.ov && !pending) finish(); });
+    }
 
     function renderStart() {
       dlg.head.textContent = `AIでチーム判定・連番付け（${clips.length}本）`;
@@ -229,35 +253,21 @@ const KFRAiTeamUI = (() => {
     }
 
     async function runAnalyze() {
-      dlg.head.textContent = `AIで判定しています（${clips.length}本）`;
-      dlg.ov.querySelector('.dlg').style.width = '540px';
-      dlg.body.innerHTML = `
-        <p class="small" id="aiProgText" style="margin:0 0 8px">準備しています…（0/${clips.length}本）</p>
-        <div class="ai-prog"><i id="aiProgBar" style="width:0%"></i></div>
-        <p class="muted small" style="margin:10px 0 0">各クリップの静止画を取り出して Gemini に送っています。中止を押すと、それまでに終わった結果を確認画面で開けます。</p>`;
-      dlg.foot.innerHTML = `<button type="button" class="btn sec" data-aiui="abort">中止する</button>`;
-
+      // 画面は閉じて裏で進める。進み具合は画面上部のジョブ表示（押すと一覧と中止）に出る
+      finish();
       const jobId = startJob(`AIチーム判定（${clips.length}本）`, { hint: 'クリップは変更されていません' });
       state.jobId = jobId;
-
-      // 進捗バーをジョブ更新に連動させる（既存 JOBS ポーリングで軽量に反映）
-      const pollTimer = setInterval(() => {
-        const j = JOBS[jobId];
-        if (!j || !dlg.ov.isConnected) return;
-        const bar = $('#aiProgBar', dlg.body);
-        const txt = $('#aiProgText', dlg.body);
-        if (bar) bar.style.width = `${Math.round((j.ratio || 0) * 100)}%`;
-        if (txt && j.message) txt.textContent = j.message;
-      }, 250);
+      running = { jobId };
+      toast(`AI判定を始めました（${clips.length}本）。終わるまで、ほかの操作を続けられます`, '', 5000);
 
       let items;
       try {
         items = clipItems(clips.map((c) => c.id));
       } catch (e) {
-        clearInterval(pollTimer);
+        running = null;
         jobError(e, jobId);
         toast(e.message || 'クリップの情報を準備できませんでした', 'err', 7000);
-        return renderStart();
+        return reopenStart();
       }
 
       const existingTeams = S.db.teams.map((t) => t.name);
@@ -276,16 +286,16 @@ const KFRAiTeamUI = (() => {
           jobId,
         });
       } catch (e) {
-        clearInterval(pollTimer);
+        running = null;
         jobError(e, jobId);
         toast(e.message || 'AI 判定に失敗しました', 'err', 8000);
-        return renderStart();
-      } finally {
-        clearInterval(pollTimer);
+        return reopenStart();
       }
+      running = null;
 
       state.cancelled = !!res.cancelled;
       state.fatalError = res.fatalError || '';
+      state.usage = res.usage && res.usage.total ? res.usage : null;
       const byId = new Map((res.results || []).map((r) => [r.clipId, r]));
       state.rows = clips.map((c) => {
         const r = byId.get(c.id) || { team: '', opponent: '', confidence: 'low', reason: '', thumbDataUrl: '', error: state.cancelled ? '中止しました' : '結果を取得できませんでした' };
@@ -304,10 +314,25 @@ const KFRAiTeamUI = (() => {
 
       if (state.fatalError && !state.rows.some((r) => r.teamName)) {
         toast(state.fatalError, 'err', 8000);
-        return renderStart();
+        return reopenStart();
       }
-      renderReview();
+
+      // 確認待ちにして知らせる（確認画面を勝手に開かない。「結果を確認」かメニューの選び直しで開く）
+      const show = () => {
+        if (pending !== mine) return; // 反映・破棄したあと、または新しい判定が確認待ちになったあとの古い「結果を確認」は何もしない
+        state.rows = state.rows.filter((r) => get('clips', r.clipId)); // 判定している間に消えたクリップは外す
+        if (!state.rows.length) { pending = null; return toast('判定したクリップは、もうありません', 'err'); }
+        openDialog();
+        renderReview();
+      };
+      const mine = { clips, state, opts, show };
+      pending = mine;
+      const tok = KFRAiTeam.formatUsage(state.usage);
+      toast(`AI判定が${state.cancelled ? '中止されました（途中まで）' : '終わりました'}（${state.rows.length}本${tok ? ` ・ ${tok}` : ''}）`, 'ok', 180000, ['結果を確認', show]);
     }
+
+    /** 判定を始められなかったとき、設定の画面に戻す */
+    function reopenStart() { openDialog(); renderStart(); }
 
     function currentPlan() {
       const gid = state.groupId === '__new__' ? '' : state.groupId;
@@ -382,6 +407,7 @@ const KFRAiTeamUI = (() => {
           </label>
         </div>
         <p class="small ai-rev-sum" id="aiRevSum"></p>
+        ${state.usage ? `<p class="muted small ai-usage" style="margin:0 0 6px">今回使ったトークン: ${esc(KFRAiTeam.formatUsage(state.usage))}（${esc(state.usage.calls)}回の送信・${esc(state.model)}）</p>` : ''}
         <datalist id="aiTeamList">${suggestions.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
         <div class="ai-table-wrap">
           <table class="tbl ai-table">
@@ -419,8 +445,8 @@ const KFRAiTeamUI = (() => {
           </table>
         </div>`;
 
-      dlg.foot.innerHTML = `<button type="button" class="btn sec" data-aiui="back">設定に戻る</button>
-        <button type="button" class="btn sec" data-aiui="cancel">キャンセル</button>
+      dlg.foot.innerHTML = `<button type="button" class="btn sec" data-aiui="back" title="この判定結果は使わず、設定からやり直します">設定に戻る</button>
+        <button type="button" class="btn sec" data-aiui="cancel" title="結果は残しておき、あとでクリップ一覧のメニューから開けます">あとで確認</button>
         <button type="button" class="btn" id="aiApplyBtn" data-aiui="apply">まとめて反映</button>`;
 
       $('#aiRevGroup', dlg.body).addEventListener('change', (e) => { state.groupId = e.target.value; updateReviewSummary(); });
@@ -468,11 +494,14 @@ const KFRAiTeamUI = (() => {
       updateReviewSummary();
     }
 
-    dlg.ov.addEventListener('click', async (e) => {
+    async function onDialogClick(e) {
       const b = e.target.closest('[data-aiui]');
       if (!b) return;
       const act = b.dataset.aiui;
-      if (act === 'cancel') return finish();
+      if (act === 'cancel') {
+        if (pending) toast('判定結果は残してあります。クリップ一覧の「AIでチーム判定…」からいつでも開けます', '', 6000);
+        return finish();
+      }
       if (act === 'openkey') return api.openExternal('https://aistudio.google.com/apikey');
       if (act === 'settings') { finish(); if (S.views.settings) S.views.settings.open('ai'); return; }
       if (act === 'savekey') {
@@ -496,16 +525,12 @@ const KFRAiTeamUI = (() => {
         if (!state.hasKey) return toast('先に Gemini の API キーを保存してください', 'err');
         return runAnalyze();
       }
-      if (act === 'abort') {
-        b.disabled = true; b.textContent = '中止しています…';
-        if (state.jobId) api.cancelJob(state.jobId).catch(() => {});
-        return;
-      }
-      if (act === 'back') return renderStart();
+      if (act === 'back') { pending = null; return renderStart(); } // 設定に戻ると前の結果は使わない
       if (act === 'apply') {
         const plan = currentPlan();
         if (!plan.updates.length) return;
         const r = applyPlan({ plan, targetGroupId: state.groupId, items: state.rows });
+        pending = null;
         finish();
         const extra = [];
         if (r.madeGroup) extra.push('「チーム」グループ新規作成');
@@ -515,22 +540,19 @@ const KFRAiTeamUI = (() => {
         undoToast(msg, r.step);
         if (opts.onApplied) {
           opts.onApplied({
-            text: `AIチーム判定 ${r.updatedCount}本${opts.outText ? ` ・ ${opts.outText}` : ''}`,
+            text: `AIチーム判定 ${r.updatedCount}本${state.usage ? ` ・ ${KFRAiTeam.formatUsage(state.usage)}` : ''}${opts.outText ? ` ・ ${opts.outText}` : ''}`,
             out: opts.outIds || [],
             step: r.step,
           });
         }
       }
-    });
+    }
 
-    dlg.ov.addEventListener('mousedown', (e) => {
-      if (e.target === dlg.ov && !dlg.body.querySelector('#aiProgBar')) finish();
-    });
-
+    openDialog();
     renderStart();
   }
 
   return { open };
 })();
 
-/* kfr-build:2.40.0-web-20270103-002049 */
+/* kfr-build:2.41.0-web-20270103-004446 */
