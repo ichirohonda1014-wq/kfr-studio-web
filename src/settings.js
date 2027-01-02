@@ -28,7 +28,7 @@ S.views.settings = (() => {
   const el = $('#tab-settings');
   const RESERVED = KFRKeyboardMap.STANDARD;
 
-  const ST = { list: null, lset: null, q: '', hit: '' };   // 表示中のコードリスト・ラベルセット、設定の検索の言葉、検索で飛んだ先
+  const ST = { list: null, lset: null, q: '', hit: '', ai: { loaded: false, hasKey: false, keyMask: '', model: KFRAiTeam.DEFAULT_MODEL, status: '', statusKind: '' } };   // 表示中のコードリスト・ラベルセット、設定の検索の言葉、検索で飛んだ先、AI設定状態
   const curLSet = () => { const ls = labelSets(); if (!ST.lset || !ls.some((l) => l.id === ST.lset)) ST.lset = (ls[0] || {}).id || DEFAULT_LSET; return ST.lset; };
   const curList = () => { const ls = codeLists(); if (!ST.list || !ls.some((l) => l.id === ST.list)) ST.list = (ls[0] || {}).id || DEFAULT_LIST; return ST.list; };
 
@@ -182,6 +182,7 @@ S.views.settings = (() => {
     ['lists', 'コード設定', 'コードリスト・ラベル・チーム'],
     ['ui', '見た目・操作', '見た目（明るさ・カラーテーマ）・公開範囲の初期値・2本指の操作'],
     ['data', 'データと保存', window.KFR_WEB ? 'この端末に保存した映像・空き' : 'このPCの保存場所'],
+    ['ai', 'AI判定（Gemini）', 'クリップのチーム自動判定に使う Gemini の設定'],
     ['keys', 'キーボード操作', 'キーボードの操作と速さ'],
     ['about', 'アプリの情報', 'バージョン・アプリの更新'],
   ];
@@ -199,6 +200,7 @@ S.views.settings = (() => {
     ['メンバーと権限', 'admin', 'members', 'メンバー 権限 管理者 コーチ 選手'],
     ['あなた・チームのフォルダ', 'admin', 'account', '名前 フォルダ 共有 アカウント'],
     ['データと保存', 'data', 'data', '保存場所 空き オフライン この端末 ディスク'],
+    ['AI判定（Gemini API キー）', 'ai', 'ai', 'ai gemini チーム 自動 ラベル 判定 キー api'],
     ['アプリの情報・更新', 'about', 'about', 'バージョン アップデート 更新 情報'],
   ];
   const ST_MENU_LABEL = Object.fromEntries(ST_MENU.map(([k, n]) => [k, n]));
@@ -399,6 +401,30 @@ S.views.settings = (() => {
           <p class="muted small">試合・クリップ・ラベルはチームのフォルダに保存されます。このPCには、元の映像ファイルの場所・サムネイル・書き出した動画だけが残ります。内蔵ディスクの空き: <b id="stFree">確認中…</b></p>
         </section>`}
 
+        <section class="panel wide" data-sg="ai" data-stfind="ai">
+          <div class="ph">AI判定（Gemini） <small>${HERE}だけの設定（チームや Google ドライブには共有しません）</small><div class="hspacer"></div><span class="bdg ${ST.ai.hasKey ? 'ok' : 'sub'}" id="stAiState">${ST.ai.hasKey ? `設定済み（末尾 ${esc(ST.ai.keyMask.slice(-4) || '••••')}）` : '未設定'}</span></div>
+          <p class="small">クリップ一覧の「編集 ▾」→「AIでチーム判定・連番付け…」で、映像から抜いた静止画（最大5枚）を Gemini に見せて、チーム欄・ラベル・連番タイトルの候補を作ります。</p>
+          <label class="fld" style="margin-top:10px"><span>Gemini の API キー</span>
+            <input type="password" class="inp" id="stAiKey" placeholder="${ST.ai.hasKey ? `設定済み（${esc(ST.ai.keyMask)}）。変更するときだけ入力` : 'AIza…'}" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="ai-st-acts">
+            <button type="button" class="btn sm" data-ai="save">キーを保存</button>
+            <button type="button" class="btn sm sec" data-ai="test">接続をテスト</button>
+            <button type="button" class="btn sm sec" data-ai="clear"${ST.ai.hasKey ? '' : ' disabled'}>キーを削除</button>
+            <div class="hspacer"></div>
+            <button type="button" class="link" data-ai="openkey">Google AI Studio でキーを取得 ↗</button>
+          </div>
+          ${ST.ai.status ? `<p class="small ai-st-msg ${esc(ST.ai.statusKind)}" id="stAiMsg" role="status" aria-live="polite">${esc(ST.ai.status)}</p>` : '<p class="small ai-st-msg muted" id="stAiMsg" role="status" aria-live="polite"></p>'}
+          <label class="fld" style="margin-top:10px"><span>使う AI モデル</span>
+            <select class="sel" id="stAiModel">${KFRAiTeam.MODELS.map((m) => `<option value="${esc(m.id)}"${ST.ai.model === m.id ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
+          </label>
+          <p class="muted small" style="margin-top:10px">
+            ・API キーは${window.KFR_WEB ? 'このブラウザの中だけ' : 'このMacの中だけ（キーチェーンで暗号化）'}に保存します。チームの共有フォルダや公開ページには保存しません。<br>
+            ・送信するのは判定用の静止画（最大5枚）と登録済みのチーム・ラベル名だけです。動画ファイル全体は送らず、サーバー側にも保存しない設定（store: false）で呼び出します。<br>
+            ・API の利用量や料金は、ご自身の Google AI Studio 契約に準じます。
+          </p>
+        </section>
+
         <section class="panel" data-sg="about" data-stfind="about">
           <div class="ph">アプリの情報</div>
           <p class="small">Keio Film Studio <b>v${esc(S.version || '')}</b>${window.KFR_WEB ? '（ウェブ版）' : S.build ? `（${esc(S.build)} 作成の配布版）` : '（このMacの開発版）'}</p>
@@ -459,6 +485,63 @@ S.views.settings = (() => {
     if (!coach) $$('[data-coll] input, [data-coll] select, [data-coll] button, #newCode, [data-add], [data-addlabel], [data-newlabel], [data-lact], [data-lsact], [data-lsdef]', el).forEach((x) => { x.disabled = true; });
     if (window.KFR_WEB) drawWebData();
     else api.diskFree().then((b) => { const f = $('#stFree'); if (f) f.textContent = b == null ? '不明' : fmtSize(b); }).catch(() => {});
+    if (cur === 'ai' && !ST.ai.loaded && api.aiConfigGet) loadAiConfig();
+  }
+
+  async function loadAiConfig() {
+    ST.ai.loaded = true;
+    try {
+      const cfg = await api.aiConfigGet();
+      Object.assign(ST.ai, { hasKey: !!cfg.hasKey, keyMask: cfg.keyMask || '', model: cfg.model || KFRAiTeam.DEFAULT_MODEL });
+      if (S.tab === 'settings') render();
+    } catch (_) {}
+  }
+
+  async function aiAction(act, btn) {
+    if (act === 'openkey') return api.openExternal('https://aistudio.google.com/apikey');
+    const keyInp = $('#stAiKey', el), modelSel = $('#stAiModel', el);
+    const model = modelSel ? modelSel.value : ST.ai.model;
+    const setMsg = (msg, kind = 'muted') => {
+      ST.ai.status = msg; ST.ai.statusKind = kind;
+      const p = $('#stAiMsg', el);
+      if (p) { p.textContent = msg; p.className = `small ai-st-msg ${kind}`; }
+    };
+    if (act === 'save') {
+      const k = keyInp ? keyInp.value.trim() : '';
+      if (!k) return setMsg('API キーを入力してください', 'sp-warn');
+      if (btn) btn.disabled = true;
+      try {
+        const cfg = await api.aiConfigSet({ apiKey: k, model });
+        Object.assign(ST.ai, { loaded: true, hasKey: !!cfg.hasKey, keyMask: cfg.keyMask || '', model: cfg.model || model, status: `API キーを保存しました（${cfg.keyMask}）`, statusKind: 'ok' });
+        toast('Gemini の API キーを保存しました', 'ok');
+        render();
+      } catch (e) { setMsg(e.message || '保存できませんでした', 'sp-warn'); }
+      finally { if (btn) btn.disabled = false; }
+      return;
+    }
+    if (act === 'test') {
+      const k = keyInp ? keyInp.value.trim() : '';
+      if (!k && !ST.ai.hasKey) return setMsg('先に API キーを入力して保存してください', 'sp-warn');
+      if (btn) btn.disabled = true;
+      setMsg('接続を確かめています…', 'muted');
+      try {
+        const r = await api.aiTestKey({ ...(k ? { apiKey: k } : {}), model });
+        setMsg(`✓ 接続できました（モデル: ${r.model}）`, 'ok');
+        toast('Gemini に接続できました', 'ok');
+      } catch (e) {
+        setMsg(e.message || '接続できませんでした', 'sp-warn');
+      } finally { if (btn) btn.disabled = false; }
+      return;
+    }
+    if (act === 'clear') {
+      if (!(await confirmBox('保存した API キーを削除しますか？', `${HERE}に保存している Gemini の API キーを消します。あとからもう一度登録できます。`, '削除する', 'danger'))) return;
+      try {
+        const cfg = await api.aiConfigSet({ clearKey: true, model });
+        Object.assign(ST.ai, { loaded: true, hasKey: false, keyMask: '', model: cfg.model || model, status: 'API キーを削除しました', statusKind: 'muted' });
+        toast('API キーを削除しました');
+        render();
+      } catch (e) { setMsg(e.message || '削除できませんでした', 'sp-warn'); }
+    }
   }
 
   // ---------------------------------------------------------------- キー操作の割り当て
@@ -899,6 +982,11 @@ S.views.settings = (() => {
       });
       return;
     }
+    if (t.id === 'stAiModel' && api.aiConfigSet) {
+      ST.ai.model = t.value;
+      api.aiConfigSet({ model: t.value }).then(() => toast('AI モデルを保存しました', 'ok')).catch((e) => toast(e.message || '保存できませんでした', 'err'));
+      return;
+    }
     if (t.dataset.set) {
       const v = t.type === 'checkbox' ? t.checked : ['shareMaxMB', 'shareHeight'].includes(t.dataset.set) ? +t.value : t.value.trim();
       setSetting({ [t.dataset.set]: v });
@@ -991,6 +1079,7 @@ S.views.settings = (() => {
       }
     }
     const ma = t.closest('[data-mact]'); if (ma) return memberAction(ma.dataset.mact, (ma.closest('[data-member]') || { dataset: {} }).dataset.member);
+    const aib = t.closest('[data-ai]'); if (aib) return aiAction(aib.dataset.ai, aib);
     const lc = t.closest('[data-list]'); if (lc) { ST.list = lc.dataset.list; return render(); }
     const la = t.closest('[data-lact]'); if (la) return listAction(la.dataset.lact);
     const ta = t.closest('[data-tact]'); if (ta) return teamAction(ta.dataset.tact, t.closest('[data-team-id]'));
@@ -1019,4 +1108,4 @@ S.views.settings = (() => {
   return { show: render, open: openSection, menu: menuItems, onKey };
 })();
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

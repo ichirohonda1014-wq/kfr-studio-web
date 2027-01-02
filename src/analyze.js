@@ -1484,4 +1484,4 @@ S.views.analyze = (() => {
 /* load は await 前に gameId を確定させるので、先に呼んでからタブを切り替える */
 function openAnalyze(gameId, t) { if (window.KFR_PHONE) return KFRPhone.openGame(gameId, t); const p = S.views.analyze.load(gameId, t); setTab('analyze'); return p; }
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

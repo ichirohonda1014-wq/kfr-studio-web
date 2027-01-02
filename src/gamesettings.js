@@ -515,4 +515,4 @@ async function makeTrimmed(gid, ranges) {
   } catch (e) { jobError(e, jobId); } finally { TRIMMING.delete(gid); }
 }
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

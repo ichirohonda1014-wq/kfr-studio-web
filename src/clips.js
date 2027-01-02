@@ -1132,6 +1132,16 @@ S.views.clips = (() => {
       return;
     }
     if (a === 'openreel') { const cid = (btn && btn.dataset.cid) || ids[0]; const r = clipReel(get('clips', cid)); if (r) api.openExternal(r.url); return; }
+    if (a === 'ai') {
+      if (!isCoach()) return toast('AI チーム判定はコーチ・管理者だけが使えます', 'err');
+      const p = bulkPlan('ai', ids);
+      if (!p.ok.length) return toast('Instagram のクリップは映像がないため判定できません', '', 6000);
+      return KFRAiTeamUI.open(p.ok, {
+        outText: KFRBulkPlan.outText(p),
+        outIds: p.out.map((x) => x.id),
+        onApplied: (res) => { setLast(res); render(); },
+      });
+    }
     if (a === 'more') { // 細かい操作はここにまとめる（上のボタンを少なくする。利用者の指定）
       const oneReel = ids.length === 1 && isReelClip(get('clips', ids[0]));
       // 選んだ本数と違う操作には、何本に効くかを先に書く。0本なら押せない
@@ -1141,6 +1151,7 @@ S.views.clips = (() => {
         { label: 'ラベルを編集（⌘E）', value: 'label' },
         bulk('vis', '公開範囲を変える'),
         { label: '情報を編集（タイトル・キャプション・コードなど）', value: 'edit' },
+        ...(isCoach() ? [bulk('ai', 'AIでチーム判定・連番付け…')] : []),
         ...(oneReel ? [{ label: 'Instagram で開く ↗', value: 'openreel' }] : []),
         ...(ids.length === 1 && isCoach() && !oneReel ? [{ label: '止める印・描画（コーチのコメント）', value: 'marks' }] : []),
         bulk('export', 'mp4で書き出し'),
@@ -1327,4 +1338,4 @@ S.views.clips = (() => {
   return { show, hide: () => { saveCaption(false); if (C.player) C.player.pause(); clearPrevReel(); }, onKey, find: () => !C.zoom && keys.find() };
 })();
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

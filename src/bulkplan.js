@@ -9,6 +9,7 @@
     del: (c, env) => (env.canDelete(c) ? '' : OTHERS),
     vis: (c, env) => (c.createdBy === env.me ? '' : OTHERS),
     export: (c, env) => (env.isReel(c) ? INSTA : ''),
+    ai: (c, env) => (env.isReel(c) ? INSTA : ''),
   };
   /** 理由をまとめた文。1種類なら理由だけ、いくつかあれば本数も書く */
   function whyText(out) {
@@ -34,4 +35,4 @@
   else root.KFRBulkPlan = KFRBulkPlan;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

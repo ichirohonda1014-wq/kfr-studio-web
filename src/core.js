@@ -221,8 +221,8 @@ const studyTeams = (g) => ({ A: gameTeamName(g, 'teamA') || 'チームA', B: gam
 /** クリップのチーム名（試合に設定したチームから決まるので、試合のチームを選び直すとクリップにも反映される） */
 function clipTeam(c) {
   if (!c) return '';
-  if (c.side) return studyTeams(game(c.gameId))[c.side] || '';
   if (c.teamId && teamById(c.teamId)) return teamById(c.teamId).name;
+  if (c.side) return studyTeams(game(c.gameId))[c.side] || '';
   if (c.team) return c.team; // 以前の版で作ったクリップ
   if (c.mode === 'scout') return gameTeamName(game(c.gameId), 'scoutTeam');
   return '';
@@ -1691,4 +1691,4 @@ function attachSplitter(handle, target, { key, axis = 'x', dir = 1, min = 160, m
   handle.addEventListener('dblclick', reset);
 }
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

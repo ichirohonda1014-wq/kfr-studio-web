@@ -181,4 +181,4 @@ function wasCarried(x) {
   return Object.values(TEAM.files).some((d) => d && lc(d.email) !== x.email && Object.values((d.rec || {})[x.key] || {}).some((e) => Array.isArray(e) && e[1] === x.t));
 }
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

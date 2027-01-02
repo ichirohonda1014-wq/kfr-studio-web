@@ -1474,6 +1474,159 @@
     // ライブコーディング（この端末だけに保存。webapp/livestore.js）
     liveList: async () => LIVE.list(), liveTrash: async (id) => LIVE.trash(id), liveRestore: async (id) => LIVE.restore(id),
     liveSave: async (s) => { if (navigator.storage && navigator.storage.persist && !H.persisted) navigator.storage.persist().then((x) => { H.persisted = x; }).catch(() => {}); return LIVE.save(s); },
+    // AI チーム判定（Gemini API・キーはこの端末の localStorage のみに保存し、チームの記録には書かない）
+    aiConfigGet: async () => {
+      const AI = window.KFRAiTeam;
+      const g = LS.get('kfr.geminiAi', {}) || {};
+      const key = String(g.key || '').trim();
+      const model = AI && AI.MODELS.some((m) => m.id === g.model) ? g.model : (AI ? AI.DEFAULT_MODEL : 'gemini-helium');
+      return { hasKey: !!key, keyMask: key ? (g.keyMask || (AI ? AI.maskKey(key) : '')) : '', model };
+    },
+    aiConfigSet: async ({ apiKey, model, clearKey } = {}) => {
+      const AI = window.KFRAiTeam;
+      const prev = LS.get('kfr.geminiAi', {}) || {};
+      const useModel = AI && AI.MODELS.some((m) => m.id === model) ? model : (prev.model || (AI ? AI.DEFAULT_MODEL : 'gemini-helium'));
+      const next = { ...prev, model: useModel, at: Date.now() };
+      if (clearKey) { delete next.key; delete next.keyMask; }
+      else if (typeof apiKey === 'string' && apiKey.trim()) { next.key = apiKey.trim(); next.keyMask = AI ? AI.maskKey(next.key) : ''; }
+      LS.set('kfr.geminiAi', next);
+      return window.api.aiConfigGet();
+    },
+    aiTestKey: async ({ apiKey, model } = {}) => {
+      const AI = window.KFRAiTeam;
+      const g = LS.get('kfr.geminiAi', {}) || {};
+      const key = (typeof apiKey === 'string' && apiKey.trim()) ? apiKey.trim() : String(g.key || '').trim();
+      if (!key) throw new Error('Gemini の API キーを入力してください');
+      const useModel = AI.MODELS.some((m) => m.id === model) ? model : (g.model || AI.DEFAULT_MODEL);
+      const url = new URLSearchParams(location.search).get('mockGemini') || AI.DEFAULT_ENDPOINT;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 15000);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({ model: useModel, store: false, input: 'OKとだけ返してください。' }),
+          signal: ctl.signal,
+        });
+        const text = await res.text().catch(() => '');
+        if (!res.ok) throw new Error(AI.formatApiError(res.status, text).split(key).join('***'));
+        return { ok: true, model: useModel, keyMask: AI.maskKey(key) };
+      } catch (e) {
+        if (e && e.name === 'AbortError') throw new Error('AI からの返答が時間内に届きませんでした。もう一度試してください');
+        throw new Error(String((e && e.message) || 'Gemini への通信に失敗しました').split(key).join('***'));
+      } finally { clearTimeout(timer); }
+    },
+    aiAnalyzeClips: async ({ items = [], targetSide = 'offense', existingTeams = [], existingLabels = [], model, jobId } = {}) => {
+      const AI = window.KFRAiTeam;
+      const g = LS.get('kfr.geminiAi', {}) || {};
+      const key = String(g.key || '').trim();
+      if (!key) throw new Error('Gemini の API キーが設定されていません。設定 → AI判定 でキーを登録してください');
+      const useModel = AI.MODELS.some((m) => m.id === model) ? model : (g.model || AI.DEFAULT_MODEL);
+      const url = new URLSearchParams(location.search).get('mockGemini') || AI.DEFAULT_ENDPOINT;
+      const prompt = AI.buildPrompt({ existingTeams, existingLabels, targetSide });
+      const scrub = (m) => String(m || '').split(key).join('***');
+      const blobToB64 = (blob) => new Promise((res, rej) => {
+        const rd = new FileReader();
+        rd.onload = () => res(String(rd.result || '').replace(/^data:[^;]+;base64,/, ''));
+        rd.onerror = () => rej(new Error('画像の変換に失敗しました'));
+        rd.readAsDataURL(blob);
+      });
+      const grabViaVideo = async (srcUrl, ts) => {
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.crossOrigin = 'anonymous'; v.src = srcUrl;
+        const waitEv = (ev) => new Promise((res, rej) => {
+          const ok = () => { off(); res(); };
+          const ng = () => { off(); rej(new Error('映像を読み込めませんでした')); };
+          const tm = setTimeout(() => { off(); rej(new Error('映像の読み込みが時間切れになりました')); }, 15000);
+          const off = () => { clearTimeout(tm); v.removeEventListener(ev, ok); v.removeEventListener('error', ng); };
+          v.addEventListener(ev, ok, { once: true }); v.addEventListener('error', ng, { once: true });
+        });
+        try {
+          await waitEv('loadedmetadata');
+          const out = [];
+          const w = Math.min(960, v.videoWidth || 960);
+          const h = Math.max(1, Math.round(w * (v.videoHeight || 540) / (v.videoWidth || 960)));
+          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          const ctx = cv.getContext('2d');
+          for (const t of ts) {
+            v.currentTime = Math.min(Math.max(0, t), Math.max(0, (v.duration || 0) - 0.05));
+            await waitEv('seeked');
+            ctx.drawImage(v, 0, 0, w, h);
+            const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85));
+            if (blob) out.push({ time: t, mimeType: 'image/jpeg', base64: await blobToB64(blob) });
+          }
+          return out;
+        } finally { v.removeAttribute('src'); v.load(); }
+      };
+      const grabFrames = async (it) => {
+        const ts = AI.sampleTimestamps(it.start, it.end, 5);
+        const f = localFile(it.gameId);
+        if (!f && !H.rel2id[it.rel]) throw new Error('映像ファイルが見つかりませんでした');
+        if (window.KFR_CONV && typeof VideoDecoder !== 'undefined' && (f || tokenOk())) {
+          const out = [];
+          for (const t of ts) {
+            try {
+              const p = thumbQ.then(() => KFR_CONV.clipThumb(f ? 'l:' + it.gameId : it.rel, async () => f || driveSrc(it.rel), t, 960));
+              thumbQ = p.catch(() => {});
+              const blob = await p;
+              if (blob) out.push({ time: t, mimeType: 'image/jpeg', base64: await blobToB64(blob) });
+            } catch (_) {}
+          }
+          if (out.length) return out;
+        }
+        const tmpUrl = f ? URL.createObjectURL(f) : `media/${H.rel2id[it.rel]}`;
+        try { return await grabViaVideo(tmpUrl, ts); } finally { if (f) URL.revokeObjectURL(tmpUrl); }
+      };
+      const postOnce = async (body, isCancelled) => {
+        const ctl = new AbortController();
+        let timedOut = false;
+        const tm = setTimeout(() => { timedOut = true; ctl.abort(); }, 45000);
+        const watch = setInterval(() => { if (isCancelled()) ctl.abort(); }, 300);
+        try {
+          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctl.signal });
+          return { ok: res.ok, status: res.status, text: await res.text().catch(() => '') };
+        } catch (e) {
+          if (timedOut) throw new Error('AI からの返答が時間内に届きませんでした');
+          if (isCancelled() || (e && e.name === 'AbortError')) throw Object.assign(new Error('中止しました'), { cancelled: true });
+          throw new Error('Gemini への通信に失敗しました。インターネット接続を確かめてください');
+        } finally { clearTimeout(tm); clearInterval(watch); }
+      };
+      return runJob(jobId, `AIチーム判定（${items.length}本）`, async (isCancelled) => {
+        const results = [];
+        let cancelled = false, fatalError = '';
+        for (let i = 0; i < items.length; i++) {
+          if (isCancelled()) { cancelled = true; break; }
+          const it = items[i];
+          job(jobId, { ratio: i / Math.max(1, items.length), message: `AI判定中 ${i + 1}/${items.length}本` });
+          try {
+            const frames = await grabFrames(it);
+            if (!frames.length) { results.push({ clipId: it.clipId, team: '', opponent: '', confidence: 'low', reason: '', thumbDataUrl: '', error: '映像から静止画を取り出せませんでした' }); continue; }
+            const mid = frames[Math.floor(frames.length / 2)];
+            const thumbDataUrl = mid ? `data:image/jpeg;base64,${mid.base64}` : '';
+            const body = AI.buildInteractionBody({ model: useModel, frames, prompt });
+            let r = await postOnce(body, isCancelled);
+            if (!r.ok && r.status === 429 && !isCancelled()) {
+              await new Promise((res) => setTimeout(res, 2000));
+              if (!isCancelled()) r = await postOnce(body, isCancelled);
+            }
+            if (!r.ok) {
+              const msg = scrub(AI.formatApiError(r.status, r.text));
+              const fatal = r.status === 401 || r.status === 403;
+              results.push({ clipId: it.clipId, team: '', opponent: '', confidence: 'low', reason: '', thumbDataUrl, error: msg, fatal });
+              if (fatal) { fatalError = msg; break; }
+              continue;
+            }
+            let json = null; try { json = JSON.parse(r.text); } catch (_) {}
+            results.push({ clipId: it.clipId, ...AI.parseAiResponse(json), thumbDataUrl, error: '' });
+          } catch (e) {
+            if (e && e.cancelled) { cancelled = true; break; }
+            results.push({ clipId: it.clipId, team: '', opponent: '', confidence: 'low', reason: '', thumbDataUrl: '', error: scrub((e && e.message) || '判定に失敗しました') });
+          }
+          job(jobId, { ratio: (i + 1) / Math.max(1, items.length), message: `AI判定中 ${i + 1}/${items.length}本` });
+        }
+        return { results, cancelled, fatalError };
+      });
+    },
     trimDelete, trimPending, trimForget: (gameId) => upDrop(trimKey(gameId)),
     canConvert: () => (window.KFR_CONV ? KFR_CONV.supported() : Promise.resolve(false)), joinGames: (o) => upLock(o.gameId, () => joinGames(o)), shareCut, shareLite,
     sharePublish, shareUnpublish, shareCheck, shareViews, teamRefresh: poll,
@@ -1481,4 +1634,4 @@
   };
 })();
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */

@@ -9,8 +9,8 @@
 (function (root) {
   const IGNORE = new Set(['id', 'updatedAt', 'updatedBy', 'createdAt', 'createdBy']);
   const LINKED = { playlists: ['rows', 'items'], pbBlocks: ['text', 'links'] }; // 一緒に戻す項目（片方だけ戻すと食い違う）
-  /** コード・ラベルの設定。戻すときは入れ物から順に戻し、消すときはその逆（中のものが先に外れないように） */
-  const CONFIG = ['codeLists', 'labelSets', 'labelGroups', 'labels', 'codes'];
+  /** コード・ラベル・チームの設定。戻すときは入れ物から順に戻し、消すときはその逆（中のものが先に外れないように） */
+  const CONFIG = ['teams', 'codeLists', 'labelSets', 'labelGroups', 'labels', 'codes'];
   const TYPED = new Set(['note', 'text']); // 続けて書く項目（キャプション・プレーブックの行の文字）
   const MERGE_MS = 10000; // 続けて書いた文字は、この間なら1回で戻す
 
@@ -171,14 +171,15 @@
     const plays = step.changes.filter((c) => c.coll === 'plays');
     if (plays.length) return describePlay(plays);
     const cfg = step.changes.filter((c) => CONFIG.includes(c.coll));
+    const clips = step.changes.filter((c) => c.coll === 'clips');
+    if (clips.length && cfg.length && cfg.every((c) => !c.before)) return `クリップ${clips.length > 1 ? `${clips.length}本` : ''}とチーム・ラベルの変更`;
     if (cfg.length) {
       const gone = cfg.filter((c) => !c.after), made = cfg.filter((c) => !c.before);
       const pool = gone.length ? gone : made.length ? made : cfg;
       const coll = CONFIG.find((x) => pool.some((c) => c.coll === x)), xs = pool.filter((c) => c.coll === coll);
-      const what = { codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット', labelGroups: 'ラベルのグループ', labels: 'ラベル' }[coll];
+      const what = { teams: 'チーム', codeLists: 'コードリスト', codes: 'コード', labelSets: 'ラベルセット', labelGroups: 'ラベルのグループ', labels: 'ラベル' }[coll];
       return `${what}${xs.length > 1 ? `${xs.length}個` : `「${(xs[0].before || xs[0].after).name || ''}」`}の${gone.length ? '削除' : made.length ? '作成' : '変更'}`;
     }
-    const clips = step.changes.filter((c) => c.coll === 'clips');
     const main = clips.length ? clips : step.changes;
     const isClip = main[0].coll === 'clips';
     const what = isClip ? `クリップ${main.length > 1 ? `${main.length}本` : ''}` : 'プレイリスト';
@@ -191,4 +192,4 @@
   else root.KFRHistory = KFRHistory;
 })(typeof window !== 'undefined' ? window : globalThis);
 
-/* kfr-build:2.39.0-web-20270102-195546 */
+/* kfr-build:2.40.0-web-20270103-002049 */
